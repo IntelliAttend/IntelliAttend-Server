@@ -35,11 +35,13 @@ from app.core.idempotency import (
 )
 from app.core.limiter import get_ip_key, limiter
 from app.core.rbac.permissions import Permission
+from app.core.tenancy.context import tenant_scope
 from app.core.workflow import (
     CapabilityDeniedError,
     IllegalTransitionError,
     WorkflowNotFoundError,
 )
+from app.models.institution import Institution
 from app.modules.admissions.schemas import (
     AdmissionAct,
     AdmissionCreate,
@@ -170,6 +172,55 @@ async def verify_guardian_otp(
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
         await session.commit()
         return result
+
+
+@router.post("/{admission_id}/parent-link")
+async def create_parent_link(
+    admission_id: str,
+    body: dict | None = None,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_SUBMIT])),
+):
+    """Create a signed link for the guardian to finish an office-created admission.
+
+    Optionally sends the link over WhatsApp to the admission's guardian phone.
+    The link updates the same admission; it never creates a second enquiry.
+    """
+    from app.core.config import settings
+    from app.services.admission_parent_link import make_token
+    from app.services.whatsapp_service import normalize_number, phone_to_jid, send_text
+
+    factory = get_session_factory()
+    async with factory() as session:
+        admission = await AdmissionService.get(session, admission_id)
+        if admission is None:
+            raise HTTPException(status_code=404, detail="Admission not found")
+        inst = await session.get(Institution, ctx.institution_id)
+        slug = getattr(inst, "slug", "") or ""
+        token, expires = make_token(
+            admission_id=admission_id,
+            institution_id=ctx.institution_id,
+            slug=slug,
+        )
+        base = (settings.PUBLIC_BASE_URL or "").rstrip("/")
+        url = f"{base}/apply/{slug}?token={token}" if base else token
+
+        sent = False
+        if (body or {}).get("send_whatsapp") and admission.get("guardian_phone"):
+            jid = phone_to_jid(normalize_number(admission["guardian_phone"]))
+            if jid:
+                result = await send_text(
+                    jid,
+                    f"IntelliAttend: complete {admission['application_no']} for "
+                    f"{admission['student_name']} using this link: {url}",
+                )
+                sent = result is not None
+        return {
+            "url": url,
+            "token": token,
+            "expires_at": expires,
+            "sent_whatsapp": sent,
+            "application_no": admission["application_no"],
+        }
 
 
 async def _public_institution(slug: str):
@@ -305,6 +356,111 @@ async def public_apply(slug: str, request: Request, body: PublicAdmissionApply):
         "application_no": result["application_no"],
         "state": result["state"],
         "institution_name": inst.name,
+    }
+
+
+def _link_admission(token: str):
+    """Validate a signed parent link and return its tenant/admission ids."""
+    from app.services.admission_parent_link import LinkError, parse_token
+
+    try:
+        return parse_token(token)
+    except LinkError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@public_router.get("/link/{token}")
+@limiter.limit("30/minute", key_func=get_ip_key)
+async def parent_link_info(token: str, request: Request):
+    payload = _link_admission(token)
+    factory = get_session_factory()
+    async with factory() as session:
+        with tenant_scope(payload["i"], role="admin", status="active"):
+            admission = await AdmissionService.get(session, payload["a"])
+    if admission is None:
+        raise HTTPException(status_code=404, detail="Admission not found")
+    return {
+        "application_no": admission["application_no"],
+        "student_name": admission["student_name"],
+        "institution_id": payload["i"],
+        "slug": payload["s"],
+        "academic_year": admission.get("academic_year"),
+        "class_level": admission.get("class_level"),
+        "guardian_phone": admission.get("guardian_phone"),
+        "onboarding_progress": admission.get("onboarding_progress"),
+    }
+
+
+@public_router.post("/link/{token}/otp/send")
+@limiter.limit("10/minute", key_func=get_ip_key)
+async def parent_link_otp_send(token: str, request: Request):
+    payload = _link_admission(token)
+    factory = get_session_factory()
+    async with factory() as session:
+        with tenant_scope(payload["i"], role="admin", status="active"):
+            admission = await AdmissionService.get(session, payload["a"])
+            if admission is None:
+                raise HTTPException(status_code=404, detail="Admission not found")
+            phone = admission.get("guardian_phone")
+            try:
+                result = await GuardianOtpService.send_guardian_otp(session, phone=phone)
+            except OtpDeliveryError as exc:
+                raise HTTPException(status_code=503, detail=str(exc)) from exc
+            except OtpError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            await session.commit()
+    return result
+
+
+@public_router.post("/link/{token}/complete")
+@limiter.limit("20/minute", key_func=get_ip_key)
+async def parent_link_complete(token: str, body: dict, request: Request):
+    payload = _link_admission(token)
+    data = dict(body)
+    otp = str(data.pop("otp", "") or "").strip()
+    if not otp:
+        raise HTTPException(status_code=400, detail="OTP is required")
+    factory = get_session_factory()
+    async with factory() as session:
+        with tenant_scope(payload["i"], role="admin", status="active"):
+            admission = await AdmissionService.get(session, payload["a"])
+            if admission is None:
+                raise HTTPException(status_code=404, detail="Admission not found")
+            phone = admission.get("guardian_phone")
+            try:
+                await GuardianOtpService.verify_guardian_otp(session, phone=phone, code=otp)
+            except OtpError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            # The update path overwrites many fields unconditionally, so start
+            # from the office-captured values and let the parent's submission
+            # override only what they actually filled.
+            merged = dict(admission)
+            merged.update(data)
+            try:
+                result = await AdmissionService._update_enquiry_in(
+                    session, payload["a"], merged, actor_id="parent-portal"
+                )
+            except AdmissionError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            from datetime import UTC, datetime
+
+            from sqlalchemy import select as _select
+
+            from app.core.tenancy.repository import scope_select
+            from app.models.admission import Admission
+
+            row = await session.scalar(
+                scope_select(
+                    _select(Admission).where(Admission.id == payload["a"]), Admission
+                )
+            )
+            if row is not None and row.guardian_phone_verified_at is None:
+                row.guardian_phone_verified_at = datetime.now(UTC)
+            await session.commit()
+    return {
+        "application_no": result["application_no"],
+        "onboarding_progress": result.get("onboarding_progress"),
+        "state": result["state"],
     }
 
 
