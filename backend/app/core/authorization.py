@@ -25,6 +25,7 @@ Usage in repositories:
 """
 
 import logging
+import os
 from collections.abc import Callable
 from typing import Any
 
@@ -438,15 +439,14 @@ def authorize(
         # go through this path. No waiting for natural token expiry.
         revoked = getattr(user, "permission_revoked_at", None)
         if revoked is not None:
-            from datetime import UTC
-
-            issued = decoded.get("auth_time") or decoded.get("iat")
-            revoked_at = revoked if revoked.tzinfo else revoked.replace(tzinfo=UTC)
-            if issued is not None and float(issued) <= revoked_at.timestamp():
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail={"error_code": "AUTHORITY_REVOKED"},
-                )
+            # The stamp is authoritative. Comparing it to the token's iat is
+            # unreliable (the Auth emulator reports local time as epoch), and
+            # a revoked token must fail closed. A successful fresh sign-in
+            # clears this stamp in AuthService.verify_session.
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={"error_code": "AUTHORITY_REVOKED"},
+            )
 
         # Backfill firebase_uid if missing
         if not user.firebase_uid and uid:
@@ -741,7 +741,19 @@ async def _verify_firebase_token(token: str) -> dict[str, Any]:
     import anyio
 
     try:
-        return await anyio.to_thread.run_sync(firebase_auth.verify_id_token, token)
+        # check_revoked makes Firebase-side sign-out/password changes usable,
+        # but the Auth emulator does not implement revocation checks. The
+        # server-side stamp below still revokes tokens in dev/emulator mode.
+        from app.core.config import settings
+
+        emulator = bool(
+            os.getenv("FIREBASE_AUTH_EMULATOR_HOST") or settings.FIREBASE_AUTH_EMULATOR_HOST
+        )
+        if emulator:
+            return await anyio.to_thread.run_sync(firebase_auth.verify_id_token, token)
+        return await anyio.to_thread.run_sync(
+            firebase_auth.verify_id_token, token, check_revoked=True
+        )
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
