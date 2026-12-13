@@ -1,3 +1,4 @@
+import os
 from typing import List, Optional
 
 from pydantic import field_validator, model_validator
@@ -65,6 +66,9 @@ class Settings(BaseSettings):
     # Firebase
     GOOGLE_APPLICATION_CREDENTIALS: str | None = "serviceAccountKey.json"
     FIREBASE_PROJECT_ID: str = ""
+    # Local/emulator only. Never set in production: the Auth emulator accepts
+    # unsigned tokens, so this must fail closed before any verification path.
+    FIREBASE_AUTH_EMULATOR_HOST: str = ""
     # Firebase Web API key for Identity Toolkit REST calls (credential self-tests).
     # Not a secret — shipped in every SmartBoard client. Also aliased as
     # FIREBASE_API_KEY in the running container for backward compatibility.
@@ -358,6 +362,13 @@ class Settings(BaseSettings):
                 "tracebacks, file paths and settings to whoever asks."
             )
 
+        if self.FIREBASE_AUTH_EMULATOR_HOST.strip() or os.getenv("FIREBASE_AUTH_EMULATOR_HOST"):
+            raise ValueError(
+                "FIREBASE_AUTH_EMULATOR_HOST must not be set in production. "
+                "The Auth emulator accepts unsigned tokens; production must "
+                "verify real Firebase signatures."
+            )
+
         if self.WS_BASE_URL and not self.WS_BASE_URL.lower().startswith("wss://"):
             raise ValueError(
                 "WS_BASE_URL must use wss:// in production. The WebSocket "
@@ -392,3 +403,19 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+
+
+def assert_emulator_allowed() -> None:
+    """Fail closed if the Auth emulator is configured in production.
+
+    Firebase's Auth emulator accepts unsigned (alg=none) tokens. The settings
+    validator catches this at startup, but Firebase initialisation and every
+    verification path must also refuse it in case configuration is changed at
+    runtime or the validator was bypassed.
+    """
+    host = os.getenv("FIREBASE_AUTH_EMULATOR_HOST") or settings.FIREBASE_AUTH_EMULATOR_HOST
+    if host and settings.ENVIRONMENT.strip().lower() in PRODUCTION_ENVIRONMENTS:
+        raise RuntimeError(
+            "FIREBASE_AUTH_EMULATOR_HOST is forbidden in production: the "
+            "emulator accepts unsigned tokens."
+        )

@@ -4,7 +4,7 @@ import os
 import firebase_admin
 from firebase_admin import auth, credentials
 
-from app.core.config import settings
+from app.core.config import assert_emulator_allowed, settings
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +63,8 @@ class _EmulatorCredential(credentials.Base):
 
 def initialize_firebase():
     """Initialize Firebase Admin SDK (Auth only — no Firestore)."""
+    # Defence in depth: never let the unsigned-token emulator into production.
+    assert_emulator_allowed()
     try:
         if not firebase_admin._apps:
             creds_path = _resolve_credentials_path()
