@@ -26,10 +26,16 @@ class DashboardService:
                 .replace(tzinfo=None)
             )
 
+            # ADMIN-001: every headline count must be scoped to the caller's
+            # institution. These were the only dashboard queries still using
+            # bare selects, so two tenants saw each other's totals.
             total_students = (
                 await session.scalar(
-                    select(func.count(User.id)).where(
-                        User.role == "student", User.is_active == True
+                    scope_select(
+                        select(func.count(User.id)).where(
+                            User.role == "student", User.is_active == True
+                        ),
+                        User,
                     )
                 )
                 or 0
@@ -37,8 +43,11 @@ class DashboardService:
 
             total_faculty = (
                 await session.scalar(
-                    select(func.count(User.id)).where(
-                        User.role == "faculty", User.is_active == True
+                    scope_select(
+                        select(func.count(User.id)).where(
+                            User.role == "faculty", User.is_active == True
+                        ),
+                        User,
                     )
                 )
                 or 0
@@ -46,36 +55,54 @@ class DashboardService:
 
             active_sessions = (
                 await session.scalar(
-                    select(func.count(AttendanceSession.id)).where(
-                        AttendanceSession.status == "ACTIVE"
+                    scope_select(
+                        select(func.count(AttendanceSession.id)).where(
+                            AttendanceSession.status == "ACTIVE"
+                        ),
+                        AttendanceSession,
                     )
                 )
                 or 0
             )
 
-            total_departments = await session.scalar(select(func.count(Department.id))) or 0
+            total_departments = (
+                await session.scalar(scope_select(select(func.count(Department.id)), Department))
+                or 0
+            )
 
-            total_sections = await session.scalar(select(func.count(Section.id))) or 0
+            total_sections = (
+                await session.scalar(scope_select(select(func.count(Section.id)), Section))
+                or 0
+            )
 
             avg_row = await session.execute(
-                select(func.avg(AttendanceSummary.attendance_percentage)).where(
-                    AttendanceSummary.attendance_percentage > 0
+                scope_select(
+                    select(func.avg(AttendanceSummary.attendance_percentage)).where(
+                        AttendanceSummary.attendance_percentage > 0
+                    ),
+                    AttendanceSummary,
                 )
             )
             avg_attendance = round(float(avg_row.scalar() or 0.0), 1)
 
             defaulters_row = await session.execute(
-                select(func.count(func.distinct(AttendanceSummary.student_id))).where(
-                    AttendanceSummary.attendance_percentage < 75.0,
-                    AttendanceSummary.attendance_percentage > 0,
+                scope_select(
+                    select(func.count(func.distinct(AttendanceSummary.student_id))).where(
+                        AttendanceSummary.attendance_percentage < 75.0,
+                        AttendanceSummary.attendance_percentage > 0,
+                    ),
+                    AttendanceSummary,
                 )
             )
             defaulters_count = defaulters_row.scalar() or 0
 
             today_sessions = (
                 await session.scalar(
-                    select(func.count(AttendanceSession.id)).where(
-                        AttendanceSession.created_at >= today_start
+                    scope_select(
+                        select(func.count(AttendanceSession.id)).where(
+                            AttendanceSession.created_at >= today_start
+                        ),
+                        AttendanceSession,
                     )
                 )
                 or 0
@@ -112,6 +139,11 @@ class DashboardService:
                 .group_by(func.date(AttendanceSession.created_at))
                 .order_by(func.date(AttendanceSession.created_at))
             )
+            # ADMIN-001: scope BOTH sides of the join. Scoping only the
+            # driving table would still leak attendance rows from another
+            # tenant that happen to share a course_code.
+            stmt = scope_select(stmt, AttendanceSession)
+            stmt = scope_select(stmt, AttendanceSummary)
             result = await session.execute(stmt)
             return [
                 {"date": str(row.date), "avg_pct": round(float(row.avg_pct), 1)}
