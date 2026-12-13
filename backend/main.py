@@ -713,8 +713,15 @@ async def health_check_v1():
 
 
 @app.get("/api/v1/health/db", tags=["Health"])
-async def health_check_db():
-    """DB connectivity check — returns connection details for diagnosis."""
+async def health_check_db(
+    ctx: AuthContext = Depends(authorize(platform_admin=True)),
+):
+    """Platform-only DB connectivity check.
+
+    SECURITY-001: this used to be anonymous and returned the database name,
+    DB user and server address to anyone. Keep the public /health endpoint
+    limited to status + timestamp; diagnostics require a platform admin.
+    """
     from sqlalchemy import text
 
     from app.core.database import get_session_factory
