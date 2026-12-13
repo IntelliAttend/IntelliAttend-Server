@@ -246,7 +246,48 @@ async def publish(
                 detail={"error_code": "ARCHETYPE_TYPE_MISMATCH", "expected": expected},
             )
         if archetype:
+            from app.core.institution_identity import (
+                IdentityMismatchError,
+                assert_identity_agreement,
+                progression_rule_for,
+            )
+
+            try:
+                await assert_identity_agreement(
+                    session, institution_id, archetype=archetype
+                )
+            except IdentityMismatchError as exc:
+                raise HTTPException(
+                    status_code=400,
+                    detail={"error_code": "IDENTITY_MISMATCH", "message": str(exc)},
+                ) from exc
             await set_setting("tenant_archetype", archetype, session=session, actor_id=actor_id)
+            # Progression is determined by the institution kind, not bought
+            # separately: schools/coaching promote by annual grade, colleges
+            # and universities run on credits/semesters.
+            if not identity.get("progression_rule"):
+                rule = progression_rule_for(archetype)
+                inst.progression_rule = rule
+                await set_setting("progression_rule", rule, session=session, actor_id=actor_id)
+        bands = config.get("institution_bands") or identity.get("institution_bands")
+        if bands:
+            from app.core.institution_identity import (
+                IdentityMismatchError,
+                assert_identity_agreement,
+            )
+
+            try:
+                await assert_identity_agreement(
+                    session, institution_id, bands=list(bands)
+                )
+            except IdentityMismatchError as exc:
+                raise HTTPException(
+                    status_code=400,
+                    detail={"error_code": "IDENTITY_MISMATCH", "message": str(exc)},
+                ) from exc
+            await set_setting(
+                "institution_bands", list(bands), session=session, actor_id=actor_id
+            )
             if not inst.institution_type and expected:
                 inst.institution_type = next(
                     k for k, v in {"k12": "k12_school", "college": "engineering_college",

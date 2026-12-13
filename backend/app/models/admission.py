@@ -107,6 +107,10 @@ class Admission(Base):
     guardian_name: Mapped[str | None] = mapped_column(String(150), nullable=True)
     guardian_relation: Mapped[str | None] = mapped_column(String(30), nullable=True)
     guardian_phone: Mapped[str | None] = mapped_column(String(20), nullable=True, index=True)
+    guardian_phone_verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True,
+        comment="Stamped when a verified guardian-phone OTP is consumed by this admission.",
+    )
     guardian_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     guardian_occupation: Mapped[str | None] = mapped_column(String(80), nullable=True)
 
@@ -147,6 +151,9 @@ class Admission(Base):
     section_id: Mapped[str | None] = mapped_column(
         String(50), ForeignKey("sections.id", ondelete="RESTRICT"), nullable=True, index=True
     )
+    # Institution-defined class level (Class 10 / Inter I / 1st Year ...) chosen
+    # from the program's class_levels. Distinct from the intake batch.
+    class_level: Mapped[str | None] = mapped_column(String(60), nullable=True, index=True)
     roll_number: Mapped[str | None] = mapped_column(String(30), nullable=True, index=True)
     batch_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # B1/B5: an enquiry already knows the academic year it belongs to and
@@ -156,6 +163,10 @@ class Admission(Base):
         Integer, ForeignKey("admission_batches.id", ondelete="SET NULL"), nullable=True, index=True
     )
     admission_type: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    # Reservation/category basis — distinct from admission type and service.
+    quota: Mapped[str | None] = mapped_column(String(30), nullable=True, index=True)
+    # The actual academic term this application belongs to.
+    term_id: Mapped[str | None] = mapped_column(String(40), nullable=True, index=True)
 
     # ── fee ──────────────────────────────────────────────────────────
     fee_structure_id: Mapped[str | None] = mapped_column(

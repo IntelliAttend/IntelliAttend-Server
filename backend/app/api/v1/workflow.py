@@ -37,6 +37,12 @@ from app.core.workflow import (
     WorkflowError,
     WorkflowNotFoundError,
 )
+from app.services.roll_number_service import (
+    RollSectionNotFoundError,
+)
+from app.services.roll_number_service import (
+    suggest as _suggest_roll,
+)
 from app.services.system.document_series_service import (
     DocumentSeriesError,
     DocumentSeriesService,
@@ -363,3 +369,21 @@ async def configure_series(
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
         await session.commit()
         return state
+
+
+@documents_router.get("/roll/suggest")
+async def suggest_roll(
+    section_id: str = Query(..., min_length=1, max_length=50),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.WORKFLOW_VIEW])),
+):
+    """Propose the next roll number for a section — read-only, human confirms.
+
+    The section id is resolved tenant-scoped in the service; a section from
+    another institution is indistinguishable from a missing one here.
+    """
+    factory = get_session_factory()
+    async with factory() as session:
+        try:
+            return await _suggest_roll(session, section_id)
+        except RollSectionNotFoundError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc

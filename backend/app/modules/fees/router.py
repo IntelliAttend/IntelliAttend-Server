@@ -165,6 +165,7 @@ async def create_structure(
             lines=[ln.model_dump() for ln in body.lines],
             programme_id=body.programme_id,
             campus_id=body.campus_id,
+            service=body.service,
             academic_year=body.academic_year,
         )
     except FeeError as exc:

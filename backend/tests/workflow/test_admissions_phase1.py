@@ -212,6 +212,25 @@ async def test_attest_on_deleted_refused(session):
         await AdmissionService.attest(session, enquiry["id"], "medical", actor_id="u-1")
 
 
+@pytest.mark.asyncio
+async def test_create_with_fee_preference_and_year(session):
+    from app.modules.admissions.service import AdmissionService
+
+    await _seed_flow(session)
+    enquiry = await AdmissionService.create_enquiry(
+        {
+            "student_name": "Fee Pref",
+            "academic_year": "2026-27",
+            "fee_structure_id": "fs-42",
+        },
+        created_by="u-1", session=session,
+    )
+    detail = await AdmissionService.get(session, enquiry["id"])
+    assert detail["fee_structure_id"] == "fs-42"
+    assert detail["academic_year"] == "2026-27"
+    assert detail["onboarding_tabs"]["fee_record"] is True
+
+
 def test_admission_services_setting_default_and_validation():
     from app.core.settings import InvalidSettingValueError, _coerce, spec_for
 

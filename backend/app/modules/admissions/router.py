@@ -46,6 +46,8 @@ from app.modules.admissions.schemas import (
     AdmissionEnrol,
     AttestRequest,
     DocumentVerifyRequest,
+    GuardianOtpSendRequest,
+    GuardianOtpVerifyRequest,
     PublicAdmissionApply,
 )
 from app.services.admission_service import (
@@ -54,6 +56,7 @@ from app.services.admission_service import (
     AdmissionService,
     AdmissionStateError,
 )
+from app.services.guardian_otp import GuardianOtpService, OtpDeliveryError, OtpError
 
 logger = logging.getLogger(__name__)
 
@@ -132,6 +135,43 @@ async def create_admission(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
+@router.post("/guardian-otp/send")
+async def send_guardian_otp(
+    body: GuardianOtpSendRequest,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_SUBMIT])),
+):
+    """Send a WhatsApp OTP to a guardian phone (optional verification)."""
+    factory = get_session_factory()
+    async with factory() as session:
+        try:
+            result = await GuardianOtpService.send_guardian_otp(session, phone=body.phone)
+        except OtpDeliveryError as exc:
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+        except OtpError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        await session.commit()
+        return result
+
+
+@router.post("/guardian-otp/verify")
+async def verify_guardian_otp(
+    body: GuardianOtpVerifyRequest,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_SUBMIT])),
+):
+    """Verify a guardian-phone OTP code (attempts persist on failure)."""
+    factory = get_session_factory()
+    async with factory() as session:
+        try:
+            result = await GuardianOtpService.verify_guardian_otp(
+                session, phone=body.phone, code=body.code
+            )
+        except OtpError as exc:
+            await session.commit()
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        await session.commit()
+        return result
+
+
 async def _public_institution(slug: str):
     from sqlalchemy import select as _select
 
@@ -151,11 +191,15 @@ async def _public_institution(slug: str):
 
 @public_router.get("/{slug}")
 async def public_portal_info(slug: str):
-    """Public portal metadata: institution name + programme/section choices."""
+    """Public portal metadata: identity + all institution-configured choices."""
     from sqlalchemy import select as _select
 
+    from app.core.academic import current_academic_year
+    from app.core.settings import get_setting
     from app.core.tenancy.context import tenant_scope
     from app.core.tenancy.repository import scope_select
+    from app.models.academic_term import AcademicTerm
+    from app.models.campus import Campus
     from app.models.department import Program, Section
 
     inst = await _public_institution(slug)
@@ -173,13 +217,47 @@ async def public_portal_info(slug: str):
                     Section,
                 )
             )).scalars().all()
+            campuses = (await session.execute(
+                scope_select(_select(Campus).where(Campus.is_active.is_(True)).order_by(Campus.name), Campus)
+            )).scalars().all()
+            terms = (await session.execute(
+                scope_select(_select(AcademicTerm).order_by(AcademicTerm.academic_year), AcademicTerm)
+            )).scalars().all()
+            current_year = await current_academic_year(session, inst.id)
+            admission_types = await get_setting("admission_types", session=session)
+            admission_services = await get_setting("admission_services", session=session)
+            admission_quotas = await get_setting("admission_quotas", session=session)
+            institution_class_levels = await get_setting(
+                "class_levels", session=session, exact_scope=True
+            )
+            class_levels_by_program = {
+                p.id: await get_setting(
+                    "class_levels", session=session,
+                    scope_chain=[("program", p.id)], exact_scope=True,
+                )
+                for p in programmes
+            }
     return {
         "institution_id": inst.id,
         "institution_name": inst.name,
         "slug": inst.slug,
+        "academic_year": current_year,
+        "admission_types": admission_types,
+        "admission_services": admission_services,
+        "admission_quotas": admission_quotas,
+        "campuses": [{"id": c.id, "name": c.name} for c in campuses],
         "programmes": [{"id": p.id, "name": p.name} for p in programmes],
+        "institution_class_levels": institution_class_levels,
+        "class_levels_by_program": class_levels_by_program,
         "sections": [
             {"id": s.id, "name": s.name, "programme_id": s.program_id} for s in sections
+        ],
+        "terms": [
+            {
+                "id": t.id, "academic_year": t.academic_year,
+                "name": t.name, "semester": t.semester, "status": t.status,
+            }
+            for t in terms
         ],
     }
 
@@ -405,6 +483,19 @@ async def admission_checklist(
     async with factory() as session:
         try:
             return await AdmissionService.checklist(session, admission_id)
+        except AdmissionNotFoundError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.get("/{admission_id}/enrolment-readiness")
+async def admission_enrolment_readiness(
+    admission_id: str,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_VIEW])),
+):
+    factory = get_session_factory()
+    async with factory() as session:
+        try:
+            return await AdmissionService.enrolment_readiness(session, admission_id)
         except AdmissionNotFoundError as exc:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 

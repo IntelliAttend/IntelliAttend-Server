@@ -175,6 +175,9 @@ class AdminService:
                 day_of_week=int(day_of_week),
                 start_time=time(sh, sm),
                 end_time=time(eh, em),
+                # Link the timetable entry to the slot component it was built
+                # from; this is how kind/duration survive a save.
+                slot_definition_id=data.get("slot_definition_id"),
             )
             stamp_if_context(slot)
             session.add(slot)
@@ -227,6 +230,8 @@ class AdminService:
                     pass
             if "slot_type" in data:
                 slot.slot_type = data["slot_type"]
+            if "slot_definition_id" in data:
+                slot.slot_definition_id = data["slot_definition_id"]
 
             await session.commit()
 

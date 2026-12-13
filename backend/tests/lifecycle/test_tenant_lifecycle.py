@@ -289,7 +289,7 @@ class TestTheReadinessGate:
         await set_archetype(
             db_session,
             institution_id=tenant.institution_id,
-            archetype="k12_school",
+            archetype="engineering_college",
             actor_id=ACTOR,
         )
         await db_session.commit()

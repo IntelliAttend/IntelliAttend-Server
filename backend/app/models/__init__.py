@@ -24,7 +24,15 @@ from app.models.checklist import (
     ChecklistItem,
     ChecklistTemplate,
 )
-from app.models.department import Course, Department, Device, Program, Room, Section
+from app.models.department import (
+    Course,
+    CourseOffering,
+    Department,
+    Device,
+    Program,
+    Room,
+    Section,
+)
 from app.models.device_token import DeviceToken
 from app.models.discipline import (
     DisciplineCategory,
@@ -101,6 +109,7 @@ from app.models.notification_preference import NotificationPreference
 from app.models.office_use import StudentOfficeFlag, StudentOfficeUse
 from app.models.org_structure import RoleBundle, ScopeAssignment, ScopeNode
 from app.models.period_grid import Period, PeriodGrid, TimePattern
+from app.models.phone_otp import PhoneOtpChallenge
 from app.models.plan_definition import PlanDefinition
 from app.models.platform_admin import PlatformAdmin
 from app.models.platform_audit import PlatformAuditEvent
@@ -191,6 +200,7 @@ __all__ = [
     "FeeStructure",
     "FeeStructureLine",
     "Admission",
+    "PhoneOtpChallenge",
     "AdmissionContact",
     "StudentAddress",
     "StudentAdditionalInfo",

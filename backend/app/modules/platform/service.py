@@ -927,6 +927,21 @@ async def update_profile(session: Any, *, institution_id: str, fields: dict[str,
     inst = await session.get(Institution, institution_id)
     if inst is None:
         raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
+    if "institution_type" in fields and fields["institution_type"] is not None:
+        from app.core.institution_identity import (
+            IdentityMismatchError,
+            assert_identity_agreement,
+        )
+
+        try:
+            await assert_identity_agreement(
+                session, institution_id, institution_type=str(fields["institution_type"])
+            )
+        except IdentityMismatchError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail={"error_code": "IDENTITY_MISMATCH", "message": str(exc)},
+            ) from exc
     changed: dict[str, Any] = {}
     for field in PROFILE_FIELDS:
         if field in fields and fields[field] is not None:

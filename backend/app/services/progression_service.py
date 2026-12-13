@@ -507,6 +507,16 @@ class ProgressionService:
 
         if promotion.to_section_id:
             profile.section_id = promotion.to_section_id
+            from app.models.department import Section
+
+            new_level = await session.scalar(
+                scope_select(
+                    select(Section.class_level).where(Section.id == promotion.to_section_id),
+                    Section,
+                )
+            )
+            if new_level:
+                profile.class_level = new_level
         if promotion.to_programme_id:
             profile.program_id = promotion.to_programme_id
         if promotion.new_roll_number:
@@ -615,6 +625,16 @@ class ProgressionService:
             stamp_instance(new_enrolment)
             session.add(new_enrolment)
             profile.section_id = transfer.to_section_id
+            from app.models.department import Section
+
+            new_level = await session.scalar(
+                scope_select(
+                    select(Section.class_level).where(Section.id == transfer.to_section_id),
+                    Section,
+                )
+            )
+            if new_level:
+                profile.class_level = new_level
 
         if transfer.to_programme_id:
             profile.program_id = transfer.to_programme_id
