@@ -285,6 +285,32 @@ async def test_receipt_numbers_are_gapless(session):
 
 
 @pytest.mark.asyncio
+async def test_collection_cannot_exceed_outstanding_due(session):
+    """API-004: overpayment beyond the agreed/remaining due is refused."""
+    structure = await _catalogue(session)
+    await FeeService.apply_structure(
+        student_id="26-001@tenant_a", structure_code=structure["code"], session=session
+    )
+    with pytest.raises(FeeError, match="exceeds outstanding"):
+        await FeeService.collect(
+            student_id="26-001@tenant_a", amount=50001.0, mode="cash", session=session
+        )
+
+
+@pytest.mark.asyncio
+async def test_collection_rejects_unknown_fee_head(session):
+    """API-004: a bogus head_id cannot be attached to a receipt."""
+    with pytest.raises(FeeError, match="FEE_HEAD_NOT_FOUND"):
+        await FeeService.collect(
+            student_id="26-001@tenant_a",
+            amount=100.0,
+            mode="cash",
+            head_id="does-not-exist",
+            session=session,
+        )
+
+
+@pytest.mark.asyncio
 async def test_a_waiver_reduces_the_due(session):
     structure = await _catalogue(session)
     await FeeService.apply_structure(

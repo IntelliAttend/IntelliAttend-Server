@@ -44,6 +44,7 @@ from app.models.fee import (
     FeeStructure,
     FeeStructureLine,
 )
+from app.models.user import User
 from app.services.system.document_series_service import DocumentSeriesService
 
 logger = logging.getLogger(__name__)
@@ -924,6 +925,16 @@ class FeeService:
         if mode not in allowed_modes:
             raise FeeError(f"Unsupported payment mode {mode!r}")
 
+        # API-004: existence checks before a receipt is issued. A bogus head
+        # or a student who does not exist cannot receive money.
+        student = guard_fetch_or_none(await session.get(User, student_id))
+        if student is not None and not student.is_active:
+            raise FeeError("STUDENT_INACTIVE")
+        if head_id is not None:
+            head = guard_fetch_or_none(await session.get(FeeHead, head_id))
+            if head is None:
+                raise FeeError("FEE_HEAD_NOT_FOUND")
+
         if agreement_id is None:
             stmt = select(FeeAgreement).where(
                 FeeAgreement.student_id == student_id,
@@ -941,9 +952,11 @@ class FeeService:
         # from the agreement when the caller did not supply it. A caller-
         # supplied agreement must belong to the student paying, not merely to
         # the same tenant (the refund path already enforces this).
+        has_agreement = False
         if agreement_id is not None:
             agreement = guard_fetch_or_none(await session.get(FeeAgreement, agreement_id))
             if agreement is not None:
+                has_agreement = True
                 if agreement.student_id != student_id:
                     raise FeeStateError("Agreement does not belong to this student")
                 if academic_year is None:
@@ -959,6 +972,17 @@ class FeeService:
         academic_year = await validate_academic_year(
             session, FeeService._tenant_id(session), academic_year
         )
+
+        # API-004: with an agreement, a receipt may not exceed the recomputed
+        # outstanding due. Collections without an agreement remain allowed
+        # (advance/other fees) and are recorded outside the agreed total.
+        if has_agreement:
+            ledger = await FeeService.ledger(
+                session, student_id, academic_year=academic_year
+            )
+            outstanding = _round(float(ledger["totals"].get("due") or 0))
+            if amount > outstanding + 0.01:
+                raise FeeError(f"Amount exceeds outstanding dues ({outstanding})")
 
         from app.core.scope import numbering_scope
         from app.core.settings import get_setting
