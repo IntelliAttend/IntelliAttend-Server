@@ -323,29 +323,22 @@ async def report_device_compromised(
 
 @router.get("/enrollment/challenge")
 async def get_enrollment_challenge():
-    import secrets
-
-    return {"challenge": secrets.token_hex(32)}
+    # ATTENDANCE-011: removed the stateless random "challenge" that was never
+    # verified. No device-enrollment proof exists in this build.
+    raise HTTPException(status_code=501, detail="Device enrollment challenge is not implemented")
 
 
 @router.post("/enrollment")
 async def enrollment_contract(
     ctx: AuthContext = Depends(_resolve_student),
 ):
-    import time
-
-    return {
-        "status": "enrolled",
-        "key_id": f"key-{ctx.user_id[:8]}",
-        "message": "Enrollment acknowledged",
-        "enrolled_at": int(time.time() * 1000),
-    }
+    # Removed the fake "enrolled" + key_id response that deceived clients into
+    # treating an unstored, unverified value as proof of enrollment.
+    raise HTTPException(status_code=501, detail="Device enrollment is not implemented")
 
 
 @router.get("/nonce")
 async def get_nonce(
     ctx: AuthContext = Depends(_resolve_student),
 ):
-    import secrets
-
-    return {"nonce": secrets.token_hex(16)}
+    raise HTTPException(status_code=501, detail="Enrollment nonce is not implemented")

@@ -196,9 +196,15 @@ class BoardUpdateService:
         """
         if Path(filename).name != filename or not UPDATE_DIR.exists():
             return None
+        base = UPDATE_DIR.resolve()
         for entry in UPDATE_DIR.iterdir():
-            if entry.name == filename and entry.is_file():
-                return entry
+            if entry.name != filename or not entry.is_file():
+                continue
+            # SECURITY-006: defence in depth — even if the directory listing
+            # is ever replaced by a join, the result must stay under UPDATE_DIR.
+            if not entry.resolve().is_relative_to(base):
+                return None
+            return entry
         return None
 
     @staticmethod
