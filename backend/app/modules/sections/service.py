@@ -9,6 +9,7 @@ from app.core.tenancy.ids import tenant_scoped_id
 from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.models.department import Section
 from app.models.enrollment import Enrollment
+from app.models.user import User
 
 logger = logging.getLogger(__name__)
 
@@ -44,12 +45,22 @@ class SectionService:
 
             out = []
             for sec in sections:
+                # ADMIN-003: roster counts use the same "active person"
+                # predicate as the other people surfaces.
+                from app.models.user import User
+
                 count_result = await session.execute(
-                    select(func.count(func.distinct(Enrollment.student_id)))
-                    .select_from(Enrollment)
-                    .where(
-                        Enrollment.section_id == sec.id,
-                        Enrollment.status == "active",
+                    scope_select(
+                        select(func.count(func.distinct(Enrollment.student_id)))
+                        .select_from(Enrollment)
+                        .join(User, User.id == Enrollment.student_id)
+                        .where(
+                            Enrollment.section_id == sec.id,
+                            Enrollment.status == "active",
+                            User.is_active.is_(True),  # noqa: E712
+                            User.deleted_at.is_(None),
+                        ),
+                        Enrollment,
                     )
                 )
                 student_count = count_result.scalar() or 0
@@ -84,9 +95,12 @@ class SectionService:
                     Enrollment.student_id,
                     func.count(func.distinct(Enrollment.course_code)).label("course_count"),
                 ), Enrollment)
+                .join(User, User.id == Enrollment.student_id)
                 .where(
                     Enrollment.section_id == section_id,
                     Enrollment.status == "active",
+                    User.is_active.is_(True),  # noqa: E712
+                    User.deleted_at.is_(None),
                 )
                 .group_by(Enrollment.student_id)
             )

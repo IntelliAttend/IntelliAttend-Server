@@ -221,6 +221,8 @@ class FacultyService:
 
     @staticmethod
     async def update_faculty(faculty_id: str, data: dict) -> None:
+        data = dict(data)
+        expected = data.pop("expected_updated_at", None)
         factory = get_session_factory()
         async with factory() as session:
             user = guard_fetch_or_none(await session.get(User, faculty_id))
@@ -242,6 +244,12 @@ class FacultyService:
             fp_stmt = scope_select(select(FacultyProfile), FacultyProfile).where(FacultyProfile.user_id == faculty_id)
             fp = (await session.execute(fp_stmt)).scalar_one_or_none()
             if fp:
+                # ADMIN-004: refuse a stale faculty save.
+                if expected is not None and fp.updated_at is not None:
+                    loaded = expected.replace(tzinfo=None) if expected.tzinfo else expected
+                    current = fp.updated_at.replace(tzinfo=None) if fp.updated_at.tzinfo else fp.updated_at
+                    if current != loaded:
+                        raise ValueError("VERSION_CONFLICT")
                 if "employee_id" in data:
                     fp.employee_id = data["employee_id"]
                 if "department_id" in data:
