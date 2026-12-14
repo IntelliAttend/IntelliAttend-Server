@@ -248,6 +248,10 @@ pyjwt==2.15.1
     # via
     #   -r requirements.in
     #   firebase-admin
+pypdf==6.21.4
+    # via -r requirements.in
+playwright==1.65.3
+    # via -r requirements.in
 python-dateutil==2.9.0.post0
     # via
     #   -r requirements.in

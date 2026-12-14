@@ -158,6 +158,59 @@ def is_platform_level(func: Any) -> bool:
     return bool(getattr(func, "__platform_level__", False))
 
 
+async def _load_module_rows(session: Any, institution_id: str) -> list[tuple]:
+    """The tenant's module entitlement rows, tolerant of the schema version.
+
+    Prefers ``(code, enabled, expires_at, access_mode)``. A database that
+    predates 0114 has no ``access_mode`` column, so fall back to the
+    three-column shape. Never raises: an unreadable entitlement table yields
+    no modules (fail closed) rather than failing the whole request.
+    """
+    from sqlalchemy import select
+
+    from app.models.institution_module import InstitutionModule
+
+    try:
+        mod_result = await session.execute(
+            select(
+                InstitutionModule.module_code,
+                InstitutionModule.enabled,
+                InstitutionModule.expires_at,
+                InstitutionModule.access_mode,
+            ).where(InstitutionModule.institution_id == institution_id)
+        )
+        return [
+            (code, bool(en), exp, mode) for code, en, exp, mode in mod_result.all()
+        ]
+    except Exception as exc:  # pre-0114 schema (dev before access_mode)
+        logger.debug("Institution modules access_mode unavailable: %s", exc)
+        try:
+            await session.rollback()
+        except Exception:
+            pass
+        try:
+            mod_result = await session.execute(
+                select(
+                    InstitutionModule.module_code,
+                    InstitutionModule.enabled,
+                    InstitutionModule.expires_at,
+                ).where(InstitutionModule.institution_id == institution_id)
+            )
+            return [(code, bool(en), exp) for code, en, exp in mod_result.all()]
+        except Exception as exc2:
+            logger.warning("Institution modules lookup failed: %s", exc2)
+            return []
+
+
+async def _load_effective_modules(
+    session: Any, institution_id: str
+) -> tuple[frozenset[Module], dict[str, str]]:
+    """Effective modules and their access modes for a tenant."""
+    rows = await _load_module_rows(session, institution_id)
+    now = datetime.now(UTC)
+    return effective_modules(rows, now=now), effective_access_modes(rows, now=now)
+
+
 async def resolve_tenant_context(
     user: Any,
     decoded_claims: dict[str, Any] | None = None,
@@ -221,7 +274,6 @@ async def resolve_tenant_context(
 
     from app.core.database import get_session_factory
     from app.models.institution import Institution
-    from app.models.institution_module import InstitutionModule
 
     factory = get_session_factory()
     async with factory() as session:
@@ -242,14 +294,25 @@ async def resolve_tenant_context(
                     "institution_id=%s (legacy/test database)",
                     institution_id,
                 )
-                institution = None
-                rows: list = []
-                modules = effective_modules(rows, now=datetime.now(UTC))
+                # The institutions row is unreadable (missing table, or a
+                # column the ORM now selects — e.g. institutions.entitlement_version,
+                # added in 0114, on a database that predates it). Roll back the
+                # aborted transaction, then resolve entitlements from the
+                # module table alone so permissions and module gates keep
+                # working instead of degrading to "no modules, no permissions".
+                try:
+                    await session.rollback()
+                except Exception:
+                    pass
+                modules, access_modes = await _load_effective_modules(
+                    session, institution_id
+                )
                 return TenantContext(
                     tenant_id=str(institution_id),
                     user_id=getattr(user, "id", "") or "",
                     role=role,
                     modules=modules,
+                    module_access=access_modes,
                 )
             raise
         if institution is None:
@@ -286,33 +349,7 @@ async def resolve_tenant_context(
                     f"Institution {institution_id!r} is {inst_status} — access denied."
                 )
 
-        try:
-            mod_result = await session.execute(
-                select(
-                    InstitutionModule.module_code,
-                    InstitutionModule.enabled,
-                    InstitutionModule.expires_at,
-                    InstitutionModule.access_mode,
-                ).where(InstitutionModule.institution_id == institution_id)
-            )
-            rows = [
-                (code, bool(en), exp, mode)
-                for code, en, exp, mode in mod_result.all()
-            ]
-        except Exception as exc:  # pre-0114 schema (dev before access_mode)
-            logger.debug("Institution modules access_mode unavailable: %s", exc)
-            try:
-                mod_result = await session.execute(
-                    select(
-                        InstitutionModule.module_code,
-                        InstitutionModule.enabled,
-                        InstitutionModule.expires_at,
-                    ).where(InstitutionModule.institution_id == institution_id)
-                )
-                rows = [(code, bool(en), exp) for code, en, exp in mod_result.all()]
-            except Exception as exc2:
-                logger.warning("Institution modules lookup failed: %s", exc2)
-                rows = []
+        rows = await _load_module_rows(session, institution_id)
 
     now = datetime.now(UTC)
     modules = effective_modules(rows, now=now)
@@ -476,7 +513,13 @@ def gated_capability(capability: str, write_capability: str | None = None):
         try:
             async with factory() as session:
                 denies = await effective_capability_denies(
-                    session, tctx.tenant_id, ctx.user_id, ctx.role or tctx.role
+                    session,
+                    tctx.tenant_id,
+                    ctx.user_id,
+                    # The resolved institution role (e.g. "exam_cell") is the
+                    # persona; fall back to the legacy role when the tenant has
+                    # not defined its own roles.
+                    ctx.persona or ctx.role or tctx.role,
                 )
         except Exception:
             return ctx  # pre-0082 schema: no switch exists, keep behaviour

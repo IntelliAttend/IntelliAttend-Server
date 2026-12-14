@@ -76,6 +76,12 @@ boto3>=1.43.118            # Cloudflare R2 / S3 object storage (services/storage
 openpyxl>=3.1.0            # .xlsx report templates + export (core/report_engine.py)
 
 # ─────────────────────────────────────────────────────────────────────────────
+# PDF generation (official question papers)
+# ─────────────────────────────────────────────────────────────────────────────
+playwright>=1.65.0         # headless Chromium prints the Phase 5 template HTML to PDF
+pypdf>=6.21.4               # page count/metadata for generated PDFs (no rendering)
+
+# ─────────────────────────────────────────────────────────────────────────────
 # ID card artifacts
 # ─────────────────────────────────────────────────────────────────────────────
 qrcode>=8.2                # QR block on the printable card (modules/id_cards/artifact.py)

@@ -31,7 +31,18 @@ from uuid import uuid4
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from app.core.config import settings
+from app.core.rbac.permissions import Permission
 from app.core.security import decode_token
+
+
+def can_join_admin_rooms(role: str, permissions: set[str] | list[str]) -> bool:
+    """Administrator WebSocket rooms are granted by resolved authority.
+
+    A tenant-defined role (e.g. ``exam_cell``, whose legacy ``users.role`` is
+    ``admin``) must not join the administrator heat-map unless the resolved
+    permission set carries the override authority.
+    """
+    return role == "super_admin" or Permission.ATTENDANCE_OVERRIDE.value in permissions
 from app.core.tenancy.context import (
     TenantContext,
     set_tenant_context,
@@ -327,6 +338,13 @@ async def unified_websocket(websocket: WebSocket):
 
     await bind_tenant_context(str(user_id), role)
 
+    # The socket must be judged by resolved authority, not the legacy role
+    # name. This is what stops a tenant-defined role (e.g. exam_cell whose
+    # legacy users.role is "admin") from joining administrator rooms.
+    from app.core.tenancy.websocket_auth import websocket_permissions
+
+    ws_permissions = await websocket_permissions(str(user_id), role)
+
     # ── Accept and assign rooms ───────────────────────────────────────
     await manager.connect(websocket)
 
@@ -403,7 +421,7 @@ async def unified_websocket(websocket: WebSocket):
             manager.join_room(websocket, f"board:{user_id}")
             logger.info("WS JOINED ROOM: board=%s room=board:%s (idle)", user_id, user_id)
 
-    elif role in ("admin", "super_admin"):
+    elif can_join_admin_rooms(role, ws_permissions):
         manager.join_global(websocket, "admin_heatmap")
         logger.info("WS JOINED ROOM: admin=%s room=admin_heatmap", user_id)
 

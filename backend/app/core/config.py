@@ -65,6 +65,10 @@ class Settings(BaseSettings):
     # Firebase
     GOOGLE_APPLICATION_CREDENTIALS: str | None = "serviceAccountKey.json"
     FIREBASE_PROJECT_ID: str = ""
+    # Local development only: point the Admin SDK at the Auth emulator so it
+    # verifies emulator-issued ID tokens (which have no "kid" claim). Leave
+    # empty to verify against the real Firebase project.
+    FIREBASE_AUTH_EMULATOR_HOST: str | None = None
     # Firebase Web API key for Identity Toolkit REST calls (credential self-tests).
     # Not a secret — shipped in every SmartBoard client. Also aliased as
     # FIREBASE_API_KEY in the running container for backward compatibility.
@@ -190,6 +194,19 @@ class Settings(BaseSettings):
     CLAMAV_HOST: str = "127.0.0.1"
     CLAMAV_PORT: int = 3310
     CLAMAV_TIMEOUT_SECONDS: int = 30
+
+    # Official question-paper PDF generation (headless Chromium via Playwright)
+    PDF_ENABLED: bool = True
+    # Playwright channel: "chrome" uses an installed Google Chrome; empty uses
+    # Playwright's bundled Chromium (installed with `playwright install chromium`).
+    PDF_BROWSER_CHANNEL: str = "chrome"
+    PDF_BROWSER_EXECUTABLE: str = ""
+    PDF_RENDER_TIMEOUT_SECONDS: int = 90
+    PDF_MAX_PAGES: int = 200
+    # Optional override for the vendored KaTeX/branding asset directory.
+    PDF_ASSETS_DIR: str = ""
+    # Off by default: never fetch arbitrary remote URLs while rendering.
+    PDF_ALLOW_REMOTE_IMAGES: bool = False
 
     # WhatsApp (OpenWA Gateway)
     OPENWA_ENABLED: bool = False

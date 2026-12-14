@@ -7,6 +7,7 @@ capabilities (their surface is /platform, not the tenant console).
 
 import logging
 from datetime import UTC, datetime
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
@@ -49,19 +50,40 @@ async def my_capabilities(ctx: AuthContext = Depends(authorize())):
     factory = get_session_factory()
     try:
         async with factory() as session:
-            rows = (
-            await session.execute(
-                scope_select(
-                    select(InstitutionModule.module_code, InstitutionModule.enabled,
-                           InstitutionModule.expires_at, InstitutionModule.access_mode),
-                    InstitutionModule,
-                ).where(InstitutionModule.institution_id == ctx.institution_id)
-            )
-        ).all()
-        now = datetime.now(UTC)
-        modules = effective_modules(rows, now=now)
-        access_modes = effective_access_modes(rows, now=now)
-        persona = {"admin": "admin", "principal": "principal", "hod": "hod", "faculty": "faculty", "student": "student", "watchman": "watchman"}.get(ctx.role, ctx.role)
+            try:
+                rows = (
+                    await session.execute(
+                        scope_select(
+                            select(InstitutionModule.module_code, InstitutionModule.enabled,
+                                   InstitutionModule.expires_at, InstitutionModule.access_mode),
+                            InstitutionModule,
+                        ).where(InstitutionModule.institution_id == ctx.institution_id)
+                    )
+                ).all()
+            except Exception as exc:  # pre-0114 schema (no access_mode)
+                logger.warning(
+                    "me/capabilities access_mode unavailable (%s); loading legacy columns",
+                    exc,
+                )
+                try:
+                    await session.rollback()
+                except Exception:
+                    pass
+                rows = (
+                    await session.execute(
+                        scope_select(
+                            select(InstitutionModule.module_code, InstitutionModule.enabled,
+                                   InstitutionModule.expires_at),
+                            InstitutionModule,
+                        ).where(InstitutionModule.institution_id == ctx.institution_id)
+                    )
+                ).all()
+            now = datetime.now(UTC)
+            modules = effective_modules(rows, now=now)
+            access_modes = effective_access_modes(rows, now=now)
+            # The resolved institution role is the persona when the tenant has
+            # defined one (e.g. exam_cell); otherwise derive from the legacy role.
+            persona = ctx.persona or {"admin": "admin", "principal": "principal", "hod": "hod", "faculty": "faculty", "student": "student", "watchman": "watchman"}.get(ctx.role, ctx.role)
         overrides = {
             r.capability: bool(r.allowed)
             for r in (
@@ -251,6 +273,47 @@ def _infer_plan(modules: frozenset) -> str:
     return infer_plan(modules)
 
 
+async def _load_institution(session: Any, institution_id: str) -> Any:
+    """Load the institution row, tolerant of a database that predates 0114.
+
+    ``select(Institution)`` selects every mapped column, including
+    ``entitlement_version`` (added in 0114). A database that has not been
+    migrated to 0114 therefore raises on the whole row. Fall back to the
+    columns that do exist so identity context still loads; callers must read
+    newer columns defensively (``getattr(row, "entitlement_version", 1)``).
+    """
+    from app.models.institution import Institution
+
+    try:
+        return (
+            await session.execute(
+                select(Institution).where(Institution.id == institution_id)
+            )
+        ).scalar_one_or_none()
+    except Exception as exc:  # pre-0114 schema (no entitlement_version)
+        msg = str(exc).lower()
+        if "does not exist" not in msg and "no such table" not in msg:
+            raise
+        logger.warning(
+            "Institution row unreadable on this schema (%s); loading legacy columns",
+            exc,
+        )
+        try:
+            await session.rollback()
+        except Exception:
+            pass
+        legacy_columns = [
+            column
+            for column in Institution.__table__.columns
+            if column.name != "entitlement_version"
+        ]
+        return (
+            await session.execute(
+                select(*legacy_columns).where(Institution.id == institution_id)
+            )
+        ).first()
+
+
 @router.get("/api/v1/me/context")
 async def my_context(ctx: AuthContext = Depends(authorize())):
     """The single UI source of truth: identity, plan, modules, rights, dashboards.
@@ -287,11 +350,7 @@ async def my_context(ctx: AuthContext = Depends(authorize())):
     surfaces: list[dict] = []
     try:
         async with factory() as session:
-            inst = (
-                await session.execute(
-                    select(Institution).where(Institution.id == ctx.institution_id)
-                )
-            ).scalar_one_or_none()
+            inst = await _load_institution(session, ctx.institution_id)
             if inst is not None:
                 institution = {
                     "id": inst.id,
@@ -329,25 +388,49 @@ async def my_context(ctx: AuthContext = Depends(authorize())):
                     },
                     "contact": {"email": inst.contact_email, "phone": inst.contact_phone},
                     "status": inst.status,
-                    "entitlement_version": int(inst.entitlement_version or 1),
+                    "entitlement_version": int(getattr(inst, "entitlement_version", 1) or 1),
                 }
-            rows = (
-                await session.execute(
-                    scope_select(
-                        select(
-                            InstitutionModule.module_code,
-                            InstitutionModule.enabled,
-                            InstitutionModule.expires_at,
-                            InstitutionModule.access_mode,
-                        ),
-                        InstitutionModule,
-                    ).where(InstitutionModule.institution_id == ctx.institution_id)
+            try:
+                rows = (
+                    await session.execute(
+                        scope_select(
+                            select(
+                                InstitutionModule.module_code,
+                                InstitutionModule.enabled,
+                                InstitutionModule.expires_at,
+                                InstitutionModule.access_mode,
+                            ),
+                            InstitutionModule,
+                        ).where(InstitutionModule.institution_id == ctx.institution_id)
+                    )
+                ).all()
+            except Exception as exc:  # pre-0114 schema (no access_mode)
+                logger.warning(
+                    "Institution modules access_mode unavailable (%s); loading legacy columns",
+                    exc,
                 )
-            ).all()
+                try:
+                    await session.rollback()
+                except Exception:
+                    pass
+                rows = (
+                    await session.execute(
+                        scope_select(
+                            select(
+                                InstitutionModule.module_code,
+                                InstitutionModule.enabled,
+                                InstitutionModule.expires_at,
+                            ),
+                            InstitutionModule,
+                        ).where(InstitutionModule.institution_id == ctx.institution_id)
+                    )
+                ).all()
             now = datetime.now(UTC)
             modules = effective_modules(rows, now=now)
             access_modes = effective_access_modes(rows, now=now)
-            persona = persona_for_role(ctx.role)
+            # The resolved institution role is the persona when the tenant has
+            # defined one (e.g. exam_cell); otherwise derive from the legacy role.
+            persona = ctx.persona or persona_for_role(ctx.role)
             overrides = {
                 r.capability: bool(r.allowed)
                 for r in (

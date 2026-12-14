@@ -11,8 +11,16 @@ RUN apt-get update && apt-get install -y \
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
+# Headless Chromium for server-side PDF rendering (Phase 11).
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+ENV PDF_BROWSER_CHANNEL=""
+RUN playwright install --with-deps chromium && rm -rf /var/lib/apt/lists/*
+
 # Copy application code
 COPY . .
+
+# Make the browser readable by the unprivileged runtime user.
+RUN chmod -R a+rX /ms-playwright
 
 # Create logs directory
 RUN mkdir -p logs

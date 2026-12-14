@@ -71,6 +71,7 @@ ROLE_PERMISSIONS: dict[str, list[Permission]] = {
         Permission.SMARTBOARD_VIEW,
         Permission.LEAVE_APPROVE,
         Permission.LEAVE_VIEW,
+        Permission.EXAM_PAPER_REVIEW,
     ],
     # ── Admin (College Admin): manage academic operations ──────────
     UserRole.ADMIN: [
@@ -144,6 +145,11 @@ ROLE_PERMISSIONS: dict[str, list[Permission]] = {
         Permission.EXAM_CONDUCT,
         Permission.EXAM_EVALUATE,
         Permission.EXAM_PUBLISH,
+        Permission.EXAM_TEMPLATE_MANAGE,
+        Permission.EXAM_PAPER_MANAGE,
+        Permission.EXAM_PAPER_ASSIGN,
+        Permission.EXAM_PAPER_REVIEW,
+        Permission.EXAM_PAPER_CONTRIBUTE,
         Permission.REPORT_MANAGE,
         Permission.REPORT_EXPORT,
         Permission.REPORT_INSTITUTION,
@@ -176,6 +182,7 @@ ROLE_PERMISSIONS: dict[str, list[Permission]] = {
         Permission.GATEPASS_ISSUE,
         Permission.LEAVE_APPROVE,
         Permission.LEAVE_VIEW,
+        Permission.EXAM_PAPER_REVIEW,
     ],
     # ── Faculty: assigned-class operations ─────────────────────────
     UserRole.FACULTY: [
@@ -188,6 +195,7 @@ ROLE_PERMISSIONS: dict[str, list[Permission]] = {
         Permission.NOTIFICATION_VIEW,
         Permission.SMARTBOARD_VIEW,
         Permission.LEAVE_VIEW,
+        Permission.EXAM_PAPER_CONTRIBUTE,
     ],
     # ── Student: read-only own data ────────────────────────────────
     UserRole.STUDENT: [

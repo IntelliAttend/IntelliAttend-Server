@@ -4,7 +4,7 @@ import string
 from datetime import UTC, datetime, timezone
 
 from firebase_admin import auth as firebase_auth
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from app.core.database import get_session_factory
 from app.core.tenancy.repository import guard_fetch_or_none, scope_select
@@ -23,6 +23,8 @@ class FacultyService:
         offset: int = 0,
         department: str | None = None,
         resource_ids: set[str] | None = None,
+        search: str | None = None,
+        department_id: str | None = None,
     ) -> list[dict]:
         factory = get_session_factory()
         async with factory() as session:
@@ -47,6 +49,17 @@ class FacultyService:
             )
             if department:
                 stmt = stmt.where(Department.name == department)
+            if department_id:
+                stmt = stmt.where(FacultyProfile.department_id == department_id)
+            if search and search.strip():
+                like = f"%{search.strip()}%"
+                stmt = stmt.where(
+                    or_(
+                        User.name.ilike(like),
+                        User.email.ilike(like),
+                        FacultyProfile.employee_id.ilike(like),
+                    )
+                )
             if resource_ids:
                 stmt = stmt.where(FacultyProfile.department_id.in_(resource_ids))
 
