@@ -191,6 +191,11 @@ _CORE = frozenset(
         Module.ADMISSIONS,
         Module.FEES,
         Module.EXAMINATIONS,
+        # API-024: campus communication is a core need, not an enterprise
+        # add-on. Core and smart tenants must be able to send notices; keeping
+        # this enterprise-only made every notification surface 403 despite a
+        # valid session and rendered as a generic "feature switched off".
+        Module.NOTIFICATIONS,
     }
 )
 _SMART = _CORE | frozenset({Module.SMARTBOARD, Module.MEDIA_PUSH})
