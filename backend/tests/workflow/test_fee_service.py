@@ -311,6 +311,35 @@ async def test_collection_rejects_unknown_fee_head(session):
 
 
 @pytest.mark.asyncio
+async def test_unallocated_receipts_appear_in_ledger_lines(session):
+    """API-007: totals and lines must reconcile even for headless receipts."""
+    await FeeService.collect(
+        student_id="26-001@tenant_a", amount=100.0, mode="cash", session=session
+    )
+    ledger = await FeeService.ledger(session, "26-001@tenant_a")
+    unallocated = [line for line in ledger["lines"] if line["head_code"] == "UNALLOCATED"]
+    assert unallocated and unallocated[0]["paid"] == 100.0
+    assert round(sum(line["paid"] for line in ledger["lines"]), 2) == ledger["totals"]["paid"]
+
+
+@pytest.mark.asyncio
+async def test_adjustment_amount_bounds_are_enforced_in_service(session):
+    """API-006: service callers cannot bypass the HTTP-layer amount check."""
+    with pytest.raises(FeeError):
+        await FeeService.adjust(
+            student_id="26-001@tenant_a", amount=0, kind="credit",
+            head_id=None, agreement_id=None, academic_year=None,
+            reason="zero", created_by=None, session=session,
+        )
+    with pytest.raises(FeeError):
+        await FeeService.adjust(
+            student_id="26-001@tenant_a", amount=10, kind="nonsense",
+            head_id=None, agreement_id=None, academic_year=None,
+            reason="bad kind", created_by=None, session=session,
+        )
+
+
+@pytest.mark.asyncio
 async def test_a_waiver_reduces_the_due(session):
     structure = await _catalogue(session)
     await FeeService.apply_structure(

@@ -1188,6 +1188,16 @@ class FeeService:
         reason: str | None,
         created_by: str | None,
     ) -> dict[str, Any]:
+        # API-006: enforce bounds in the service, not only at the HTTP layer.
+        # Internal callers bypass schema validators.
+        if amount <= 0:
+            raise FeeError("Adjustment amount must be positive")
+        if kind not in (CREDIT_KINDS | DEBIT_KINDS):
+            raise FeeError(f"Unsupported adjustment kind {kind!r}")
+        if head_id is not None:
+            if guard_fetch_or_none(await session.get(FeeHead, head_id)) is None:
+                raise FeeError("FEE_HEAD_NOT_FOUND")
+
         if academic_year is None and agreement_id is not None:
             agreement = guard_fetch_or_none(await session.get(FeeAgreement, agreement_id))
             if agreement is not None:
@@ -1203,6 +1213,17 @@ class FeeService:
         academic_year = await validate_academic_year(
             session, FeeService._tenant_id(session), academic_year
         )
+        if kind in CREDIT_KINDS:
+            ledger = await FeeService.ledger(
+                session, student_id, academic_year=academic_year
+            )
+            # Only an agreed amount can be over-credited. Standalone credits
+            # (no active agreement) are legitimate miscellaneous waivers.
+            if ledger["agreements"]:
+                outstanding = _round(float(ledger["totals"].get("due") or 0))
+                if _round(amount) > outstanding:
+                    raise FeeError(f"Credit exceeds outstanding dues ({outstanding})")
+
         adjustment = FeeAdjustment(
             student_id=student_id,
             agreement_id=agreement_id,
@@ -1523,7 +1544,9 @@ class FeeService:
                             FeeReceipt.academic_year == academic_year,
                             FeeReceipt.cancelled_at.is_(None),
                         )
-                        .order_by(FeeReceipt.received_at, FeeReceipt.id),
+                        # API-007: newest-first so a UI that truncates the
+                        # list never hides the most recent payment.
+                        .order_by(FeeReceipt.received_at.desc(), FeeReceipt.id.desc()),
                         FeeReceipt,
                     )
                 )
@@ -1659,6 +1682,27 @@ class FeeService:
                     "adjusted": _round(credit - debit),
                     "refunded": refunded,
                     "due": due,
+                }
+            )
+
+        # API-007: receipts/adjustments with no head are counted in the totals
+        # but had no line, so lines and totals disagreed. Surface them as one
+        # explicit bucket so the UI can reconcile.
+        if any((unallocated_paid, unallocated_credit, unallocated_debit, unallocated_refund)):
+            lines_out.append(
+                {
+                    "head_id": None,
+                    "head_code": "UNALLOCATED",
+                    "head_name": "Unallocated",
+                    "firm_id": None,
+                    "agreed": 0.0,
+                    "paid": unallocated_paid,
+                    "adjusted": _round(unallocated_credit - unallocated_debit),
+                    "refunded": unallocated_refund,
+                    "due": _round(
+                        -unallocated_paid - unallocated_credit
+                        + unallocated_debit + unallocated_refund
+                    ),
                 }
             )
 
