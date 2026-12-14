@@ -1362,7 +1362,10 @@ async def update_slot_definitions(
                 detail=f"Slot at index {i} has invalid slot_type; use regular, lab or break",
             )
 
-    updated_ids = await SlotDefinitionService.save_definitions(institution_id, new_slots)
+    try:
+        updated_ids = await SlotDefinitionService.save_definitions(institution_id, new_slots)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     return {"message": "Slot definitions saved", "updated_slot_ids": updated_ids}
 
 
