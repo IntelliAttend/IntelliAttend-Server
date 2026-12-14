@@ -25,6 +25,7 @@ from app.models.exam_management import (
     ExamTemplate,
     new_paper_code,
 )
+from app.models.academic_term import AcademicTerm
 from app.models.institution import Institution
 from app.models.user import User
 
@@ -84,9 +85,12 @@ def test_assignment_stores_only_a_token_hash() -> None:
 @pytest.fixture
 async def session():
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    # AcademicTerm is required by the autouse workflow conftest fixtures
+    # (_institution/_academic_year), which run against this session override.
     tables = [
         Institution.__table__,
         User.__table__,
+        AcademicTerm.__table__,
         ExamTemplate.__table__,
         Examination.__table__,
         ExamPaper.__table__,

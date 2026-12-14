@@ -2536,6 +2536,18 @@ async def test_end_to_end_template_to_review_and_pdf(session, monkeypatch):
     monkeypatch.setattr(pdf_renderer, "render_html_to_pdf", fake_render)
     monkeypatch.setattr(pdf_renderer, "count_pdf_pages", lambda _data: 1)
 
+    # PdfService.generate persists bytes through ArtifactService.upload, which
+    # needs a configured object store (R2); fake the ledger write so this test
+    # stays hermetic instead of depending on environment storage config.
+    from types import SimpleNamespace
+
+    from app.services.storage.artifact_service import ArtifactService
+
+    async def fake_upload(session, **kwargs):
+        return SimpleNamespace(id="art-e2e-fake")
+
+    monkeypatch.setattr(ArtifactService, "upload", staticmethod(fake_upload))
+
     branch = make_ctx()
 
     # 1. A branch-authored template, classified as a school paper.
