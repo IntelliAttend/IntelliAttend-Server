@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.core.authorization import AuthContext, authorize
+from app.core.rbac.permissions import Permission
 from app.modules.departments.schemas import (
     CreateDepartmentRequest,
     DepartmentResponse,
@@ -13,7 +14,7 @@ router = APIRouter(prefix="/v2/admin/departments", tags=["Admin: Departments"])
 
 @router.get("", response_model=list[DepartmentResponse])
 async def list_departments(
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.DEPARTMENT_VIEW])),
 ):
     return await DepartmentService.list_departments()
 
@@ -21,7 +22,7 @@ async def list_departments(
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_department(
     body: CreateDepartmentRequest,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.DEPARTMENT_CREATE])),
 ):
     try:
         result = await DepartmentService.create_department(body.model_dump())
@@ -39,7 +40,7 @@ async def create_department(
 async def update_department(
     dept_id: str,
     body: UpdateDepartmentRequest,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.DEPARTMENT_CREATE])),
 ):
     try:
         await DepartmentService.update_department(dept_id, body.model_dump(exclude_none=True))
@@ -55,7 +56,7 @@ async def update_department(
 @router.delete("/{dept_id}")
 async def delete_department(
     dept_id: str,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.DEPARTMENT_CREATE])),
 ):
     try:
         await DepartmentService.delete_department(dept_id)
