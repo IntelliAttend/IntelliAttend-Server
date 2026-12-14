@@ -167,6 +167,13 @@ jobs:
             # -T is mandatory: `docker compose run` otherwise forwards stdin and
             # eats the rest of this heredoc, so the upgrade/ps lines never ran.
             docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging run -T --rm api-staging python scripts/bootstrap_empty_db.py --if-empty </dev/null
+            # Ground truth before upgrading: a version row can get lost while
+            # the schema it describes stays applied (that is how staging's
+            # school-dev lineage row vanished). Then `alembic upgrade head`
+            # would replay that lineage over its own tables and fail with
+            # DuplicateTable. Restore any lineage row the schema proves is
+            # applied, then let Alembic own the schema.
+            docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging run -T --rm api-staging python scripts/reconcile_migration_state.py </dev/null
             docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging run -T --rm api-staging alembic upgrade head </dev/null
             # Gate on ground truth: refuse a deploy that leaves staging behind head.
             CURRENT=$(docker exec intelliattend-api-staging alembic current 2>&1 | tail -1 | awk '{print $1}')

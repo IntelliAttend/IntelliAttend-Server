@@ -6,7 +6,6 @@ institution. Per-user DENY overrides any GRANT or persona default.
 """
 
 from __future__ import annotations
-from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 
 import uuid
 from datetime import UTC, datetime
@@ -21,6 +20,7 @@ from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session, get_session_factory
 from app.core.tenancy.capabilities import Capability
 from app.core.tenancy.capability_guard import resolve_user_capabilities
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.models.idcard_user_access import IdcardInstitutionAdmin, IdcardUserCapability
 from app.models.institution import Institution
 from app.models.user import User

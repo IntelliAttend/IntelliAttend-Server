@@ -6,7 +6,6 @@ Nothing is hard-deleted: retirement records keep the UID blacklist permanent.
 """
 
 from __future__ import annotations
-from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 
 import hashlib
 import re
@@ -16,15 +15,16 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.core.time import now
 from app.models.id_card import IdCardDomain
-from app.models.user import User
 from app.models.rfid import (
     RfidAssignment,
     RfidCardEvent,
     RfidPhysicalCard,
     RfidUidBlacklist,
 )
+from app.models.user import User
 from app.modules.rfid.errors import (
     ActiveCardExistsError,
     AssignmentNotFoundError,
@@ -34,8 +34,8 @@ from app.modules.rfid.errors import (
     InvalidUidError,
     LogicalCardMismatchError,
     PersonValidationError,
-    UnknownUidError,
     UidConflictError,
+    UnknownUidError,
 )
 from app.modules.rfid.schemas import ImportRequest, PhysicalCardCreate
 

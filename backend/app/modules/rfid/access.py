@@ -6,17 +6,16 @@ returns ALLOW/DENY + a stable reason and writes the generic tap ledger.
 """
 
 from __future__ import annotations
-from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 
 import hashlib
 import secrets
 from datetime import datetime
-
 from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.core.time import now
 from app.models.id_card import IdCardDomain
 from app.models.rfid import (
@@ -27,7 +26,6 @@ from app.models.rfid import (
     RfidZone,
 )
 from app.modules.idcard_institution.settings import zone_enabled
-from app.modules.rfid.roles import unsupported_roles
 from app.modules.rfid.errors import (
     CrossTenantError,
     InvalidStateError,
@@ -35,6 +33,7 @@ from app.modules.rfid.errors import (
     ZoneDisabledError,
 )
 from app.modules.rfid.registry import RfidRegistryService, normalize_uid
+from app.modules.rfid.roles import unsupported_roles
 from app.modules.rfid.schemas import PolicyCreate, ReaderCreate, ZoneCreate
 
 

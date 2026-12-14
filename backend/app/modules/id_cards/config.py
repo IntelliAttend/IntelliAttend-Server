@@ -43,7 +43,7 @@ class IdCardConfig(BaseModel):
         return cleaned
 
     @classmethod
-    def from_overrides(cls, overrides: dict | None) -> "IdCardConfig":
+    def from_overrides(cls, overrides: dict | None) -> IdCardConfig:
         """Build a config from tenant overrides; unknown keys are rejected."""
         if not overrides:
             return cls()
