@@ -61,6 +61,12 @@ RLS_MIGRATION = "0066_rls_tenant_policies"
 # current ORM metadata already has (e.g. institution_roles from 0068).
 RLS_MIGRATION_PREFIX = "0065_discipline_messaging"
 
+# The committed schema/bootstrap.sql snapshot predates the examination module.
+# Stamp it here so the normal migrate step replays the missing revisions
+# (0120 -> 0093_examination_management -> ... -> 0100_standard_register_header)
+# instead of treating the stale snapshot as head.
+SNAPSHOT_STAMP_REVISION = "0120_merge_idcard_schooldev"
+
 # The role the application must connect as once the backstop is armed.
 RUNTIME_ROLE = "intelliattend_app"
 
@@ -174,14 +180,17 @@ def _bootstrap_dev_schema(conn, dsn: str, backend_dir: str) -> tuple[bool, str]:
     Development only. Migration 0001 is a no-op baseline, so a brand-new
     database cannot reach head with ``alembic upgrade head`` alone. Loading
     ``schema/bootstrap.sql`` (the same snapshot ``bootstrap_empty_db.py`` uses)
-    gives a complete head schema - including the RLS policies and FORCE
-    settings - and stamping head makes ``alembic upgrade head`` a no-op.
+    creates the schema that existed when the snapshot was taken - including
+    its RLS policies and FORCE settings.
 
-    The previous approach (create from ORM metadata, stamp at
-    ``RLS_MIGRATION_PREFIX``, then replay every migration) broke as the schema
-    grew: tables created by later migrations (e.g. ``institution_roles`` in
-    0068) already existed from ``metadata.create_all()``, so the replay failed
-    with DuplicateTable before any isolation check could run.
+    The snapshot predates the examination-management migrations (and the
+    ID-card branch), so stamping it at ``head`` would make ``alembic upgrade
+    head`` a no-op and leave newer tables (e.g. ``exam_paper_groups``) absent.
+    Stamp at the last revision represented by the snapshot instead: the
+    ID-card/school-dev merge point ``0120_merge_idcard_schooldev``. The normal
+    ``migrate`` step then replays only the missing exam chain onto this
+    database. Replaying from ORM ``metadata.create_all()`` is still wrong: it
+    creates tables that later migrations also create (DuplicateTable).
 
     In production the schema already exists and this must not run.
     """
@@ -200,7 +209,7 @@ def _bootstrap_dev_schema(conn, dsn: str, backend_dir: str) -> tuple[bool, str]:
         return False, f"could not load schema snapshot: {exc}"
 
     stamped = subprocess.run(
-        [sys.executable, "-m", "alembic", "stamp", "head"],
+        [sys.executable, "-m", "alembic", "stamp", SNAPSHOT_STAMP_REVISION],
         cwd=backend_dir,
         env=_subprocess_env(dsn),
         capture_output=True,
@@ -208,7 +217,10 @@ def _bootstrap_dev_schema(conn, dsn: str, backend_dir: str) -> tuple[bool, str]:
     )
     if stamped.returncode != 0:
         return False, (stamped.stdout or "") + (stamped.stderr or "")
-    return True, f"head schema loaded from {snapshot.name} and stamped at head"
+    return True, (
+        f"schema loaded from {snapshot.name} and stamped at "
+        f"{SNAPSHOT_STAMP_REVISION}; migrations replay to head in the next step"
+    )
 
 
 def _run_postgres_tests(dsn: str, backend_dir: str) -> tuple[bool, str]:
@@ -665,11 +677,13 @@ def run(
                 return 1
 
         steps.append(step_preflight(conn, dsn))
-        # The bootstrap creates every ORM table, so replaying every migration
-        # after 0065 would try to recreate them (0067, 0071-0077 do exactly
-        # that). Upgrade only to the policy migration: that is the cutover
-        # being rehearsed, and later migrations do not change the policy.
-        migrate_target = RLS_MIGRATION if bootstrap else "head"
+        # The snapshot is stamped at SNAPSHOT_STAMP_REVISION (the ID-card /
+        # school-dev merge point), not at head. Only the examination chain is
+        # missing, and those migrations create new tables only - so upgrading
+        # to head is safe here and is required for the PG suite to see them.
+        # Replaying from 0002+ would still recreate existing tables; the stamp
+        # keeps the replay scoped to the revisions the snapshot predates.
+        migrate_target = "head"
         steps.append(step_migrate(conn, dsn, backend_dir, skip_migrate, migrate_target))
         steps.append(step_runtime_role(conn, dsn, dry_run, verify_only))
         steps.append(step_policies(conn))
