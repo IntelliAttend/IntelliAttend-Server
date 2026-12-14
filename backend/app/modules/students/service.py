@@ -257,6 +257,7 @@ class StudentService:
                     id=user_id,
                     email=email,
                     role="student",
+                    institution_id=institution_id or None,
                     firebase_uid=fb_uid,
                     name=data["name"],
                     phone=data.get("phone"),

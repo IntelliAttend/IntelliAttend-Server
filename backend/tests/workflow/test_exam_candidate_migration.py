@@ -23,9 +23,9 @@ def _source() -> str:
 def test_migration_is_the_single_head_after_0097() -> None:
     config = Config(str(BACKEND / "alembic.ini"))
     script = ScriptDirectory.from_config(config)
-    # 0099 (category catalogue) and 0100 (standard register header) extend
-    # this chain, so the single head sits after 0098, not at it.
-    assert script.get_current_head() == "0100_standard_register_header"
+    # 0099/0100 (exam follow-ups) and 0101 (user tenant backfill) extend this
+    # chain, so the single head sits after 0098, not at it.
+    assert script.get_current_head() == "0101_backfill_user_tenant"
     revision = script.get_revision("0098_exam_paper_candidates")
     assert revision is not None
     assert revision.down_revision == "0097_exam_section_metadata"
