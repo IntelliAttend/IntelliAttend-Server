@@ -25,6 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: test
     steps:
+      - uses: actions/checkout@v4
       - name: Install doctl
         run: |
           set -euo pipefail
