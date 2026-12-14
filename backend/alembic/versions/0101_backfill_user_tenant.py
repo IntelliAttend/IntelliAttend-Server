@@ -12,13 +12,14 @@ were already created before the fix shipped. It is intentionally a data-only
 migration: no schema change, no rebase, and a no-op downgrade (once the column
 is populated we cannot distinguish those rows from genuinely global users).
 
-Revision ID: 0101_backfill_user_institution_id
+Revision ID: 0101_backfill_user_tenant
 Revises: 0100_standard_register_header
+Note: the revision id is kept under 32 characters for alembic_version.
 """
 
 from alembic import op
 
-revision = "0101_backfill_user_institution_id"
+revision = "0101_backfill_user_tenant"
 down_revision = "0100_standard_register_header"
 branch_labels = None
 depends_on = None
