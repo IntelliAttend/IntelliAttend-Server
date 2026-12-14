@@ -208,4 +208,18 @@ class AttendanceRepository(BaseRepository[AttendanceRecord]):
             # success, never a crash and never an update.
             record_id = result.scalar_one_or_none()
             await session.commit()
+
+            # ATTENDANCE-007: the summary is derived data. Every canonical
+            # write (board tap, offline vault, faculty live/correction, v2
+            # edit) refreshes it here instead of waiting for end_session.
+            try:
+                from app.services.attendance.summary_service import AttendanceSummaryService
+
+                await AttendanceSummaryService.recompute_for_session(session_id)
+            except Exception as exc:
+                logger.warning(
+                    "Attendance summary refresh failed for session %s: %s",
+                    session_id,
+                    str(exc)[:160],
+                )
             return cast(int | None, record_id)

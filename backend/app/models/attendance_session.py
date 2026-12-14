@@ -110,6 +110,29 @@ class AttendanceRecord(Base):
     student = relationship("User", back_populates="attendance_records")
 
 
+class AttendanceRecordArchive(Base):
+    """Immutable copy of a mark displaced by a deterministic-session reopen."""
+
+    __tablename__ = "attendance_records_archive"
+
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), primary_key=True
+    )
+    institution_id: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    session_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    student_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+    confidence_score: Mapped[float | None] = mapped_column(nullable=True)
+    device_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    ip_address: Mapped[str | None] = mapped_column(String(45), nullable=True)
+    user_agent: Mapped[str | None] = mapped_column(Text, nullable=True)
+    scanned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    archived_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
+    )
+
+
 class AttendanceSummary(Base):
     __tablename__ = "attendance_summary"
 
