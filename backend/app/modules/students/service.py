@@ -324,6 +324,11 @@ class StudentService:
             sp_stmt = scope_select(select(StudentProfile), StudentProfile).where(StudentProfile.user_id == student_id)
             sp = (await session.execute(sp_stmt)).scalar_one_or_none()
 
+            if sp is None:
+                # STUDENT-005: a name-only commit that silently drops every
+                # profile edit is not a successful update.
+                raise ValueError("STUDENT_PROFILE_NOT_FOUND")
+
             if sp:
                 # ADMIN-004: refuse a stale save rather than silently
                 # overwriting a newer version of this profile.
@@ -471,8 +476,28 @@ class StudentService:
             user = guard_fetch_or_none(await session.get(User, user_id))
             if not user:
                 raise ValueError("USER_NOT_FOUND")
+            # STUDENT-004: this endpoint must never block/unblock a faculty or
+            # admin account by guessing a user id.
+            if user.role != "student":
+                raise ValueError("NOT_A_STUDENT")
 
-            user.is_active = not user.is_active
+            # The caller's stale view must agree with the stored state.
+            if current_status:
+                expected_active = current_status.lower() in ("active", "unblocked", "true")
+                if expected_active != bool(user.is_active):
+                    raise ValueError("STALE_STATUS")
+
+            was_active = bool(user.is_active)
+            user.is_active = not was_active
+            if user.is_active:
+                # Reactivation must clear the archive stamp too, otherwise the
+                # student appears in admin lists but vanishes from reports.
+                sp_stmt = scope_select(select(StudentProfile), StudentProfile).where(
+                    StudentProfile.user_id == user_id
+                )
+                sp = (await session.execute(sp_stmt)).scalar_one_or_none()
+                if sp:
+                    sp.deleted_at = None
             await session.commit()
 
             new_label = "blocked" if not user.is_active else "unblocked"

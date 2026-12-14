@@ -29,18 +29,18 @@ class StudentResponse(BaseModel):
     father_phone: str | None = None
     permanent_address: str | None = None
     admission_type: str | None = None
-    entrance_rank: int | None = None
+    entrance_rank: int | None = Field(None, ge=0, le=1_000_000)
     ssc_school: str | None = None
-    ssc_score: float | None = None
+    ssc_score: float | None = Field(None, ge=0, le=100)
     ssc_passout_year: int | None = None
     inter_college: str | None = None
-    inter_score: float | None = None
+    inter_score: float | None = Field(None, ge=0, le=100)
     inter_passout_year: int | None = None
     diploma_college: str | None = None
-    diploma_score: float | None = None
+    diploma_score: float | None = Field(None, ge=0, le=100)
     diploma_passout_year: int | None = None
-    btech_cgpa: float | None = None
-    backlogs_count: int | None = None
+    btech_cgpa: float | None = Field(None, ge=0, le=10)
+    backlogs_count: int | None = Field(None, ge=0, le=200)
 
     class Config:
         from_attributes = True
@@ -64,18 +64,18 @@ class CreateStudentRequest(BaseModel):
     father_phone: str | None = None
     permanent_address: str | None = None
     admission_type: str | None = None
-    entrance_rank: int | None = None
+    entrance_rank: int | None = Field(None, ge=0, le=1_000_000)
     ssc_school: str | None = None
-    ssc_score: float | None = None
+    ssc_score: float | None = Field(None, ge=0, le=100)
     ssc_passout_year: int | None = None
     inter_college: str | None = None
-    inter_score: float | None = None
+    inter_score: float | None = Field(None, ge=0, le=100)
     inter_passout_year: int | None = None
     diploma_college: str | None = None
-    diploma_score: float | None = None
+    diploma_score: float | None = Field(None, ge=0, le=100)
     diploma_passout_year: int | None = None
-    btech_cgpa: float | None = None
-    backlogs_count: int | None = None
+    btech_cgpa: float | None = Field(None, ge=0, le=10)
+    backlogs_count: int | None = Field(None, ge=0, le=200)
 
     @field_validator("dob")
     @classmethod
@@ -106,18 +106,18 @@ class UpdateStudentRequest(BaseModel):
     father_phone: str | None = None
     permanent_address: str | None = None
     admission_type: str | None = None
-    entrance_rank: int | None = None
+    entrance_rank: int | None = Field(None, ge=0, le=1_000_000)
     ssc_school: str | None = None
-    ssc_score: float | None = None
+    ssc_score: float | None = Field(None, ge=0, le=100)
     ssc_passout_year: int | None = None
     inter_college: str | None = None
-    inter_score: float | None = None
+    inter_score: float | None = Field(None, ge=0, le=100)
     inter_passout_year: int | None = None
     diploma_college: str | None = None
-    diploma_score: float | None = None
+    diploma_score: float | None = Field(None, ge=0, le=100)
     diploma_passout_year: int | None = None
-    btech_cgpa: float | None = None
-    backlogs_count: int | None = None
+    btech_cgpa: float | None = Field(None, ge=0, le=10)
+    backlogs_count: int | None = Field(None, ge=0, le=200)
 
     @field_validator("dob")
     @classmethod

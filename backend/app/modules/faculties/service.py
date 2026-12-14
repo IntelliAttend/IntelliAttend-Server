@@ -231,13 +231,11 @@ class FacultyService:
 
             if "name" in data:
                 user.name = data["name"]
-            if "email" in data:
-                existing = await session.execute(
-                    scope_select(select(User), User).where(User.email == data["email"], User.id != faculty_id)
-                )
-                if existing.scalar_one_or_none():
-                    raise ValueError("EMAIL_EXISTS")
-                user.email = data["email"]
+            if "email" in data and data["email"] != user.email:
+                # FACULTY-001: Firebase is the credential store. Writing a raw
+                # email here without updating Firebase leaves identity and DB
+                # divergent, so email changes go through a dedicated flow.
+                raise ValueError("EMAIL_CHANGE_NOT_SUPPORTED")
             if "phone" in data:
                 user.phone = data["phone"]
 

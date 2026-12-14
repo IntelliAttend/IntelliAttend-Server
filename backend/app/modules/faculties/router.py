@@ -100,6 +100,11 @@ async def update_faculty(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Faculty record was changed by someone else. Reload and retry.",
             )
+        if str(e) == "EMAIL_CHANGE_NOT_SUPPORTED":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Email changes require the dedicated identity-change flow.",
+            )
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
 

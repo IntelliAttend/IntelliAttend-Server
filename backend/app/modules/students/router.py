@@ -150,4 +150,6 @@ async def toggle_student_status(
         new_status = await StudentService.toggle_status(user_id, body.current_status, ctx.uid)
         return schemas.ToggleStatusResponse(user_id=user_id, new_status=new_status)
     except ValueError as e:
+        if str(e) in ("STALE_STATUS", "NOT_A_STUDENT"):
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
