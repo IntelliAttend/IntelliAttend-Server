@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from pydantic import BaseModel, Field
 
 
@@ -13,6 +15,7 @@ class CreateSectionRequest(BaseModel):
 
 
 class UpdateSectionRequest(BaseModel):
+    expected_updated_at: datetime | None = None
     term_id: str | None = None
     batch_id: int | None = None
     name: str | None = Field(None, min_length=1, max_length=100)

@@ -277,11 +277,20 @@ class SectionService:
 
     @staticmethod
     async def update_section(section_id: str, data: dict) -> None:
+        data = dict(data)
+        expected = data.pop("expected_updated_at", None)
         factory = get_session_factory()
         async with factory() as session:
             section = guard_fetch_or_none(await session.get(Section, section_id))
             if not section:
                 raise ValueError("SECTION_NOT_FOUND")
+
+            # ADMIN-004: refuse a stale section save.
+            if expected is not None and section.updated_at is not None:
+                loaded = expected.replace(tzinfo=None) if expected.tzinfo else expected
+                current = section.updated_at.replace(tzinfo=None) if section.updated_at.tzinfo else section.updated_at
+                if current != loaded:
+                    raise ValueError("VERSION_CONFLICT")
 
             for key, value in data.items():
                 if value is not None and hasattr(section, key):

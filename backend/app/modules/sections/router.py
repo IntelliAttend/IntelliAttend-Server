@@ -70,6 +70,11 @@ async def update_section(
     except ValueError as e:
         if str(e) == "SECTION_NOT_FOUND":
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Section not found")
+        if str(e) == "VERSION_CONFLICT":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Section was changed by someone else. Reload and retry.",
+            )
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
 
