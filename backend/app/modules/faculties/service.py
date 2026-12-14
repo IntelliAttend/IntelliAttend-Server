@@ -174,6 +174,7 @@ class FacultyService:
                     name=data["name"],
                     phone=data.get("phone", ""),
                     role="faculty",
+                    institution_id=institution_id or None,
                     firebase_uid=fb_uid,
                     auth_status="pending",
                     is_active=True,
