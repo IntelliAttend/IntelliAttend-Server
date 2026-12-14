@@ -79,7 +79,7 @@ openpyxl>=3.1.0            # .xlsx report templates + export (core/report_engine
 # PDF generation (official question papers)
 # ─────────────────────────────────────────────────────────────────────────────
 playwright>=1.65.0         # headless Chromium prints the Phase 5 template HTML to PDF
-pypdf>=5.1.0               # page count/metadata for generated PDFs (no rendering)
+pypdf>=6.21.4               # page count/metadata for generated PDFs (no rendering)
 
 # ─────────────────────────────────────────────────────────────────────────────
 # ID card artifacts

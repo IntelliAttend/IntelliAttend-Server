@@ -31,8 +31,8 @@ from uuid import uuid4
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from app.core.config import settings
-from app.core.security import decode_token
 from app.core.rbac.permissions import Permission
+from app.core.security import decode_token
 
 
 def can_join_admin_rooms(role: str, permissions: set[str] | list[str]) -> bool:

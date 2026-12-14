@@ -248,7 +248,7 @@ pyjwt==2.15.1
     # via
     #   -r requirements.in
     #   firebase-admin
-pypdf==5.1.0
+pypdf==6.21.4
     # via -r requirements.in
 playwright==1.65.3
     # via -r requirements.in
