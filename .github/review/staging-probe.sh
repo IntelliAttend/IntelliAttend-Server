@@ -5,7 +5,11 @@ API="https://api-stage.intelliattend.app"
 KEY="AIzaSyCI7bNsb7gDg315QVQT3nDa6_BkYnV5XQE"
 
 echo '=== MINT TOKEN (staging Firebase service account, read-only) ==='
-ADMIN_EMAIL=$($COMPOSE exec -T db-staging sh -c "psql -U \$POSTGRES_USER -d \$POSTGRES_DB -Atc \"select email from users where role in ('admin','super_admin','platform_admin') and is_active=true order by email limit 1\"")
+echo '--- institution statuses ---'
+$COMPOSE exec -T db-staging sh -c "psql -U \$POSTGRES_USER -d \$POSTGRES_DB -c \"select status, count(*) from institutions group by status order by status\""
+echo '--- candidate admins in ACTIVE tenants ---'
+$COMPOSE exec -T db-staging sh -c "psql -U \$POSTGRES_USER -d \$POSTGRES_DB -c \"select u.email, u.role, u.institution_id, i.status from users u join institutions i on i.id = u.institution_id where u.is_active = true and i.status = 'active' and u.role in ('admin','super_admin','platform_admin') order by u.email limit 10\""
+ADMIN_EMAIL=$($COMPOSE exec -T db-staging sh -c "psql -U \$POSTGRES_USER -d \$POSTGRES_DB -Atc \"select u.email from users u join institutions i on i.id = u.institution_id where u.is_active = true and i.status = 'active' and u.role in ('admin','super_admin','platform_admin') order by u.email limit 1\"")
 echo "probe user: $ADMIN_EMAIL"
 if [ -z "$ADMIN_EMAIL" ]; then echo 'NO_ADMIN_USER'; exit 1; fi
 $COMPOSE cp /tmp/mint_token.py api-staging:/tmp/mint_token.py >/dev/null 2>&1
