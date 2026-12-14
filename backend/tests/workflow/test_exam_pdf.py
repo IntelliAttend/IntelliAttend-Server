@@ -485,6 +485,11 @@ def test_pdf_html_page_border_is_drawn():
     assert "<svg" in html or "image/svg" in html
     assert "1d4ed8" in html
     assert "background-image:url" in html
+    # The frame is painted against the physical page, inset from the sheet
+    # edge, not inset inside the text area (which crossed the header/rows).
+    assert "background-position:-" in html
+    assert "background-size:210mm 297mm" in html
+    assert "viewBox%3D%220%200%20210%20297%22" in html
 
 
 def test_pdf_html_applies_section_styles_and_canvas_elements():

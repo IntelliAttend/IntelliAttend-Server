@@ -1689,6 +1689,12 @@ def _inline_header_html(
     right_logo_html = _logo_html(header["right_logo"], right_logo)
     left_text_html = _text_html(left_text, left_text_on)
     right_text_html = _text_html(right_text, right_text_on)
+    # Equal side columns keep the institution block truly centred, whichever
+    # logo is wider, and keep the regulation box aligned with the right logo.
+    side_mm = max(
+        _num(header["left_logo"].get("width"), 20, 5, 60) if left_logo_html else 0.0,
+        _num(header["right_logo"].get("width"), 20, 5, 60) if right_logo_html else 0.0,
+    )
 
     name = str(inst.get("name") or "")
     details = str(inst.get("details") or "")
@@ -1774,13 +1780,14 @@ def _inline_header_html(
             "</div>"
         )
     return (
-        f'<div class="pheader" style="{border}margin-bottom:3mm;{_transform_css(header)}">'
+        f'<div class="pheader" style="{border}margin-bottom:5mm;{_transform_css(header)}">'
         f"{codes_html}"
         f"{rows_html}"
-        '<div class="pheader-row">'
-        f'<div class="pheader-side" style="text-align:left;">{left_logo_html}</div>'
+        '<div class="pheader-row" '
+        f'style="grid-template-columns:{_mm(side_mm)}mm minmax(0,1fr) {_mm(side_mm)}mm;">'
+        f'<div class="pheader-side" style="justify-content:flex-start;">{left_logo_html}</div>'
         f"{center}"
-        f'<div class="pheader-side" style="text-align:right;">{right_logo_html}</div>'
+        f'<div class="pheader-side" style="justify-content:flex-end;">{right_logo_html}</div>'
         "</div>"
         f"{roll_html}"
         # Examination details belong to the header block: they print above the
@@ -2379,11 +2386,6 @@ def build_pdf_html(
     # the header never repeats, while the footer/page number stays on every page.
     first_page_css = ""
     base_top_margin = top_margin
-    if header_css:
-        first_page_css = (
-            f"@page:first {{ margin-top:{_mm(top_margin)}mm; {header_css} }}"
-        )
-        base_top_margin = margins["top"]
 
     footer_css = ""
     if footer["enabled"]:
@@ -2444,33 +2446,54 @@ def build_pdf_html(
 
     print_sides = page["print_sides"]
     page_border = page["border"]
-    bg_height = max(20.0, height_mm - top_margin - bottom_margin)
-    background_css = f"background-color:{page['background']};"
-    if page_border.get("enabled"):
+
+    def _page_background(top_offset_mm: float) -> str:
+        """Page background plus the optional border frame.
+
+        An ``@page`` background is anchored to the page's content box, so the
+        artwork is shifted by the active margins to start at the physical page
+        origin. The frame is then inset from the *page edge* exactly as the
+        designer draws it, rather than inset inside the text area (which made
+        the border cross the letterhead and the question rows).
+        """
+        css = f"background-color:{page['background']};"
+        if not page_border.get("enabled"):
+            return css + "background-image:none;"
         inset = _num(page_border.get("inset"), 4, 0, 20)
         dash = ""
         if page_border.get("style") == "dashed":
             dash = ' stroke-dasharray="3 2"'
         elif page_border.get("style") == "dotted":
             dash = ' stroke-dasharray="0.6 1.6" stroke-linecap="round"'
-        rect_w = max(1.0, content_width - 2 * inset)
-        rect_h = max(1.0, bg_height - 2 * inset)
+        rect_w = max(1.0, width_mm - 2 * inset)
+        rect_h = max(1.0, height_mm - 2 * inset)
         border_width = _num(page_border.get("width"), 0.5, 0.1, 5)
         border_color = page_border.get("color", "#0f172a")
         svg = (
-            f'<svg xmlns="http://www.w3.org/2000/svg" width="{_mm(content_width)}mm"'
-            f' height="{_mm(bg_height)}mm" viewBox="0 0 {_mm(content_width)} {_mm(bg_height)}">'
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="{_mm(width_mm)}mm"'
+            f' height="{_mm(height_mm)}mm" viewBox="0 0 {_mm(width_mm)} {_mm(height_mm)}">'
             f'<rect x="{_mm(inset)}" y="{_mm(inset)}" width="{_mm(rect_w)}"'
             f' height="{_mm(rect_h)}" fill="none" stroke="{border_color}"'
             f' stroke-width="{_mm(border_width)}"{dash}/></svg>'
         )
-        background_css += (
+        return css + (
             f'background-image:url("data:image/svg+xml,{quote(svg, safe="")}");'
-            "background-repeat:no-repeat;background-position:0 0;"
-            f"background-size:{_mm(content_width)}mm {_mm(bg_height)}mm;"
+            "background-repeat:no-repeat;"
+            f"background-position:-{_mm(margins['left'])}mm -{_mm(top_offset_mm)}mm;"
+            f"background-size:{_mm(width_mm)}mm {_mm(height_mm)}mm;"
         )
-    else:
-        background_css += "background-image:none;"
+
+    if header_css:
+        # Page 1 uses the taller letterhead margin; reposition the frame for
+        # that page so it stays 4 mm from the sheet edge instead of drifting
+        # down with the content box.
+        first_page_css = (
+            f"@page:first {{ margin-top:{_mm(top_margin)}mm; "
+            f"{_page_background(top_margin)} {header_css} }}"
+        )
+        base_top_margin = margins["top"]
+
+    background_css = _page_background(base_top_margin)
 
     tabular_columns = (
         {
@@ -2534,8 +2557,8 @@ body {{
   -webkit-print-color-adjust:exact; print-color-adjust:exact;
 }}
 .content {{ position:relative; z-index:2; }}
-.exam-details {{ display:grid; grid-template-columns:1fr 1fr; column-gap:6mm; row-gap:1.2mm;
-  margin-top:1.5mm; font-size:1em; font-weight:700; break-inside:avoid; }}
+.exam-details {{ display:grid; grid-template-columns:1fr 1fr; column-gap:8mm; row-gap:2mm;
+  margin-top:2.5mm; margin-bottom:1mm; font-size:1em; font-weight:700; break-inside:avoid; }}
 .exam-item {{ display:flex; gap:1.5mm; min-width:0; }}
 /* Balanced columns: the second cell of each pair aligns right; an unpaired
    final detail spans the row on its natural side. */
@@ -2543,17 +2566,18 @@ body {{
 .exam-item.full {{ grid-column:1 / -1; }}
 .exam-item span:last-child {{ min-width:0; overflow-wrap:anywhere; }}
 .exam-label {{ font-weight:inherit; white-space:nowrap; }}
-.paper-instructions {{ font-size:0.86em; font-style:italic; opacity:0.72; margin-bottom:2mm; white-space:pre-line; }}
+.paper-instructions {{ font-size:0.86em; font-style:italic; opacity:0.72; margin:0 0 3.5mm;
+  line-height:1.5; white-space:pre-line; }}
 .paper-instructions.tabular {{ font-style:normal; opacity:1; }}
 .section-title {{ text-align:center; font-weight:700; letter-spacing:0.04em; text-transform:uppercase;
-  margin-top:1mm; margin-bottom:2.5mm; break-after:avoid; }}
+  margin-top:0; margin-bottom:1mm; break-after:avoid; }}
 .section-title.tabular {{ text-transform:none; }}
-.section-instructions {{ font-size:0.86em; font-style:italic; opacity:0.72; margin-bottom:2mm;
+.section-instructions {{ font-size:0.86em; font-style:italic; opacity:0.72; margin:0 0 2.5mm;
   white-space:pre-line; break-after:avoid; }}
-.section-instructions.tabular {{ text-align:center; font-style:normal; opacity:1; margin-top:-1mm; }}
-.section-heading-row {{ break-after:avoid; }}
-.section-marks {{ font-weight:600; white-space:nowrap; }}
-.section-attempt {{ font-size:0.86em; font-style:italic; opacity:0.8; margin:-1mm 0 2mm 0;
+.section-instructions.tabular {{ text-align:center; font-style:normal; opacity:1; margin-top:0; }}
+.section-heading-row {{ margin-top:4mm; break-after:avoid; break-inside:avoid; }}
+.section-marks {{ font-weight:600; white-space:nowrap; margin-bottom:2.5mm; }}
+.section-attempt {{ font-size:0.86em; font-style:italic; opacity:0.8; margin:0 0 2.5mm 0;
   break-after:avoid; text-align:center; }}
 .q {{ display:grid; grid-template-columns:9mm 1fr 10mm; column-gap:2mm;
   align-items:start; break-inside:avoid; }}
@@ -2564,15 +2588,16 @@ body {{
 .or {{ text-align:center; font-weight:700; font-size:0.9em; margin:1.5mm 0; break-inside:avoid; }}
 .pheader {{ display:block; }}
 .pheader-codes {{ display:flex; justify-content:space-between; align-items:flex-start;
-  gap:3mm; margin-bottom:1.5mm; }}
+  gap:3mm; margin-bottom:4mm; }}
 .pheader-code-left {{ flex:1 1 auto; min-width:0; text-align:left; }}
 .pheader-code-right {{ flex:0 0 auto; text-align:right; }}
-.pheader-row {{ display:flex; align-items:flex-start; gap:3mm; }}
-.pheader-side {{ flex:0 0 auto; display:flex; align-items:center; gap:2mm; max-width:32%; }}
+.pheader-row {{ display:grid; align-items:center; column-gap:3mm; }}
+.pheader-side {{ display:flex; align-items:center; min-width:0; }}
 .pheader-logo {{ display:block; object-fit:contain; }}
 .pheader-text {{ display:inline-block; white-space:pre-line; }}
-.pheader-center {{ flex:1 1 auto; min-width:0; text-align:center; }}
-.pheader-details {{ line-height:1.35; }}
+.pheader-center {{ min-width:0; text-align:center; }}
+.pheader-name {{ line-height:1.2; }}
+.pheader-details {{ line-height:1.4; }}
 .rollno {{ display:flex; align-items:center; justify-content:center; gap:2.5mm; margin-top:1mm; }}
 .rollno-boxes {{ display:flex; }}
 .rollno-boxes i {{ width:8mm; height:6mm; border:0.3mm solid {body.get('color', '#0f172a')};
@@ -2583,15 +2608,15 @@ body {{
   border-radius:0; margin:0 -0.3mm -0.3mm 0; }}
 .rollno-underline {{ border:none; border-bottom:0.3mm solid {body.get('color', '#0f172a')}; }}
 .pheader-extra-row {{ display:flex; gap:4mm; margin-top:0.8mm; width:100%; }}
-.qt-row {{ display:grid; grid-template-columns:7mm 7mm minmax(0,1fr) 12mm 15mm 14mm;
-  column-gap:2mm; align-items:start; break-inside:avoid; }}
+.qt-row {{ display:grid; grid-template-columns:6mm 4mm minmax(0,1fr) 12mm 15mm 14mm;
+  column-gap:1.5mm; align-items:start; break-inside:avoid; margin-bottom:1mm; }}
 .qt-head {{ font-weight:700; font-size:0.82em;
-  padding-bottom:0.6mm; margin-bottom:1.2mm; }}
+  padding-bottom:1mm; margin-bottom:2mm; }}
 .qt-num, .qt-letter {{ font-weight:600; }}
 .qt-text {{ min-width:0; }}
 .qt-marks {{ text-align:right; }}
 .mcq-options {{ display:grid; grid-template-columns:1fr 1fr; column-gap:4mm; margin-top:1mm;
-  font-size:0.92em; }}
+  margin-bottom:0.5mm; font-size:0.92em; }}
 .mcq-option {{ display:flex; gap:1.5mm; break-inside:avoid; }}
 .mcq-letter {{ flex:0 0 auto; }}
 .paper-image {{ display:block; max-width:100%; max-height:{image_max_height}mm; margin:0.5mm 0; object-fit:contain; }}
