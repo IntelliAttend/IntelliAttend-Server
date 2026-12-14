@@ -1,0 +1,167 @@
+name: Staging Functional Audit (temporary, read-only)
+
+# TEMPORARY audit workflow on branch review/staging-audit.
+#  - SSH inventory of the staging droplet (containers, migration state, tables)
+#  - Authenticated GET-only probes of exam-management + ID-card/RFID/platform APIs
+# The command/output is echoed in the job log for audit. Reverted after use.
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: staging-functional-audit
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  SSH_OPTS: -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o TCPKeepAlive=yes -o StrictHostKeyChecking=accept-new -i ~/.ssh/staging_key
+  API: https://api-stage.intelliattend.app
+
+jobs:
+  inventory:
+    name: SSH inventory of staging
+    runs-on: ubuntu-latest
+    environment: test
+    steps:
+      - name: Install doctl
+        run: |
+          set -euo pipefail
+          curl -fsSL -m 120 \
+            https://github.com/digitalocean/doctl/releases/download/v2.7.0/doctl-2.7.0-linux-amd64.tar.gz \
+            | tar -xz
+          sudo install -m 0755 doctl /usr/local/bin/doctl
+      - name: Temporarily allow runner IP
+        id: ssh_allow
+        env:
+          DO_ACCESS_TOKEN: ${{ secrets.DO_ACCESS_TOKEN }}
+        run: |
+          set -euo pipefail
+          RUNNER_IP=$(curl -sS -m 10 https://api.ipify.org)
+          doctl auth init -t "$DO_ACCESS_TOKEN"
+          doctl compute firewall add-rules 6865c1b7-2ad4-43ac-9db8-8a640f10a72d \
+            --inbound-rules "protocol:tcp,ports:22,address:${RUNNER_IP}/32,action:allow"
+          echo "ip=${RUNNER_IP}" >> "$GITHUB_OUTPUT"
+      - name: Configure staging SSH
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.STAGING_SSH_KEY }}" > ~/.ssh/staging_key
+          chmod 600 ~/.ssh/staging_key
+          for i in $(seq 1 20); do
+            if ssh-keyscan -T 8 -H "${{ secrets.STAGING_HOST }}" >> ~/.ssh/known_hosts 2>/dev/null \
+              && [ -s ~/.ssh/known_hosts ]; then echo "host key captured on attempt $i"; break; fi
+            sleep 3
+          done
+      - name: Inventory
+        run: |
+          ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" 'bash -s' <<'SH'
+          echo '=== HOST ==='; hostname; date -u; uptime
+          echo '=== COMPOSE PS ==='
+          cd /opt/intelliattend-staging && docker compose -f docker-compose.staging.yml --env-file backend/.env.staging ps
+          echo '=== API CONTAINER ==='
+          docker inspect --format 'status={{.State.Status}} health={{if .State.Health}}{{.State.Health.Status}}{{end}} restarts={{.RestartCount}} started={{.State.StartedAt}} image={{.Config.Image}}' intelliattend-api-staging
+          echo '=== DB ALEMBIC VERSION ==='
+          cd /opt/intelliattend-staging && docker compose -f docker-compose.staging.yml --env-file backend/.env.staging exec -T db-staging sh -c 'psql -U $POSTGRES_USER -d $POSTGRES_DB -tAc "select version_num from alembic_version"'
+          echo '=== EXAM TABLES + ROW COUNTS ==='
+          cd /opt/intelliattend-staging && docker compose -f docker-compose.staging.yml --env-file backend/.env.staging exec -T db-staging sh -c 'psql -U $POSTGRES_USER -d $POSTGRES_DB -c "select relname, n_live_tup from pg_stat_user_tables where relname like '\''exam%'\'' or relname in ('\''examinations'\'','\''exam_templates'\'') order by relname"'
+          echo '=== ID CARD / RFID TABLES + ROW COUNTS ==='
+          cd /opt/intelliattend-staging && docker compose -f docker-compose.staging.yml --env-file backend/.env.staging exec -T db-staging sh -c 'psql -U $POSTGRES_USER -d $POSTGRES_DB -c "select relname, n_live_tup from pg_stat_user_tables where relname like '\''id_card%'\'' or relname like '\''rfid%'\'' or relname like '\''idcard%'\'' order by relname"'
+          echo '=== EXAM MODULE FILES PRESENT ==='
+          ls /opt/intelliattend-staging/backend/app/modules/exam_management/
+          echo '=== ID CARD MODULE FILES PRESENT ==='
+          ls /opt/intelliattend-staging/backend/app/modules/id_cards/ | head -20
+          echo '=== RECENT API ERRORS (2h) ==='
+          cd /opt/intelliattend-staging && docker compose -f docker-compose.staging.yml --env-file backend/.env.staging logs --since 2h api-staging 2>&1 | grep -iE 'traceback|exception|ERROR -' | grep -v -i 'span' | tail -20
+          echo '=== INVENTORY DONE ==='
+          SH
+      - name: Revoke runner IP
+        if: always()
+        env:
+          DO_ACCESS_TOKEN: ${{ secrets.DO_ACCESS_TOKEN }}
+          RUNNER_IP: ${{ steps.ssh_allow.outputs.ip }}
+        run: |
+          set -u
+          if [ -z "${RUNNER_IP:-}" ]; then exit 0; fi
+          doctl auth init -t "$DO_ACCESS_TOKEN"
+          doctl compute firewall remove-rules 6865c1b7-2ad4-43ac-9db8-8a640f10a72d \
+            --inbound-rules "protocol:tcp,ports:22,address:${RUNNER_IP}/32,action:allow"
+      - name: Cleanup key
+        if: always()
+        run: rm -f ~/.ssh/staging_key
+
+  probes:
+    name: Authenticated GET probes (both systems)
+    runs-on: ubuntu-latest
+    environment: test
+    steps:
+      - name: Mint staging token
+        id: mint
+        env:
+          EMAIL: superadmin@intelliattend.com
+          PASSWORD: ${{ secrets.STAGING_ADMIN_PASSWORD }}
+          FIREBASE_KEY: ${{ secrets.VITE_FIREBASE_API_KEY_STAGING }}
+        run: |
+          set -euo pipefail
+          KEY="$FIREBASE_KEY"; if [ -z "$KEY" ]; then KEY="AIzaSyCI7bNsb7gDg315QVQT3nDa6_BkYnV5XQE"; fi
+          RESP=$(curl -sS -X POST "https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=$KEY" \
+            -H 'Content-Type: application/json' \
+            -d "{\"email\":\"$EMAIL\",\"password\":\"$PASSWORD\",\"returnSecureToken\":true}")
+          TOKEN=$(printf '%s' "$RESP" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("idToken",""))')
+          if [ -z "$TOKEN" ]; then echo "TOKEN_MINT_FAILED"; printf '%s' "$RESP" | head -c 300; exit 1; fi
+          echo "TOKEN_MINTED"
+          echo "id_token=$TOKEN" >> "$GITHUB_OUTPUT"
+      - name: Probe endpoints
+        env:
+          TOKEN: ${{ steps.mint.outputs.id_token }}
+        run: |
+          set -uo pipefail
+          probe() {
+            local label="$1" path="$2"
+            code=$(curl -sS -o /tmp/p.json -w "%{http_code}" -m 25 "$API$path" \
+              -H 'Content-Type: application/json' -H "Authorization: Bearer $TOKEN")
+            printf '%-12s  %-58s %s  ' "$label" "$path" "$code"
+            head -c 180 /tmp/p.json | tr -d '\n'; echo
+          }
+          echo '=== CORE AUTH ==='
+          probe auth-permissions /api/v1/auth/permissions
+          probe me-context /api/v1/me/context
+          probe platform-dashboard /api/v1/platform/dashboard
+          echo '=== EXAMINATION MANAGEMENT (Sumith) ==='
+          probe exam-templates /api/v1/exam-templates
+          probe exam-standard /api/v1/exam-templates/standard
+          probe examinations /api/v1/examinations
+          probe exam-papers /api/v1/exam-papers
+          probe exam-assignments /api/v1/exam-papers/assignments/mine
+          probe exam-review-ws /api/v1/exam-papers/review/workspace
+          probe exam-groups /api/v1/exam-papers/groups
+          probe exam-setup-cats /api/v1/exam-setup/categories
+          probe exam-setup-depts /api/v1/exam-setup/departments
+          probe exam-setup-prefs /api/v1/exam-setup/preferences
+          probe exam-setup-programs /api/v1/exam-setup/programs
+          probe exam-setup-sections /api/v1/exam-setup/sections
+          probe exam-setup-subjects /api/v1/exam-setup/subjects
+          echo '=== ID CARD / RFID (Sai Sathvik) ==='
+          probe idcard-cards /api/v1/id-cards/cards
+          probe idcard-config /api/v1/id-cards/config
+          probe idcard-features /api/v1/id-cards/features
+          probe idcard-templates /api/v1/id-cards/templates
+          probe idcard-published /api/v1/id-cards/templates/published
+          probe idcard-access-matrix /api/v1/id-cards/access/matrix
+          probe idcard-capabilities /api/v1/id-cards/access/capabilities
+          probe idcard-audit /api/v1/id-cards/audit
+          probe idcard-orders /api/v1/id-cards/orders
+          probe idcard-settings /api/v1/id-cards/settings
+          probe idcard-workflow /api/v1/id-cards/workflow
+          probe idcard-presets /api/v1/id-cards/workflow-presets
+          probe rfid-zones /api/v1/rfid/zones
+          probe rfid-readers /api/v1/rfid/readers
+          probe rfid-policies /api/v1/rfid/policies
+          probe rfid-cards /api/v1/rfid/cards
+          probe rfid-events /api/v1/rfid/events
+          echo '=== PLATFORM GOVERNANCE ==='
+          probe plat-templates /api/v1/platform/id-cards/templates
+          probe plat-features /api/v1/platform/id-cards/features
+          probe plat-admins /api/v1/platform/id-cards/admins
+          probe plat-access-admins /api/v1/platform/id-cards/access/admins
+          echo '=== PROBES DONE ==='
