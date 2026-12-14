@@ -56,7 +56,12 @@ jobs:
           done
       - name: Inventory
         run: |
-          ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" 'bash -s' < .github/review/staging-inventory.sh
+          # Copy the script to the host first: piping it into `bash -s` lets
+          # `docker compose exec` consume the remaining stdin as its own.
+          ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" \
+            'cat > /tmp/ia-audit.sh' < .github/review/staging-inventory.sh
+          ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" \
+            'bash /tmp/ia-audit.sh' < /dev/null
       - name: Revoke runner IP
         if: always()
         env:
