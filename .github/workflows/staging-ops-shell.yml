@@ -1,0 +1,96 @@
+name: Staging Ops Shell (manual)
+
+# TEMPORARY review workflow (branch review/staging-inspect): run one-off
+# READ-ONLY operational commands on the staging droplet, mirroring the
+# production ops-shell.yml pattern but with staging secrets. The command is
+# echoed in full in the job log so every run is auditable. Delete this
+# workflow/branch after the review.
+
+on:
+  workflow_dispatch:
+    inputs:
+      command:
+        description: "Shell command to run on the STAGING droplet as the staging user (read-only intent)"
+        type: string
+        required: true
+
+concurrency:
+  group: staging-ops-shell
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  SSH_OPTS: -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o TCPKeepAlive=yes -o StrictHostKeyChecking=accept-new -i ~/.ssh/staging_key
+  APP_DIR: /opt/intelliattend-staging
+
+jobs:
+  run:
+    name: Run command on staging droplet
+    runs-on: ubuntu-latest
+    environment: test
+    steps:
+      - name: Install doctl
+        run: |
+          set -euo pipefail
+          curl -fsSL -m 120 \
+            https://github.com/digitalocean/doctl/releases/download/v2.7.0/doctl-2.7.0-linux-amd64.tar.gz \
+            | tar -xz
+          sudo install -m 0755 doctl /usr/local/bin/doctl
+          doctl version
+
+      - name: Temporarily allow this runner's IP for staging SSH
+        id: ssh_allow
+        env:
+          DO_ACCESS_TOKEN: ${{ secrets.DO_ACCESS_TOKEN }}
+        run: |
+          set -euo pipefail
+          FIREWALL_ID=6865c1b7-2ad4-43ac-9db8-8a640f10a72d
+          RUNNER_IP=$(curl -sS -m 10 https://api.ipify.org)
+          echo "runner_ip=$RUNNER_IP"
+          doctl auth init -t "$DO_ACCESS_TOKEN"
+          doctl compute firewall add-rules "$FIREWALL_ID" \
+            --inbound-rules "protocol:tcp,ports:22,address:${RUNNER_IP}/32,action:allow"
+          echo "ip=${RUNNER_IP}" >> "$GITHUB_OUTPUT"
+
+      - name: Configure staging SSH
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.STAGING_SSH_KEY }}" > ~/.ssh/staging_key
+          chmod 600 ~/.ssh/staging_key
+          for i in $(seq 1 20); do
+            if ssh-keyscan -T 8 -H "${{ secrets.STAGING_HOST }}" >> ~/.ssh/known_hosts 2>/dev/null \
+              && [ -s ~/.ssh/known_hosts ]; then
+              echo "Host key captured on attempt $i"
+              break
+            fi
+            sleep 3
+          done
+
+      - name: Run command
+        env:
+          OPS_COMMAND: ${{ inputs.command }}
+        run: |
+          set -o pipefail
+          echo "--- Command ---"
+          printf '%s\n' "$OPS_COMMAND"
+          echo "--- Output ---"
+          ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" "$OPS_COMMAND"
+
+      - name: Revoke temporary runner IP from staging firewall
+        if: always()
+        env:
+          DO_ACCESS_TOKEN: ${{ secrets.DO_ACCESS_TOKEN }}
+          RUNNER_IP: ${{ steps.ssh_allow.outputs.ip }}
+        run: |
+          set -u
+          if [ -z "${RUNNER_IP:-}" ]; then echo "No runner IP recorded; nothing to revoke"; exit 0; fi
+          doctl auth init -t "$DO_ACCESS_TOKEN"
+          doctl compute firewall remove-rules 6865c1b7-2ad4-43ac-9db8-8a640f10a72d \
+            --inbound-rules "protocol:tcp,ports:22,address:${RUNNER_IP}/32,action:allow"
+          echo "Revoked staging SSH access for $RUNNER_IP"
+
+      - name: Cleanup
+        if: always()
+        run: rm -f ~/.ssh/staging_key
