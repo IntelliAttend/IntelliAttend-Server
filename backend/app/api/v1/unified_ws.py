@@ -63,6 +63,15 @@ async def legacy_section_websocket(websocket: WebSocket, section_id: str):
         logger.warning("WS(legacy) AUTH FAILED: missing token")
         return
 
+    # SECURITY-004: legacy raw-token URL auth is development-only.
+    from app.core.config import settings
+
+    if settings.ENVIRONMENT.strip().lower() not in {"development", "local", "test"}:
+        await websocket.accept()
+        await websocket.close(code=1008, reason="Legacy token URL auth disabled")
+        logger.warning("WS(legacy) AUTH FAILED: raw token rejected outside development")
+        return
+
     try:
         from firebase_admin import auth as firebase_auth
 
@@ -216,6 +225,16 @@ async def unified_websocket(websocket: WebSocket):
             logger.warning("WS AUTH FAILED: ticket error: %s", e)
             return
     elif token:
+        # SECURITY-004: a long-lived token in a URL query string leaks into
+        # proxy logs and browser history. Only the short-lived one-time ticket
+        # is acceptable outside development.
+        from app.core.config import settings
+
+        if settings.ENVIRONMENT.strip().lower() not in {"development", "local", "test"}:
+            await websocket.accept()
+            await websocket.close(code=1008, reason="Raw token in WS URL is not allowed; use a ticket")
+            logger.warning("WS AUTH FAILED: raw token rejected outside development")
+            return
         try:
             if token_type == "firebase":
                 from firebase_admin import auth as firebase_auth

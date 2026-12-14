@@ -236,11 +236,20 @@ async def lifespan(app: FastAPI):
 
 
 # Initialize FastAPI app
+# SECURITY-002: interactive/OpenAPI docs are a development convenience, not
+# a production surface. They enumerate every route to anonymous callers.
+_DOCS_ENABLED = settings.ENVIRONMENT.strip().lower() in {
+    "development", "local", "test"
+}
+
 app = FastAPI(
     title="IntelliAttend API",
     description="IntelliAttend API — Attendance Management System",
     version=settings.VERSION,
     lifespan=lifespan,
+    docs_url="/docs" if _DOCS_ENABLED else None,
+    redoc_url="/redoc" if _DOCS_ENABLED else None,
+    openapi_url="/openapi.json" if _DOCS_ENABLED else None,
 )
 
 
@@ -1457,7 +1466,7 @@ async def root():
     return {
         "message": "Welcome to IntelliAttend API v2.1 (Optimized)",
         "version": "2.1.0",
-        "docs": "/docs",
+        **({"docs": "/docs"} if _DOCS_ENABLED else {}),
     }
 
 

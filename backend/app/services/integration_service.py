@@ -143,8 +143,13 @@ class IntegrationService:
         if not raw_key:
             raise ApiKeyInvalidError("No API key presented")
         digest = hash_key(raw_key)
+        # A public API-key call has no authenticated tenant context. Look the
+        # key up globally, then require it to carry an institution; the caller
+        # binds that tenant before any report runs.
         stmt = scope_select(
-            select(ApiKey).where(ApiKey.key_hash == digest), ApiKey
+            select(ApiKey).where(ApiKey.key_hash == digest),
+            ApiKey,
+            allow_no_campus=True,
         )
         key = (await session.execute(stmt)).scalar_one_or_none()
         if key is None:
@@ -153,6 +158,8 @@ class IntegrationService:
             raise ApiKeyInvalidError("API key has been revoked")
         if key.expires_at is not None and key.expires_at <= datetime.now(UTC):
             raise ApiKeyInvalidError("API key has expired")
+        if not key.institution_id:
+            raise ApiKeyInvalidError("API key has no tenant")
 
         key.last_used_at = datetime.now(UTC)
         key.request_count = (key.request_count or 0) + 1
@@ -241,6 +248,37 @@ class IntegrationService:
             "events": endpoint.events,
             "secret": secret,
         }
+
+    @staticmethod
+    async def deactivate_webhook(
+        endpoint_id: str, *, session: AsyncSession | None = None
+    ) -> dict[str, Any]:
+        """Disable a webhook so delivery stops immediately (API-021)."""
+        if session is not None:
+            return await IntegrationService._deactivate_webhook_in(session, endpoint_id)
+        factory = get_session_factory()
+        async with factory() as own:
+            out = await IntegrationService._deactivate_webhook_in(own, endpoint_id)
+            await own.commit()
+            return out
+
+    @staticmethod
+    async def _deactivate_webhook_in(
+        session: AsyncSession, endpoint_id: str
+    ) -> dict[str, Any]:
+        endpoint = (
+            await session.execute(
+                scope_select(
+                    select(WebhookEndpoint).where(WebhookEndpoint.id == endpoint_id),
+                    WebhookEndpoint,
+                )
+            )
+        ).scalar_one_or_none()
+        if endpoint is None:
+            raise IntegrationError("Webhook endpoint not found")
+        endpoint.is_active = False
+        await session.flush()
+        return {"id": endpoint.id, "name": endpoint.name, "is_active": False}
 
     @staticmethod
     async def endpoints_for_event(
