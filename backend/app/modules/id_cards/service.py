@@ -6,12 +6,12 @@ blob and no per-school code.
 """
 
 from __future__ import annotations
-from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.tenancy.entitlements import Module
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.models.institution_module import InstitutionModule
 from app.modules.id_cards.config import IdCardConfig
 

@@ -6,7 +6,6 @@ configuration/access metadata is visible here, and every mutation is audited.
 """
 
 from __future__ import annotations
-from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 
 import uuid
 from datetime import UTC, datetime
@@ -18,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.authorization import AuthContext
 from app.core.tenancy.context import platform_level
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.models.idcard_platform import (
     IdcardConfigurationAudit,
     IdcardInstitutionTemplate,

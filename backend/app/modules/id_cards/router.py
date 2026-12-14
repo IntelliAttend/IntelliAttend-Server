@@ -1,7 +1,6 @@
 """Identity-card admin API. Capability-gated; tenant scoped from AuthContext."""
 
 from __future__ import annotations
-from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 
 from datetime import UTC, datetime
 
@@ -21,6 +20,7 @@ from app.core.tenancy.capabilities import (
     template_for_config,
 )
 from app.core.tenancy.capability_guard import require_capability, resolve_user_capabilities
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.models.id_card import IdCardDomain, IdCardOrder
 from app.modules.id_cards import service as config_service
 from app.modules.id_cards.artifact import render_card_png

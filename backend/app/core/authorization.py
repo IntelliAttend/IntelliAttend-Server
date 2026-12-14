@@ -385,9 +385,10 @@ def authorize(
             # requests never need it, so they keep the exact authorize path
             # production uses (and tests that stub get_session_factory for
             # their own endpoint are not disturbed by this lookup).
+            from sqlalchemy.exc import OperationalError, ProgrammingError
+
             from app.core.database import get_session_factory
             from app.models.platform_admin import PlatformAdmin
-            from sqlalchemy.exc import OperationalError, ProgrammingError
 
             factory = get_session_factory()
             try:

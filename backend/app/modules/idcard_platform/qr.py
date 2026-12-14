@@ -11,7 +11,6 @@ endpoint returns only the field set the platform QR config allows.
 """
 
 from __future__ import annotations
-from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 
 import hashlib
 import secrets
@@ -25,6 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.models.id_card import IdCardDomain
 from app.models.idcard_platform import IdcardShortToken
 from app.models.institution import Institution
@@ -261,9 +261,11 @@ async def resolve_public(session: AsyncSession, value: str) -> dict[str, Any]:
     ``{"valid": false}`` response.
     """
     try:
-        config = await _qr_config(session)
+        # The gate call itself is the check: it raises HTTPException when the
+        # QR feature is unavailable; the returned config is not needed here.
+        await _qr_config(session)
     except HTTPException:
-        config = {}
+        pass
     payload = _decode(value)
     card = await _load_card(session, payload)
     return await _public_fields(session, card)

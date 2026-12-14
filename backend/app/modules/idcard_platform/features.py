@@ -8,7 +8,6 @@ RFID and QR are independent features — no dependency is declared between them.
 """
 
 from __future__ import annotations
-from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 
 from fastapi import Depends, HTTPException
 from sqlalchemy import select
@@ -16,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.models.idcard_platform import (
     IdcardFeatureCatalog,
     IdcardInstitutionFeature,

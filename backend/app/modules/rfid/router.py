@@ -5,7 +5,6 @@ separate router with reader device credentials only — never a user login.
 """
 
 from __future__ import annotations
-from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 
 import hashlib
 import hmac
@@ -18,21 +17,23 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import bind_session_tenant, get_session
+from app.core.limiter import get_reader_key, limiter
 from app.core.tenancy.capabilities import Capability
 from app.core.tenancy.capability_guard import ensure_capability, require_capability
-from app.core.tenancy.entitlements import Module as TenantModule, effective_modules
-from app.core.limiter import get_reader_key, limiter
+from app.core.tenancy.entitlements import Module as TenantModule
+from app.core.tenancy.entitlements import effective_modules
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.core.time import now
 from app.models.rfid import RfidAccessPolicy, RfidReader
-from app.modules.rfid.access import RfidAccessResolver
-from app.modules.rfid.errors import CrossTenantError, ReaderAuthError, RfidError
-from app.modules.rfid.registry import RfidRegistryService, normalize_uid
 from app.modules.idcard_institution import settings as institution_settings
 from app.modules.idcard_institution.schemas import PolicyUpdate, RfidSettingsUpdate, ZoneUpdate
 from app.modules.idcard_platform.features import ensure_feature, require_feature
+from app.modules.rfid.access import RfidAccessResolver
+from app.modules.rfid.errors import CrossTenantError, ReaderAuthError, RfidError
+from app.modules.rfid.registry import RfidRegistryService, normalize_uid
 from app.modules.rfid.schemas import (
-    AssignRequest,
     AssignmentOut,
+    AssignRequest,
     DecisionOut,
     ImportRequest,
     LifecycleAction,

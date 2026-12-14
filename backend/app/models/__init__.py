@@ -71,6 +71,7 @@ from app.models.fee import (
     FeeStructure,
     FeeStructureLine,
 )
+from app.models.firmware_release import FirmwareRelease
 from app.models.id_card import IdCardDomain, IdCardOrder, IdCardTemplate
 from app.models.idcard_platform import (
     IdcardConfigurationAudit,
@@ -88,7 +89,6 @@ from app.models.idcard_platform import (
     IdcardWorkflowPreset,
 )
 from app.models.idcard_user_access import IdcardInstitutionAdmin, IdcardUserCapability
-from app.models.firmware_release import FirmwareRelease
 from app.models.idempotency import IdempotencyKey
 from app.models.institution import Institution
 from app.models.institution_client import InstitutionClient

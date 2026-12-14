@@ -6,7 +6,6 @@ data and never writes a chip UID — plastic is handled by the RFID registry.
 """
 
 from __future__ import annotations
-from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 
 import secrets
 from typing import Any
@@ -14,6 +13,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.core.time import now
 from app.models.id_card import IdCardDomain, IdCardOrder, IdCardTemplate
 from app.models.rfid import RfidCardEvent
@@ -29,7 +29,6 @@ from app.modules.id_cards.errors import (
 )
 from app.modules.id_cards.resolvers import resolve_subject
 from app.modules.id_cards.schemas import BulkIssueRequest, OrderCreate, TemplateCreate
-
 
 # Canonical order lifecycle (matches the admin panel workflow).
 ORDER_PENDING = "PENDING"
