@@ -26,7 +26,10 @@ async def create_slot(
     body: schemas.TimetableSlotCreate,
     ctx: AuthContext = Depends(authorize()),
 ):
-    slot_id = await TimetableService.create_slot(body.model_dump(by_alias=True))
+    try:
+        slot_id = await TimetableService.create_slot(body.model_dump(by_alias=True))
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
     return {"id": slot_id, "message": "Timetable slot created"}
 
 

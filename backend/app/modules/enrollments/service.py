@@ -49,7 +49,7 @@ class EnrollmentService:
                     Section.name.label("section_name"),
                 ), Enrollment)
                 .join(User, Enrollment.student_id == User.id)
-                .join(Course, Enrollment.course_code == Course.code)
+                .outerjoin(Course, Enrollment.course_code == Course.code)
                 .join(Section, Enrollment.section_id == Section.id)
                 .order_by(
                     Enrollment.academic_year.desc(), Enrollment.semester, Enrollment.student_id

@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from datetime import UTC, date, datetime, time, timezone
+from datetime import date, time
 from functools import partial
 from typing import Any
 from uuid import uuid4
@@ -13,7 +13,7 @@ from app.core.config import settings
 from app.core.database import get_session_factory
 from app.core.redis import tenant_key
 from app.core.tenancy.repository import scope_select
-from app.core.timekernel import CalendarResolver, Clock
+from app.core.timekernel import CalendarResolver, Clock, context_clock
 from app.models.attendance_session import AttendanceSession
 from app.models.enrollment import TimetableOverride, TimetableSlot
 from app.models.faculty_period_alert import FacultyPeriodAlert
@@ -154,14 +154,12 @@ class PeriodAlertService:
                     clear_tenant_context()
             return
 
-        from app.core import time as time_mod
-
-        if clock is None:
-            today = time_mod.today()
-            now_time = time_mod.now().time().replace(microsecond=0)
-        else:
-            today = clock.today()
-            now_time = clock.now_local().time().replace(microsecond=0)
+        # One clock for the whole scan. A caller may inject a fixed clock;
+        # otherwise context_clock() reads this tenant's timezone and the
+        # shared utc_now() default, so a frozen test clock controls both.
+        active_clock = clock or context_clock()
+        today = active_clock.today()
+        now_time = active_clock.now_local().time().replace(microsecond=0)
         now_minutes = now_time.hour * 60 + now_time.minute
 
         factory = get_session_factory()
@@ -257,14 +255,12 @@ class PeriodAlertService:
                     clear_tenant_context()
             return
 
-        from app.core import time as time_mod
-
-        if clock is None:
-            today = time_mod.today()
-            now_time = time_mod.now().time().replace(microsecond=0)
-        else:
-            today = clock.today()
-            now_time = clock.now_local().time().replace(microsecond=0)
+        # One clock for the whole scan. A caller may inject a fixed clock;
+        # otherwise context_clock() reads this tenant's timezone and the
+        # shared utc_now() default, so a frozen test clock controls both.
+        active_clock = clock or context_clock()
+        today = active_clock.today()
+        now_time = active_clock.now_local().time().replace(microsecond=0)
         now_minutes = now_time.hour * 60 + now_time.minute
 
         factory = get_session_factory()
@@ -516,12 +512,12 @@ class PeriodAlertService:
                     or "",
                     alert_type=alert_type,
                     trigger_minutes=trigger_minutes,
-                    sent_at=datetime.now(UTC),
+                    sent_at=context_clock().now_utc(),
                     delivery_status=delivery_status,
                     error_message=error_message,
                     session_exists=session_exists,
                     context_data=context_data,
-                    created_at=datetime.now(UTC),
+                    created_at=context_clock().now_utc(),
                 )
                 db_session.add(record)
                 await db_session.commit()

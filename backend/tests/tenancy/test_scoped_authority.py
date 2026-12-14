@@ -56,13 +56,13 @@ async def _user(session, institution_id: str) -> str:
 
 
 async def _unit(session, institution_id: str, code: str, parent_id: str | None = None) -> str:
-    from app.models.org_structure import OrgUnit
+    from app.models.org_structure import ScopeNode
 
-    uid = _id("ou")
+    uid = _id("sn")
     session.add(
-        OrgUnit(
+        ScopeNode(
             id=uid, institution_id=institution_id, parent_id=parent_id,
-            code=code, name=code, kind="unit",
+            code=code, name=code, kind="node",
         )
     )
     await session.flush()
@@ -84,12 +84,12 @@ async def _bundle(session, institution_id: str, code: str, caps: list[str]) -> s
 
 
 async def _assign(session, institution_id: str, user_id: str, unit_id: str, bundle_id: str, inherit: bool = True) -> None:
-    from app.models.org_structure import OrgAssignment
+    from app.models.org_structure import ScopeAssignment
 
     session.add(
-        OrgAssignment(
-            id=_id("oa"), institution_id=institution_id, user_id=user_id,
-            org_unit_id=unit_id, bundle_id=bundle_id, inherit=inherit,
+        ScopeAssignment(
+            id=_id("sa"), institution_id=institution_id, user_id=user_id,
+            scope_node_id=unit_id, bundle_id=bundle_id, inherit=inherit,
         )
     )
     await session.flush()
@@ -260,23 +260,23 @@ async def test_quota_denies_one_past_the_limit(db_session):
     assert exc.value.detail["error_code"] == "QUOTA_EXCEEDED"
 
 
-async def test_org_unit_delete_refuses_when_children_exist(db_session):
+async def test_scope_node_delete_refuses_when_children_exist(db_session):
     from fastapi import HTTPException
 
-    from app.modules.platform.service import delete_org_unit
+    from app.modules.platform.service import delete_scope_node
 
     inst = await _institution(db_session, "inst-orphan")
     root = await _unit(db_session, inst, "root")
     child = await _unit(db_session, inst, "child", root)
     with pytest.raises(HTTPException) as exc:
-        await delete_org_unit(
+        await delete_scope_node(
             db_session, institution_id=inst, unit_id=root,
             actor_id="actor", actor_email=None,
         )
     assert exc.value.status_code in (404, 409)
 
     # The empty leaf can be deleted safely.
-    out = await delete_org_unit(
+    out = await delete_scope_node(
         db_session, institution_id=inst, unit_id=child,
         actor_id="actor", actor_email=None,
     )
@@ -285,18 +285,21 @@ async def test_org_unit_delete_refuses_when_children_exist(db_session):
 
 async def test_resource_scope_follows_the_active_node(db_session):
     from app.core.tenancy.scoped import scoped_resources
-    from app.models.org_structure import OrgUnit
+    from app.models.org_structure import ScopeNode
 
     inst = await _institution(db_session, "inst-resource")
+    # Real department rows so the typed FKs can be satisfied.
+    from app.models.department import Department
+    for dept_id in ("dept-cs", "dept-commerce"):
+        db_session.add(Department(id=dept_id, institution_id=inst, name=dept_id))
+    await db_session.flush()
     root = await _unit(db_session, inst, "root")
     cs = await _unit(db_session, inst, "cs", root)
     commerce = await _unit(db_session, inst, "commerce", root)
-    cs_row = await db_session.get(OrgUnit, cs)
-    commerce_row = await db_session.get(OrgUnit, commerce)
-    cs_row.resource_type = "department"
-    cs_row.resource_id = "dept-cs"
-    commerce_row.resource_type = "department"
-    commerce_row.resource_id = "dept-commerce"
+    cs_row = await db_session.get(ScopeNode, cs)
+    commerce_row = await db_session.get(ScopeNode, commerce)
+    cs_row.department_id = "dept-cs"
+    commerce_row.department_id = "dept-commerce"
 
     user = await _user(db_session, inst)
     bundle = await _bundle(db_session, inst, "hod", ["faculty.view"])
@@ -339,7 +342,7 @@ async def test_plan_definitions_are_editable(db_session):
 
 
 async def test_presets_small_school_vs_college(db_session):
-    from app.services.org_preset_service import apply_preset
+    from app.services.scope_preset_service import apply_preset
 
     inst = await _institution(db_session, "inst-presets")
     await _buy_all_modules(db_session, inst)
@@ -350,7 +353,7 @@ async def test_presets_small_school_vs_college(db_session):
         root_admin_user_id=principal,
     )
     assert small["units"] == 1
-    root = (await db_session.execute(select(__import__("app.models.org_structure", fromlist=["OrgUnit"]).OrgUnit))).scalars().first()
+    root = (await db_session.execute(select(__import__("app.models.org_structure", fromlist=["ScopeNode"]).ScopeNode))).scalars().first()
 
     assert await scoped_can(
         db_session, institution_id=inst, user_id=principal,

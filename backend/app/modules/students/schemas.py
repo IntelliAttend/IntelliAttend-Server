@@ -115,6 +115,15 @@ class ToggleStatusResponse(BaseModel):
     new_status: str
 
 
+class AllotSectionRequest(BaseModel):
+    student_ids: list[str] = Field(..., min_length=1)
+    section_id: str = Field(..., min_length=1)
+
+
+class AllotRollNumbersRequest(BaseModel):
+    assignments: list[dict] = Field(..., min_length=1)
+
+
 class ResetDeviceResponse(BaseModel):
     success: bool = True
     student_id: str

@@ -88,10 +88,13 @@ class Permission(str, Enum):
     WORKFLOW_ADMIN = "workflow:admin"
 
     # ── Student Lifecycle ──────────────────────────────────────────
+    ADMISSION_VIEW = "admission:view"
     ADMISSION_SUBMIT = "admission:submit"
     ADMISSION_FEE = "admission:fee"
     ADMISSION_APPROVE = "admission:approve"
+    ADMISSION_CANCEL = "admission:cancel"
     ADMISSION_ENROL = "admission:enrol"
+    ADMISSION_DELETE = "admission:delete"
     PROMOTION_APPROVE = "promotion:approve"
     TC_SUBMIT = "tc:submit"
     TC_CLEAR = "tc:clear"
@@ -210,10 +213,13 @@ PERMISSION_MODULE: dict[Permission, str] = {
     Permission.CURRICULUM_VIEW: "syllabus",
     Permission.CURRICULUM_UPDATE: "syllabus",
     # ── the student lifecycle ──
+    Permission.ADMISSION_VIEW: "admissions",
     Permission.ADMISSION_SUBMIT: "admissions",
     Permission.ADMISSION_FEE: "admissions",
     Permission.ADMISSION_APPROVE: "admissions",
+    Permission.ADMISSION_CANCEL: "admissions",
     Permission.ADMISSION_ENROL: "admissions",
+    Permission.ADMISSION_DELETE: "admissions",
     # ── money ──
     Permission.FEE_VIEW: "fees",
     Permission.FEE_MANAGE: "fees",

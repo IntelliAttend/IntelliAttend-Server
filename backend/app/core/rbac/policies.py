@@ -103,6 +103,13 @@ ROLE_PERMISSIONS: dict[str, list[Permission]] = {
         Permission.LEAVE_VIEW,
         Permission.LEAVE_APPROVE,
         Permission.GATEPASS_ISSUE,
+        # Campus structure is tenant configuration, not a platform-only act.
+        # Without these, a newly provisioned admin cannot create their first
+        # campus or edit it, blocking onboarding.
+        Permission.DEPARTMENT_CREATE,
+        Permission.DEPARTMENT_UPDATE,
+        Permission.CONFIG_VIEW,
+        Permission.CONFIG_UPDATE,
         # ── the student operating spine ──
         # The administrator runs the campus, so the spine is theirs to
         # operate: admissions, fees, exams, the exit clearance gate,
@@ -113,10 +120,13 @@ ROLE_PERMISSIONS: dict[str, list[Permission]] = {
         Permission.WORKFLOW_VIEW,
         Permission.WORKFLOW_ACT,
         Permission.WORKFLOW_ADMIN,
+        Permission.ADMISSION_VIEW,
         Permission.ADMISSION_SUBMIT,
         Permission.ADMISSION_FEE,
         Permission.ADMISSION_APPROVE,
+        Permission.ADMISSION_CANCEL,
         Permission.ADMISSION_ENROL,
+        Permission.ADMISSION_DELETE,
         Permission.PROMOTION_APPROVE,
         Permission.TC_SUBMIT,
         Permission.TC_CLEAR,

@@ -307,36 +307,11 @@ async def send_faculty_pin_whatsapp(
     faculty_id: str,
     ctx: AuthContext = Depends(authorize()),
 ):
-    """Generate a fresh SmartBoard PIN for a faculty member and deliver it to
-    their registered WhatsApp number.
-
-    Onboarding/support flow: use when a teacher has no mobile app, has lost
-    their PIN, or it expired. The previous PIN is invalidated immediately.
-    Rate-limited to 3 regenerations per 5 minutes (shared with the faculty
-    self-service endpoint). Unlike the self-service endpoints, this waits for
-    the gateway call and reports the real delivery outcome.
-    """
-    if ctx.role not in ("admin", "super_admin", "hod", "principal"):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={
-                "error_code": "FORBIDDEN",
-                "message": "Only admins/HODs/Principals can send faculty PINs.",
-            },
-        )
-
-    from app.services.pin_service import pin_service
-    from app.services.whatsapp_service import send_faculty_pin as _send_faculty_pin
-
-    await pin_service.check_regeneration_rate_limit(faculty_id)
-    result = await pin_service.generate_pin(faculty_id)
-    delivery = await _send_faculty_pin(faculty_id, result["pin"], result["expires_at"])
-
-    return SendFacultyPinResponse(
-        faculty_id=faculty_id,
-        expires_at=result["expires_at"],
-        whatsapp_delivered=delivery["delivered"],
-        whatsapp_reason=delivery["reason"],
-        masked_phone=delivery["masked_phone"],
-        pin=result["pin"],
+    """Disabled: faculty PINs are faculty-only secrets."""
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail={
+            "error_code": "FACULTY_PIN_FACULTY_ONLY",
+            "message": "Faculty PINs can only be created or changed by the faculty member.",
+        },
     )

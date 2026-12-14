@@ -7,6 +7,7 @@ from app.core.database import get_session_factory
 from app.core.tenancy.repository import scope_select
 from app.models.department import Course, Department, Program, Room, Section
 from app.models.enrollment import TimetableSlot
+from app.models.slot_definition import SlotDefinition
 from app.models.user import User
 from app.services.notification.period_alert_service import PeriodAlertService
 from app.services.notification.timetable_notification_service import TimetableNotificationService
@@ -81,9 +82,16 @@ class TimetableService:
                     TimetableSlot.start_time,
                     TimetableSlot.end_time,
                     TimetableSlot.slot_type,
+                    TimetableSlot.slot_definition_id,
+                    SlotDefinition.period_name.label("period_name"),
+                    SlotDefinition.period_number.label("period_number"),
+                    SlotDefinition.is_break.label("is_break"),
                     Course.name.label("course_name"),
                     Course.short_name.label("course_short_name"),
                     Section.name.label("section_name"),
+                    Section.class_level.label("class_level"),
+                    Section.term_id.label("term_id"),
+                    Section.academic_year.label("academic_year"),
                     SectionProgram.code.label("program_code"),
                     SectionDept.name.label("department_name"),
                     SectionDept.code.label("department_code"),
@@ -99,6 +107,7 @@ class TimetableService:
                 .outerjoin(CourseDept, Course.department_id == CourseDept.id)
                 .join(User, TimetableSlot.faculty_id == User.id)
                 .outerjoin(Room, TimetableSlot.room_id == Room.id)
+                .outerjoin(SlotDefinition, TimetableSlot.slot_definition_id == SlotDefinition.id)
                 .order_by(TimetableSlot.day_of_week, TimetableSlot.start_time)
             )
             if section_ids:
@@ -117,10 +126,13 @@ class TimetableService:
                     "id": str(row.id),
                     "course_code": row.course_code,
                     "subject_code": row.course_code,
-                    "short_name": row.course_short_name or row.course_code,
+                    "short_name": row.course_short_name,
                     "subject_name": row.course_name,
                     "section_id": row.section_id,
                     "section": row.section_name,
+                    "class_level": row.class_level,
+                    "term_id": row.term_id,
+                    "academic_year": row.academic_year,
                     "program_code": row.program_code or "",
                     **dict(zip(("department", "department_code"), resolve_dept(row))),
                     "class_teacher": row.faculty_name or "",
@@ -132,6 +144,10 @@ class TimetableService:
                     "start_time": row.start_time.strftime("%H:%M") if row.start_time else "",
                     "end_time": row.end_time.strftime("%H:%M") if row.end_time else "",
                     "slot_type": row.slot_type,
+                    "slot_definition_id": row.slot_definition_id,
+                    "period_number": row.period_number,
+                    "period_name": row.period_name,
+                    "is_break": bool(row.is_break),
                     "override_faculty_id": overrides.get(row.id, {}).get("faculty_id"),
                     "override_faculty_name": overrides.get(row.id, {}).get("faculty_name"),
                     "override_room": overrides.get(row.id, {}).get("room_number"),
@@ -176,14 +192,22 @@ class TimetableService:
                     TimetableSlot.start_time,
                     TimetableSlot.end_time,
                     TimetableSlot.slot_type,
+                    TimetableSlot.slot_definition_id,
+                    SlotDefinition.period_name.label("period_name"),
+                    SlotDefinition.period_number.label("period_number"),
+                    SlotDefinition.is_break.label("is_break"),
                     Course.name.label("course_name"),
                     Course.short_name.label("course_short_name"),
+                    Section.class_level.label("class_level"),
+                    Section.term_id.label("term_id"),
                     User.name.label("faculty_name"),
                     Room.room_number,
                 ), TimetableSlot)
                 .join(Course, TimetableSlot.course_code == Course.code)
+                .join(Section, TimetableSlot.section_id == Section.id)
                 .join(User, TimetableSlot.faculty_id == User.id)
                 .outerjoin(Room, TimetableSlot.room_id == Room.id)
+                .outerjoin(SlotDefinition, TimetableSlot.slot_definition_id == SlotDefinition.id)
                 .where(TimetableSlot.section_id == section_id)
                 .order_by(TimetableSlot.day_of_week, TimetableSlot.start_time)
             )
@@ -195,9 +219,11 @@ class TimetableService:
                     "id": str(row.id),
                     "course_code": row.course_code,
                     "subject_code": row.course_code,
-                    "short_name": row.course_short_name or row.course_code,
+                    "short_name": row.course_short_name,
                     "subject_name": row.course_name,
                     "section_id": row.section_id,
+                    "class_level": row.class_level,
+                    "term_id": row.term_id,
                     "faculty_id": "",
                     "class_teacher": row.faculty_name or "",
                     "room": row.room_number or "",
@@ -208,6 +234,10 @@ class TimetableService:
                     "start_time": row.start_time.strftime("%H:%M") if row.start_time else "",
                     "end_time": row.end_time.strftime("%H:%M") if row.end_time else "",
                     "slot_type": row.slot_type,
+                    "slot_definition_id": row.slot_definition_id,
+                    "period_number": row.period_number,
+                    "period_name": row.period_name,
+                    "is_break": bool(row.is_break),
                     "override_faculty_id": overrides.get(row.id, {}).get("faculty_id"),
                     "override_faculty_name": overrides.get(row.id, {}).get("faculty_name"),
                     "override_room": overrides.get(row.id, {}).get("room_number"),
@@ -240,11 +270,12 @@ class TimetableService:
         from app.services.admin.admin_service import AdminService
         from app.services.common.cache_invalidator import invalidate_timetable_slot
 
-        # Resolve section_id
+        # Resolve section_id: an explicit, real section wins. The department/
+        # section fallback only exists for legacy clients that send no id.
         department = data.get("department")
         section_name = data.get("section")
-        section_id = None
-        if department and section_name:
+        section_id = data.get("sectionId")
+        if not section_id and department and section_name:
             factory = get_session_factory()
             async with factory() as session:
                 pattern = f"{department}-{section_name}"
@@ -259,9 +290,47 @@ class TimetableService:
         if not section_id:
             section_id = f"{department}-{section_name}"
 
-        # Resolve room_id
-        room_number = data.get("room")
-        room_id = f"room_{room_number}" if room_number else ""
+        # Placement integrity: the subject must be offered to this class.
+        # The office cannot put an unconfigured subject into a timetable cell.
+        from sqlalchemy import or_
+
+        from app.models.department import CourseOffering
+
+        factory = get_session_factory()
+        async with factory() as session:
+            target = await session.scalar(
+                scope_select(select(Section).where(Section.id == section_id), Section)
+            )
+            offered = await session.scalar(
+                scope_select(
+                    select(CourseOffering.id).where(
+                        CourseOffering.course_code == data.get("subjectCode"),
+                        or_(
+                            CourseOffering.program_id == (target.program_id if target else None),
+                            CourseOffering.program_id.is_(None),
+                        ),
+                        or_(
+                            CourseOffering.class_level == (target.class_level if target else None),
+                            CourseOffering.class_level.is_(None),
+                        ),
+                        or_(
+                            CourseOffering.term_id == (target.term_id if target else None),
+                            CourseOffering.term_id.is_(None),
+                        ),
+                        CourseOffering.is_active.is_(True),
+                    ),
+                    CourseOffering,
+                ).limit(1)
+            )
+            if offered is None:
+                raise ValueError("SUBJECT_NOT_OFFERED_FOR_CLASS")
+
+        # Resolve room_id: an explicit real id wins; the legacy room_<number>
+        # pattern is only a fallback for clients that still send a label.
+        room_id = data.get("roomId")
+        if not room_id:
+            room_number = data.get("room")
+            room_id = f"room_{room_number}" if room_number else ""
 
         prepared_data = {
             "section_id": section_id,
@@ -271,7 +340,10 @@ class TimetableService:
             "day_of_week": data.get("dayOfWeek"),
             "start_time": data.get("startTime"),
             "end_time": data.get("endTime"),
-            "slot_type": "regular",
+            # The slot component chosen on the timetable decides the kind and
+            # duration; never silently downgrade a lab to a regular class.
+            "slot_type": data.get("slotType") or "regular",
+            "slot_definition_id": data.get("slotDefinitionId"),
         }
 
         slot_id = await AdminService.create_timetable_slot(prepared_data)
@@ -289,23 +361,28 @@ class TimetableService:
 
         prepared_data = {}
 
-        department = data.get("department")
-        section_name = data.get("section")
-        if department and section_name:
-            factory = get_session_factory()
-            async with factory() as session:
-                pattern = f"{department}-{section_name}"
-                stmt = (
-                    scope_select(select(Section.id), Section)
-                    .where((Section.id == pattern) | (Section.id.like(f"{pattern}_%")))
-                    .limit(1)
-                )
-                res = await session.execute(stmt)
-                section_id = res.scalar_one_or_none()
-                if section_id:
-                    prepared_data["section_id"] = section_id
+        if data.get("sectionId"):
+            prepared_data["section_id"] = data["sectionId"]
+        else:
+            department = data.get("department")
+            section_name = data.get("section")
+            if department and section_name:
+                factory = get_session_factory()
+                async with factory() as session:
+                    pattern = f"{department}-{section_name}"
+                    stmt = (
+                        scope_select(select(Section.id), Section)
+                        .where((Section.id == pattern) | (Section.id.like(f"{pattern}_%")))
+                        .limit(1)
+                    )
+                    res = await session.execute(stmt)
+                    section_id = res.scalar_one_or_none()
+                    if section_id:
+                        prepared_data["section_id"] = section_id
 
-        if "room" in data:
+        if data.get("roomId"):
+            prepared_data["room_id"] = data["roomId"]
+        elif "room" in data:
             prepared_data["room_id"] = f"room_{data['room']}" if data["room"] else ""
         if "subjectCode" in data:
             prepared_data["course_code"] = data["subjectCode"]
@@ -317,6 +394,10 @@ class TimetableService:
             prepared_data["start_time"] = data["startTime"]
         if "endTime" in data:
             prepared_data["end_time"] = data["endTime"]
+        if "slotType" in data:
+            prepared_data["slot_type"] = data["slotType"]
+        if "slotDefinitionId" in data:
+            prepared_data["slot_definition_id"] = data["slotDefinitionId"]
 
         await AdminService.update_timetable_slot(slot_id, prepared_data)
         await invalidate_timetable_slot(int(slot_id))

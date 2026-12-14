@@ -6,10 +6,8 @@ import logging
 from datetime import UTC
 from typing import Any, cast
 
-from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from app.core.tenancy.repository import scope_select
 from app.models.attendance_session import AttendanceRecord
 from app.repositories.base_repository import BaseRepository
 
@@ -130,7 +128,9 @@ class AttendanceRepository(BaseRepository[AttendanceRecord]):
         Create attendance record in PostgreSQL (Primary DB).
 
         MIGRATION PATH: Replaces Firestore student_attendance writes in StudentScanService.
-        Returns the auto-generated record ID for use in audit logs.
+        Returns the new record ID, or ``None`` when the mark was already
+        recorded. An offline replay must never overwrite an existing mark's
+        status, device or server-stamped ``scanned_at``.
 
         Args:
             session_id: Attendance session ID
@@ -142,9 +142,18 @@ class AttendanceRepository(BaseRepository[AttendanceRecord]):
             user_agent: HTTP User-Agent
 
         Returns:
-            Primary key (id) of created AttendanceRecord
+            Primary key (id) of the new record, or None when the unique
+            (session_id, student_id) mark already existed — an idempotent
+            success, not an error and not an overwrite.
         """
         from datetime import datetime, timezone
+
+        from app.core.tenancy.context import get_required_tenant
+
+        # attendance_records.institution_id is NOT NULL in the hardened schema.
+        # Deriving it from the request's tenant keeps the row scoped and avoids
+        # a null-violation that was previously swallowed into failed_count.
+        institution_id = get_required_tenant().tenant_id
 
         async with self.session_factory() as session:
             now = datetime.now(UTC)
@@ -152,6 +161,7 @@ class AttendanceRepository(BaseRepository[AttendanceRecord]):
             stmt = (
                 pg_insert(AttendanceRecord)
                 .values(
+                    institution_id=institution_id,
                     session_id=session_id,
                     student_id=student_id,
                     status=status,
@@ -162,28 +172,17 @@ class AttendanceRepository(BaseRepository[AttendanceRecord]):
                     scanned_at=now,
                     created_at=now,
                 )
-                .on_conflict_do_update(
-                    index_elements=["session_id", "student_id"],
-                    set_={
-                        "status": status,
-                        "confidence_score": confidence_score,
-                        "device_id": device_id,
-                        "ip_address": ip_address,
-                        "user_agent": user_agent,
-                        "scanned_at": now,
-                    },
-                )
-            )  # Upsert: update status if (session_id, student_id) already exists
-
-            await session.execute(stmt)
-            await session.commit()
-
-            # Fetch the record to return the ID
-            existing = await session.execute(
-                scope_select(select(AttendanceRecord), AttendanceRecord).where(
-                    (AttendanceRecord.session_id == session_id)
-                    & (AttendanceRecord.student_id == student_id)
-                )
+                # Append-only: a replayed tap hits the unique constraint and
+                # is a no-op. The original mark (status, device, scanned_at)
+                # is authoritative and must not be rewritten.
+                .on_conflict_do_nothing(index_elements=["session_id", "student_id"])
+                .returning(AttendanceRecord.id)
             )
-            record = existing.scalar_one_or_none()
-            return cast(int, record.id) if record else None
+
+            result = await session.execute(stmt)
+            # Empty RETURNING means DO NOTHING fired for an existing mark.
+            # scalar_one_or_none() is safe on an empty result: idempotent
+            # success, never a crash and never an update.
+            record_id = result.scalar_one_or_none()
+            await session.commit()
+            return cast(int | None, record_id)

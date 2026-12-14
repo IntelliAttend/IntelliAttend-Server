@@ -39,6 +39,8 @@ class RouteEntry:
 # Matched longest-first; every other authenticated product route defaults
 # to TENANT via the final "/" entry below.
 ROUTE_MANIFEST: tuple[RouteEntry, ...] = (
+    # Detailed diagnostic returns user rows and schema metadata: platform only.
+    RouteEntry("/api/v1/health/diag", RouteClass.PLATFORM),
     RouteEntry("/api/v1/health", RouteClass.PUBLIC),
     RouteEntry("/health", RouteClass.PUBLIC),
     RouteEntry("/docs", RouteClass.PUBLIC),

@@ -254,9 +254,11 @@ class MediaPushService:
                 next_fire_at=next_fire_at,
                 started_at=now if status == "active" else None,
             )
-            from app.core.tenancy.repository import stamp_if_context
+            from app.core.tenancy.repository import stamp_instance
 
-            stamp_if_context(media_session)
+            # Fail closed: a media push without a tenant context must not be
+            # written with a NULL institution_id and hidden by RLS.
+            stamp_instance(media_session)
             session.add(media_session)
             await session.commit()
 
@@ -488,6 +490,14 @@ class MediaPushService:
                 )
                 result = await session.execute(stmt)
                 due_sessions = result.scalars().all()
+                from app.core.tenancy.lifecycle_gate import live_tenant_ids
+
+                live_ids = await live_tenant_ids(session)
+                due_sessions = [
+                    row
+                    for row in due_sessions
+                    if getattr(row, "institution_id", None) in live_ids
+                ]
 
         for media_session in due_sessions:
             try:

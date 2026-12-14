@@ -232,6 +232,7 @@ class BoardConfigService:
         institution_id: str | None = None,
         board_id: str | None = None,
         update: dict[str, Any] | None = None,
+        audit_event_ids: list[str] | None = None,
     ) -> BoardConfig:
         factory = get_session_factory()
         async with factory() as session:
@@ -244,6 +245,12 @@ class BoardConfigService:
                 updated_at=datetime.now(UTC),
             )
             session.add(config)
+            if audit_event_ids:
+                # Platform-context commits require an audit marker in this
+                # session (enforce_platform_audit). Callers that already
+                # recorded the audit in their own transaction (e.g. firmware
+                # activation) propagate the marker ids here.
+                session.info["platform_audit_event_ids"] = list(audit_event_ids)
             await session.commit()
             await session.refresh(config)
 

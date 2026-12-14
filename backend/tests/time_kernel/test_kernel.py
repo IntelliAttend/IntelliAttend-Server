@@ -56,7 +56,7 @@ async def db():
             )
         )
         session.add(
-            AcademicTerm(
+            AcademicTerm(status="active", 
                 id="term_2026_1",
                 institution_id="mrcet",
                 code="2026-27-I",
@@ -66,7 +66,6 @@ async def db():
                 starts_on=date(2026, 7, 1),
                 ends_on=date(2026, 12, 31),
                 source="convention",
-                is_current=True,
             )
         )
         await session.commit()
@@ -115,12 +114,12 @@ def test_bad_wall_time_denies_instead_of_becoming_midnight():
 
 async def test_current_term_uses_dates_and_source_not_is_current_flag(db):
     # Replace the seeded term with two overlapping terms that have distinct
-    # (year, semester) keys. The stale row carries is_current=True; the
-    # resolver must prefer the confirmed row by dates + source regardless.
+    # (year, semester) keys. The convention row is older; the
+    # resolver must prefer the confirmed row by dates + source (no stale flag exists).
     await db.delete(await db.get(AcademicTerm, "term_2026_1"))
     await db.flush()
     db.add(
-        AcademicTerm(
+        AcademicTerm(status="active", 
             id="term_old",
             institution_id="mrcet",
             code="OLD",
@@ -130,11 +129,10 @@ async def test_current_term_uses_dates_and_source_not_is_current_flag(db):
             starts_on=date(2026, 1, 1),
             ends_on=date(2026, 12, 31),
             source="convention",
-            is_current=True,
         )
     )
     db.add(
-        AcademicTerm(
+        AcademicTerm(status="active", 
             id="term_new",
             institution_id="mrcet",
             code="NEW",
@@ -144,7 +142,6 @@ async def test_current_term_uses_dates_and_source_not_is_current_flag(db):
             starts_on=date(2026, 6, 1),
             ends_on=date(2026, 12, 31),
             source="confirmed",
-            is_current=False,
         )
     )
     await db.commit()
@@ -154,7 +151,7 @@ async def test_current_term_uses_dates_and_source_not_is_current_flag(db):
 
 async def test_unbounded_term_is_not_current(db):
     db.add(
-        AcademicTerm(
+        AcademicTerm(status="active", 
             id="term_unbounded",
             institution_id="mrcet",
             code="UB",
@@ -170,7 +167,7 @@ async def test_unbounded_term_is_not_current(db):
 
 async def test_term_rollover_at_local_midnight(db):
     db.add(
-        AcademicTerm(
+        AcademicTerm(status="active", 
             id="term_2027_1",
             institution_id="mrcet",
             code="2027-28-I",

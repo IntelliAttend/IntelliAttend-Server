@@ -60,6 +60,19 @@ re-enters credentials on-device or re-provisions.
 
 ---
 
+## Foundation guardrails (MANDATORY for new work)
+
+These four rules came out of the TimeKernel + tenant-offboarding hardening. They are enforced by CI architecture tests; do not reintroduce the older patterns.
+
+1. **One clock:** use `app.core.time.utc_now()` for every "now"; `Clock` and `context_clock()` delegate to it. Never add `_IST`, `timedelta(hours=5, minutes=30)`, `datetime.utcnow()`, or bare `datetime.now()`. `Asia/Kolkata` is allowed only as a platform config/default value.
+2. **Tenant isolation on every read:** wrap ORM selects in `scope_select(stmt, Model)` and primary-key fetches in `guard_fetch_or_none(...)`. Never write an unscoped select on a model that has `institution_id`. Check with `python scripts/audit_tenant_isolation.py --check-baseline` (baseline stays empty).
+3. **Lifecycle gate on every operational path:** new HTTP routes inherit `authorize()`; new WebSocket handlers must call `bind_tenant_context()`; API-token, background-job and device paths call `assert_tenant_live(tenant_id)`. Off-service tenants (`suspended`, `exiting`, `archived`) are denied; pre-live tenants may still configure themselves.
+4. **One Alembic head:** run `python -m alembic heads` — it must print exactly one revision. When merging branches with competing migrations, add a no-op merge revision, never rebase published history or skip a head.
+
+Production cutover steps live in `docs/infrastructure/SCHOOL_MAIN_CUTOVER_RUNBOOK.md`; the design rationale is in `backend/docs/adr/ADR-006-TIMEKERNEL-AND-RLS-EXPORT.md`.
+
+---
+
 ## graphify
 
 This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.

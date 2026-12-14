@@ -1,44 +1,66 @@
 """
 Faculty PIN Service — generation, hashing, validation, rate limiting.
 
-Industry standard: PBKDF2-SHA256 with 600,000 iterations (OWASP 2023 recommendation).
-PIN is 6 numeric digits (1M combinations), 72-hour TTL.
-
 Security properties:
-  - PIN hash stored with per-faculty random salt
+  - PIN hash stored with per-faculty random salt (PBKDF2-SHA256, 600k iterations)
   - Brute-force protected: max 5 attempts per 15-minute window (Redis)
-  - Rate-limited regeneration: max 3 per 5 minutes
+  - Rate-limited changes: max 3 per 5 minutes
   - PIN is never stored in plaintext
+  - PIN does not expire until the faculty changes or revokes it
 """
 
 import hashlib
 import hmac
 import logging
+import re
 import secrets
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from app.core import redis as redis_core
 from app.core.database import get_session_factory
+from app.core.tenancy.context import get_tenant_context
 from app.core.tenancy.repository import scope_select
 from app.models.faculty_pin import FacultyPin
 
 logger = logging.getLogger(__name__)
 
 PIN_LENGTH = 6
-PIN_TTL_HOURS = 72
 PIN_MAX_ATTEMPTS = 5
 PIN_ATTEMPT_WINDOW_SECONDS = 900  # 15 minutes
 PIN_RATE_LIMIT_WINDOW_SECONDS = 300  # 5 minutes
-PIN_RATE_LIMIT_MAX = 3  # max regenerations per window
+PIN_RATE_LIMIT_MAX = 3  # max changes per window
 PBKDF2_ITERATIONS = 600_000  # OWASP 2023 recommendation for PBKDF2-SHA256
+_PIN_RE = re.compile(r"^\d{6}$")
 
 
 def _generate_pin() -> str:
     """Generate a cryptographically secure 6-digit numeric PIN."""
     return "".join(secrets.choice("0123456789") for _ in range(PIN_LENGTH))
+
+
+def validate_pin_format(pin: str) -> str:
+    """Validate and normalize a faculty-chosen PIN. Returns the PIN or raises."""
+    if not isinstance(pin, str):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={
+                "error_code": "PIN_INVALID_FORMAT",
+                "message": "PIN must be a 6-digit string.",
+            },
+        )
+    normalized = pin.strip()
+    if not _PIN_RE.fullmatch(normalized):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={
+                "error_code": "PIN_INVALID_FORMAT",
+                "message": "PIN must be exactly 6 digits.",
+            },
+        )
+    return normalized
 
 
 def _hash_pin(pin: str, salt: str) -> str:
@@ -62,80 +84,119 @@ def _verify_pin(pin: str, salt: str, stored_hash: str) -> bool:
 class PinService:
     """Faculty PIN lifecycle management."""
 
-    # ── Generate / Regenerate ─────────────────────────────────────────
+    # ── Create / Set / Regenerate ─────────────────────────────────────
+
+    async def set_pin(self, faculty_id: str, pin: str) -> dict:
+        """Set a faculty-chosen PIN. Invalidates any existing PIN.
+
+        The plaintext PIN is never stored; only salted PBKDF2 hash is persisted.
+        """
+        normalized = validate_pin_format(pin)
+        await self.check_change_rate_limit(faculty_id)
+        await self._upsert_pin(faculty_id, normalized)
+        logger.info("PIN set for faculty=%s", faculty_id)
+        return {
+            "has_pin": True,
+            "expires_at": None,
+            "ttl_hours": None,
+            "ttl_seconds": None,
+            "is_expired": False,
+        }
 
     async def generate_pin(self, faculty_id: str) -> dict:
-        """Generate a new PIN for a faculty member. Invalidates any existing PIN.
+        """Generate a new random PIN for a faculty member. Invalidates any existing PIN.
 
-        Returns: {"pin": "482917", "expires_at": "...", "ttl_hours": 72}
+        Returns: {"pin": "482917", "expires_at": None, "ttl_hours": None}
+        The plaintext PIN is returned once so the caller can show/deliver it.
         """
         pin = _generate_pin()
+        await self._upsert_pin(faculty_id, pin)
+        logger.info("PIN generated for faculty=%s", faculty_id)
+        return {
+            "pin": pin,
+            "expires_at": None,
+            "ttl_hours": None,
+            "ttl_seconds": None,
+        }
+
+    async def _upsert_pin(self, faculty_id: str, pin: str) -> None:
         salt = secrets.token_hex(16)  # 128-bit random salt
         pin_hash = _hash_pin(pin, salt)
         lookup = _lookup_hash(pin)
-        expires_at = (datetime.now(UTC) + timedelta(hours=PIN_TTL_HOURS)).replace(tzinfo=None)
+        now = datetime.now(UTC)
 
         factory = get_session_factory()
         async with factory() as db:
-            # Upsert: update if exists, insert otherwise
             existing = (
-                await db.execute(scope_select(select(FacultyPin), FacultyPin).where(FacultyPin.faculty_id == faculty_id))
+                await db.execute(
+                    scope_select(select(FacultyPin), FacultyPin).where(FacultyPin.faculty_id == faculty_id)
+                )
             ).scalar_one_or_none()
+
+            tenant = get_tenant_context()
+            institution_id = tenant.tenant_id if tenant else None
 
             if existing:
                 existing.pin_hash = pin_hash
                 existing.pin_salt = salt
                 existing.pin_lookup_hash = lookup
-                existing.expires_at = expires_at
-                existing.updated_at = datetime.now(UTC).replace(tzinfo=None)
+                existing.expires_at = None
+                existing.updated_at = now
+                if institution_id and not existing.institution_id:
+                    existing.institution_id = institution_id
             else:
                 db.add(
                     FacultyPin(
                         faculty_id=faculty_id,
+                        institution_id=institution_id,
                         pin_hash=pin_hash,
                         pin_salt=salt,
                         pin_lookup_hash=lookup,
-                        expires_at=expires_at,
+                        expires_at=None,
                     )
                 )
             await db.commit()
 
-        logger.info("PIN generated for faculty=%s (expires=%s)", faculty_id, expires_at)
-        return {
-            "pin": pin,
-            "expires_at": expires_at.isoformat(),
-            "ttl_hours": PIN_TTL_HOURS,
-        }
+    async def delete_pin(self, faculty_id: str) -> dict:
+        """Revoke/delete the faculty's PIN. Only the faculty can do this."""
+        factory = get_session_factory()
+        async with factory() as db:
+            record = (
+                await db.execute(
+                    scope_select(select(FacultyPin), FacultyPin).where(FacultyPin.faculty_id == faculty_id)
+                )
+            ).scalar_one_or_none()
+            if not record:
+                return {"has_pin": False, "deleted": False}
+            await db.delete(record)
+            await db.commit()
+        await self._reset_attempts(faculty_id)
+        logger.info("PIN revoked for faculty=%s", faculty_id)
+        return {"has_pin": False, "deleted": True}
 
     async def get_pin_info(self, faculty_id: str) -> dict | None:
         """Get PIN status without returning the plaintext PIN.
 
-        Returns: {"expires_at": "...", "ttl_hours": 48, "is_expired": False} or None
+        Returns: {"expires_at": None, "ttl_hours": None, "is_expired": False} or None
         """
         factory = get_session_factory()
         async with factory() as db:
             record = (
-                await db.execute(scope_select(select(FacultyPin), FacultyPin).where(FacultyPin.faculty_id == faculty_id))
+                await db.execute(
+                    scope_select(select(FacultyPin), FacultyPin).where(FacultyPin.faculty_id == faculty_id)
+                )
             ).scalar_one_or_none()
 
             if not record:
                 return None
 
-            now = datetime.now(UTC)
-            expires = (
-                record.expires_at.replace(tzinfo=UTC)
-                if record.expires_at.tzinfo is None
-                else record.expires_at
-            )
-            is_expired = expires < now
-            ttl_seconds = max(0, int((expires - now).total_seconds()))
-            ttl_hours = ttl_seconds // 3600
-
             return {
-                "expires_at": record.expires_at.isoformat(),
-                "ttl_hours": ttl_hours,
-                "ttl_seconds": ttl_seconds,
-                "is_expired": is_expired,
+                "expires_at": None,
+                "ttl_hours": None,
+                "ttl_seconds": None,
+                "is_expired": False,
+                "created_at": record.created_at.isoformat() if record.created_at else None,
+                "updated_at": record.updated_at.isoformat() if record.updated_at else None,
             }
 
     # ── Validate ──────────────────────────────────────────────────────
@@ -148,16 +209,17 @@ class PinService:
     ) -> dict:
         """Validate a faculty PIN. Rate-limited via Redis.
 
-        Returns the faculty's timetable context on success.
+        Returns the faculty's identity on success.
         Raises HTTPException on failure.
         """
-        # Rate limit: 5 attempts per 15 min per faculty
         await self._check_attempt_rate_limit(faculty_id)
 
         factory = get_session_factory()
         async with factory() as db:
             record = (
-                await db.execute(scope_select(select(FacultyPin), FacultyPin).where(FacultyPin.faculty_id == faculty_id))
+                await db.execute(
+                    scope_select(select(FacultyPin), FacultyPin).where(FacultyPin.faculty_id == faculty_id)
+                )
             ).scalar_one_or_none()
 
             if not record:
@@ -166,27 +228,10 @@ class PinService:
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail={
                         "error_code": "PIN_NOT_FOUND",
-                        "message": "No PIN found for this faculty. Ask them to generate one in the app.",
+                        "message": "No PIN found for this faculty. Set one in the app or admin panel.",
                     },
                 )
 
-            # Check expiry — PG TIMESTAMPTZ returns timezone-aware datetime
-            now = datetime.now(UTC)
-            expires = (
-                record.expires_at.replace(tzinfo=UTC)
-                if record.expires_at.tzinfo is None
-                else record.expires_at
-            )
-            if expires < now:
-                raise HTTPException(
-                    status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail={
-                        "error_code": "PIN_EXPIRED",
-                        "message": "PIN has expired. Faculty must regenerate in the app.",
-                    },
-                )
-
-            # Verify PIN
             if not _verify_pin(pin, record.pin_salt, record.pin_hash):
                 attempt_count = await self._increment_attempt(faculty_id)
                 remaining = max(0, PIN_MAX_ATTEMPTS - attempt_count)
@@ -208,10 +253,7 @@ class PinService:
                     },
                 )
 
-        # PIN valid — reset attempt counter
         await self._reset_attempts(faculty_id)
-
-        # Return success (caller will proceed with session ignition)
         return {"faculty_id": faculty_id, "pin_verified": True}
 
     # ── Lookup faculty by PIN (no faculty_id required) ──────────────
@@ -226,7 +268,9 @@ class PinService:
         factory = get_session_factory()
         async with factory() as db:
             record = (
-                await db.execute(scope_select(select(FacultyPin), FacultyPin).where(FacultyPin.pin_lookup_hash == lookup))
+                await db.execute(
+                    scope_select(select(FacultyPin), FacultyPin).where(FacultyPin.pin_lookup_hash == lookup)
+                )
             ).scalar_one_or_none()
 
             if not record:
@@ -235,22 +279,6 @@ class PinService:
                     detail={
                         "error_code": "PIN_INVALID",
                         "message": "Invalid PIN.",
-                    },
-                )
-
-            # Check expiry
-            now = datetime.now(UTC)
-            expires = (
-                record.expires_at.replace(tzinfo=UTC)
-                if record.expires_at.tzinfo is None
-                else record.expires_at
-            )
-            if expires < now:
-                raise HTTPException(
-                    status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail={
-                        "error_code": "PIN_EXPIRED",
-                        "message": "PIN has expired. Generate a new one in the app.",
                     },
                 )
 
@@ -271,30 +299,35 @@ class PinService:
     async def get_pin_status(self, faculty_id: str) -> dict:
         """Get PIN status without revealing the PIN value.
 
-        Returns: {"has_pin": true, "expires_at": "...", "ttl_hours": 48}
+        Returns: {"has_pin": true, "expires_at": null, "ttl_hours": null}
         """
         factory = get_session_factory()
         async with factory() as db:
             record = (
-                await db.execute(scope_select(select(FacultyPin), FacultyPin).where(FacultyPin.faculty_id == faculty_id))
+                await db.execute(
+                    scope_select(select(FacultyPin), FacultyPin).where(FacultyPin.faculty_id == faculty_id)
+                )
             ).scalar_one_or_none()
 
             if not record:
-                return {"has_pin": False, "expires_at": None, "ttl_hours": 0}
-
-            now = datetime.now(UTC)
-            expires = (
-                record.expires_at.replace(tzinfo=UTC)
-                if record.expires_at.tzinfo is None
-                else record.expires_at
-            )
-            remaining = expires - now
-            ttl_hours = max(0, int(remaining.total_seconds() / 3600))
+                return {
+                    "has_pin": False,
+                    "expires_at": None,
+                    "ttl_hours": None,
+                    "ttl_seconds": None,
+                    "is_expired": False,
+                    "created_at": None,
+                    "updated_at": None,
+                }
 
             return {
                 "has_pin": True,
-                "expires_at": record.expires_at.isoformat(),
-                "ttl_hours": ttl_hours,
+                "expires_at": None,
+                "ttl_hours": None,
+                "ttl_seconds": None,
+                "is_expired": False,
+                "created_at": record.created_at.isoformat() if record.created_at else None,
+                "updated_at": record.updated_at.isoformat() if record.updated_at else None,
             }
 
     # ── Redis Rate Limiting ───────────────────────────────────────────
@@ -347,8 +380,8 @@ class PinService:
         except Exception as e:
             logger.warning("PIN attempt reset failed for %s: %s", faculty_id, e)
 
-    async def check_regeneration_rate_limit(self, faculty_id: str) -> None:
-        """Rate-limit PIN regeneration: max 3 per 5 minutes."""
+    async def check_change_rate_limit(self, faculty_id: str) -> None:
+        """Rate-limit PIN changes: max 3 per 5 minutes."""
         r = redis_core.redis_client
         if not r:
             return
@@ -362,13 +395,17 @@ class PinService:
                     status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                     detail={
                         "error_code": "PIN_REGEN_RATE_LIMITED",
-                        "message": "Too many regenerations. Try again in 5 minutes.",
+                        "message": "Too many PIN changes. Try again in 5 minutes.",
                     },
                 )
         except HTTPException:
             raise
         except Exception as e:
-            logger.warning("PIN regen rate limit check failed for %s: %s", faculty_id, e)
+            logger.warning("PIN change rate limit check failed for %s: %s", faculty_id, e)
+
+    async def check_regeneration_rate_limit(self, faculty_id: str) -> None:
+        """Backward-compatible alias for older callers."""
+        await self.check_change_rate_limit(faculty_id)
 
 
 # Module-level singleton

@@ -348,7 +348,7 @@ class TestTheRealValuesWork:
         from app.models.academic_term import AcademicTerm
 
         db_session.add(
-            AcademicTerm(
+            AcademicTerm(status="active", 
                 id="term-real-1",
                 institution_id="inst-real",
                 code="2026-27-1",

@@ -151,9 +151,36 @@ def test_the_fees_routes_the_ui_calls_all_exist():
         "/api/v1/fees/structures",
         "/api/v1/fees/dues",
         "/api/v1/fees/ledger/{student_id}",
+        "/api/v1/fees/instalments/{student_id}",
         "/api/v1/fees/receipts",
+        "/api/v1/fees/receipts/{receipt_id}",
+        "/api/v1/fees/receipts/{receipt_id}/cancel",
+        "/api/v1/fees/receipts/{receipt_id}/reactivate",
+        "/api/v1/fees/receipts/{receipt_id}/print",
         "/api/v1/fees/agreements",
+        "/api/v1/fees/adjustments",
+        "/api/v1/fees/adjustments/{adjustment_id}/approve",
+        "/api/v1/fees/adjustments/{adjustment_id}/reject",
         "/api/v1/fees/refunds",
+        "/api/v1/fees/refunds/{refund_id}/pay",
+        "/api/v1/fees/rollover",
+        "/api/v1/fees/reports/collection-summary",
+        "/api/v1/fees/reports/collection-rows",
+        "/api/v1/fees/reports/dues-summary",
+        "/api/v1/fees/reports/debt-analysis",
+        "/api/v1/fees/reports/dues-projection",
+        "/api/v1/fees/reports/branch-collection",
+        "/api/v1/fees/reports/student-fee-structure/{student_id}",
+        "/api/v1/fees/reports/student-transactions/{student_id}",
+        "/api/v1/fees/reports/intimation/{student_id}",
+        "/api/v1/fees/reports/tax-certificate/{student_id}",
+        "/api/v1/fees/receipts/bulk-print",
+        "/api/v1/fees/structures/apply-group",
+        "/api/v1/fees/fee-changes",
+        "/api/v1/fees/concessions",
+        "/api/v1/fees/advances",
+        "/api/v1/fees/online/collect",
+        "/api/v1/fees/online/pending",
     ):
         assert required in paths, f"the fees UI calls {required} but it does not exist"
 
@@ -167,6 +194,9 @@ def test_the_admissions_routes_the_ui_calls_all_exist():
         "/api/v1/admissions/{admission_id}",
         "/api/v1/admissions/{admission_id}/act",
         "/api/v1/admissions/{admission_id}/enrol",
+        "/api/v1/admissions/{admission_id}/subjects",
+        "/api/v1/admissions/{admission_id}/documents/upload",
+        "/api/v1/admissions/{admission_id}/family-photos/upload",
     ):
         assert required in paths, f"the admissions UI calls {required} but it does not exist"
 
@@ -401,3 +431,87 @@ async def test_the_report_definition_shape_matches_what_the_ui_renders(session):
         assert {"columns", "rows", "totals"} <= set(result)
         for column in result["columns"]:
             assert {"key", "label", "data_type"} <= set(column)
+
+
+def test_fee_endpoints_require_auth():
+    """New fee endpoints must be capability-gated, not public."""
+    import main as main_module
+    client = TestClient(main_module.app)
+    checks = [
+        ("GET", "/api/v1/fees/dues"),
+        ("GET", "/api/v1/fees/reports/collection-summary"),
+        ("GET", "/api/v1/fees/reports/dues-summary"),
+        ("GET", "/api/v1/fees/reports/debt-analysis"),
+        ("GET", "/api/v1/fees/receipts"),
+        ("GET", "/api/v1/fees/adjustments"),
+        ("GET", "/api/v1/fees/refunds"),
+        ("POST", "/api/v1/fees/receipts/x/cancel"),
+        ("POST", "/api/v1/fees/receipts/x/reactivate"),
+        ("POST", "/api/v1/fees/adjustments/x/approve"),
+        ("POST", "/api/v1/fees/adjustments/x/reject"),
+        ("POST", "/api/v1/fees/refunds/x/pay"),
+    ]
+    for method, path in checks:
+        if method == "POST":
+            resp = client.post(path, json={})
+        else:
+            resp = client.get(path)
+        assert resp.status_code in (401, 403), f"{method} {path} should be gated, got {resp.status_code}"
+
+
+def test_fee_route_permission_declarations():
+    """Each fee endpoint declares the expected capability permission."""
+    import main as main_module
+    from app.core.rbac.permissions import Permission
+
+    def walk(routes, prefix=""):
+        for route in routes:
+            if type(route).__name__ == "_IncludedRouter":
+                ctx = route.include_context
+                yield from walk(ctx.included_router.routes, prefix + (ctx.prefix or ""))
+            else:
+                p = getattr(route, "path", None)
+                methods = getattr(route, "methods", set())
+                if p:
+                    yield prefix + p, methods, route
+
+    def required_perms(route):
+        dep = getattr(route, "dependant", None)
+        if not dep:
+            return []
+        for d in dep.dependencies:
+            call = d.call
+            if getattr(call, "__qualname__", "").startswith("authorize"):
+                freevars = getattr(call.__code__, "co_freevars", ())
+                closure = call.__closure__ or ()
+                for name, cell in zip(freevars, closure):
+                    if name == "permissions":
+                        val = cell.cell_contents
+                        return [p.value if hasattr(p, "value") else str(p) for p in (val or [])]
+        return []
+
+    expected = {
+        ("GET", "/api/v1/fees/dues"): ["fee:view"],
+        ("GET", "/api/v1/fees/catalogue"): ["fee:view"],
+        ("GET", "/api/v1/fees/structures"): ["fee:view"],
+        ("GET", "/api/v1/fees/receipts"): ["fee:view"],
+        ("GET", "/api/v1/fees/refunds"): ["fee:view"],
+        ("GET", "/api/v1/fees/adjustments"): ["fee:view"],
+        ("POST", "/api/v1/fees/receipts"): ["fee:collect"],
+        ("POST", "/api/v1/fees/receipts/{receipt_id}/cancel"): ["fee:manage"],
+        ("POST", "/api/v1/fees/receipts/{receipt_id}/reactivate"): ["fee:manage"],
+        ("POST", "/api/v1/fees/adjustments/{adjustment_id}/approve"): ["fee:manage"],
+        ("POST", "/api/v1/fees/adjustments/{adjustment_id}/reject"): ["fee:manage"],
+        ("POST", "/api/v1/fees/refunds/{refund_id}/pay"): ["refund:pay"],
+        ("POST", "/api/v1/fees/structures"): ["fee:manage"],
+        ("POST", "/api/v1/fees/agreements"): ["fee:manage"],
+    }
+    for (method, path), perms in expected.items():
+        found = None
+        for pth, methods, route in walk(main_module.app.routes):
+            if pth == path and method in methods:
+                found = route
+                break
+        assert found is not None, f"route missing: {method} {path}"
+        got = required_perms(found)
+        assert got == perms, f"{method} {path}: expected {perms}, got {got}"

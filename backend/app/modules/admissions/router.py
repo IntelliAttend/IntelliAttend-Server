@@ -1,4 +1,4 @@
-"""Admissions API - the head of the student spine.
+﻿"""Admissions API - the head of the student spine.
 
   POST /api/v1/admissions                    record an enquiry (Stage 0)
   GET  /api/v1/admissions                    list, filter by state/campus
@@ -10,27 +10,116 @@
 from __future__ import annotations
 
 import logging
+import uuid
+from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Header,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+    status,
+)
+from fastapi.responses import HTMLResponse, JSONResponse
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
+from app.core.idempotency import (
+    IdempotencyConflictError,
+    begin_idempotency,
+    complete_idempotency,
+)
+from app.core.limiter import get_ip_key, limiter
 from app.core.rbac.permissions import Permission
+from app.core.workflow import (
+    CapabilityDeniedError,
+    IllegalTransitionError,
+    WorkflowNotFoundError,
+)
 from app.modules.admissions.schemas import (
     AdmissionAct,
     AdmissionCreate,
     AdmissionEnrol,
+    AttestRequest,
+    DocumentVerifyRequest,
+    GuardianOtpSendRequest,
+    GuardianOtpVerifyRequest,
+    PublicAdmissionApply,
 )
-from app.modules.admissions.service import (
+from app.services.admission_service import (
     AdmissionError,
     AdmissionNotFoundError,
     AdmissionService,
     AdmissionStateError,
 )
+from app.services.guardian_otp import GuardianOtpService, OtpDeliveryError, OtpError
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/admissions", tags=["Admissions"])
+
+# Public portal router: mounted WITHOUT the admissions auth/module gates
+# (see main.py) — unauthenticated by design, rate-limited per endpoint.
+public_router = APIRouter(prefix="/api/v1/admissions/public", tags=["Admissions Public"])
+
+# Upload allowlists. The client-supplied filename/content-type is metadata, not
+# an authority: the stored object key is derived from the resolved admission and
+# the request's authenticated tenant, and the ContentType comes from the
+# allowlist below rather than from the upload header.
+_UPLOAD_TYPES: dict[str, dict[str, str]] = {
+    "documents": {
+        ".pdf": "application/pdf",
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".doc": "application/msword",
+        ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    },
+    "family-photos": {
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".webp": "image/webp",
+    },
+}
+
+
+def _validated_extension(filename: str | None, kind: str) -> tuple[str, str]:
+    allowed = _UPLOAD_TYPES[kind]
+    ext = Path(filename or "").suffix.lower()
+    if ext not in allowed:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported file type. Allowed: {', '.join(sorted(allowed))}",
+        )
+    return ext, allowed[ext]
+
+
+async def _owned_admission(admission_id: str, ctx: AuthContext) -> dict:
+    """Resolve an admission inside the caller's tenant before using it as a key.
+
+    The upload handlers previously interpolated the raw path parameter into an
+    R2 object key. AdmissionService.get uses scope_select, so a foreign or
+    nonexistent id resolves to None here and the upload is refused before any
+    object is written.
+    """
+    if not ctx.institution_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Tenant context required for admission uploads",
+        )
+    factory = get_session_factory()
+    async with factory() as session:
+        admission = await AdmissionService.get(session, admission_id)
+    if admission is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Admission not found"
+        )
+    return admission
 
 
 @router.post("")
@@ -46,15 +135,190 @@ async def create_admission(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
+@router.post("/guardian-otp/send")
+async def send_guardian_otp(
+    body: GuardianOtpSendRequest,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_SUBMIT])),
+):
+    """Send a WhatsApp OTP to a guardian phone (optional verification)."""
+    factory = get_session_factory()
+    async with factory() as session:
+        try:
+            result = await GuardianOtpService.send_guardian_otp(session, phone=body.phone)
+        except OtpDeliveryError as exc:
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+        except OtpError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        await session.commit()
+        return result
+
+
+@router.post("/guardian-otp/verify")
+async def verify_guardian_otp(
+    body: GuardianOtpVerifyRequest,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_SUBMIT])),
+):
+    """Verify a guardian-phone OTP code (attempts persist on failure)."""
+    factory = get_session_factory()
+    async with factory() as session:
+        try:
+            result = await GuardianOtpService.verify_guardian_otp(
+                session, phone=body.phone, code=body.code
+            )
+        except OtpError as exc:
+            await session.commit()
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        await session.commit()
+        return result
+
+
+async def _public_institution(slug: str):
+    from sqlalchemy import select as _select
+
+    from app.core.tenancy.context import system_context
+    from app.models.institution import Institution
+
+    factory = get_session_factory()
+    async with factory() as session:
+        with system_context("public-admission"):
+            inst = (await session.execute(
+                _select(Institution).where(Institution.slug == slug)
+            )).scalar_one_or_none()
+    if inst is None or inst.status in ("archived", "suspended", "exiting"):
+        return None
+    return inst
+
+
+@public_router.get("/{slug}")
+async def public_portal_info(slug: str):
+    """Public portal metadata: identity + all institution-configured choices."""
+    from sqlalchemy import select as _select
+
+    from app.core.academic import current_academic_year
+    from app.core.settings import get_setting
+    from app.core.tenancy.context import tenant_scope
+    from app.core.tenancy.repository import scope_select
+    from app.models.academic_term import AcademicTerm
+    from app.models.campus import Campus
+    from app.models.department import Program, Section
+
+    inst = await _public_institution(slug)
+    if inst is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown institution")
+    factory = get_session_factory()
+    async with factory() as session:
+        with tenant_scope(inst.id, role="admin", status="active"):
+            programmes = (await session.execute(
+                scope_select(_select(Program).order_by(Program.name), Program)
+            )).scalars().all()
+            sections = (await session.execute(
+                scope_select(
+                    _select(Section).where(Section.deleted_at.is_(None)).order_by(Section.name),
+                    Section,
+                )
+            )).scalars().all()
+            campuses = (await session.execute(
+                scope_select(_select(Campus).where(Campus.is_active.is_(True)).order_by(Campus.name), Campus)
+            )).scalars().all()
+            terms = (await session.execute(
+                scope_select(_select(AcademicTerm).order_by(AcademicTerm.academic_year), AcademicTerm)
+            )).scalars().all()
+            current_year = await current_academic_year(session, inst.id)
+            admission_types = await get_setting("admission_types", session=session)
+            admission_services = await get_setting("admission_services", session=session)
+            admission_quotas = await get_setting("admission_quotas", session=session)
+            institution_class_levels = await get_setting(
+                "class_levels", session=session, exact_scope=True
+            )
+            class_levels_by_program = {
+                p.id: await get_setting(
+                    "class_levels", session=session,
+                    scope_chain=[("program", p.id)], exact_scope=True,
+                )
+                for p in programmes
+            }
+    return {
+        "institution_id": inst.id,
+        "institution_name": inst.name,
+        "slug": inst.slug,
+        "academic_year": current_year,
+        "admission_types": admission_types,
+        "admission_services": admission_services,
+        "admission_quotas": admission_quotas,
+        "campuses": [{"id": c.id, "name": c.name} for c in campuses],
+        "programmes": [{"id": p.id, "name": p.name} for p in programmes],
+        "institution_class_levels": institution_class_levels,
+        "class_levels_by_program": class_levels_by_program,
+        "sections": [
+            {"id": s.id, "name": s.name, "programme_id": s.program_id} for s in sections
+        ],
+        "terms": [
+            {
+                "id": t.id, "academic_year": t.academic_year,
+                "name": t.name, "semester": t.semester, "status": t.status,
+            }
+            for t in terms
+        ],
+    }
+
+
+@public_router.post("/{slug}/apply")
+@limiter.limit("10/minute", key_func=get_ip_key)
+async def public_apply(slug: str, request: Request, body: PublicAdmissionApply):
+    """Unauthenticated online application for one institution (by slug)."""
+    from sqlalchemy import select as _select
+
+    from app.core.tenancy.context import tenant_scope
+    from app.core.tenancy.repository import scope_select
+    from app.models.department import Program, Section
+
+    inst = await _public_institution(slug)
+    if inst is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown institution")
+
+    factory = get_session_factory()
+    async with factory() as session:
+        with tenant_scope(inst.id, role="admin", status="active"):
+            data = body.model_dump()
+            if data.get("programme_id"):
+                found = (await session.execute(scope_select(
+                    _select(Program).where(Program.id == data["programme_id"]), Program,
+                ))).scalar_one_or_none()
+                if found is None:
+                    raise HTTPException(status_code=400, detail="Unknown programme")
+            if data.get("section_id"):
+                found = (await session.execute(scope_select(
+                    _select(Section).where(Section.id == data["section_id"]), Section,
+                ))).scalar_one_or_none()
+                if found is None:
+                    raise HTTPException(status_code=400, detail="Unknown section")
+            data["source"] = "online_portal"
+            try:
+                result = await AdmissionService._create_enquiry_in(
+                    session, data, created_by="public-portal",
+                )
+            except AdmissionError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            await session.commit()
+    return {
+        "admission_id": result["id"],
+        "application_no": result["application_no"],
+        "state": result["state"],
+        "institution_name": inst.name,
+    }
+
+
 @router.get("")
 async def list_admissions(
     state: str | None = Query(None, max_length=40),
-    campus_id: str | None = Query(None, max_length=20),
+    campus_id: str | None = Query(None, max_length=50),
     section_id: str | None = Query(None, max_length=50),
+    academic_year: str | None = Query(None, max_length=7),
+    deleted: bool = Query(False),
     search: str | None = Query(None, max_length=150),
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_SUBMIT])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_VIEW])),
 ):
     factory = get_session_factory()
     async with factory() as session:
@@ -63,6 +327,8 @@ async def list_admissions(
             state=state,
             campus_id=campus_id,
             section_id=section_id,
+            academic_year=academic_year,
+            deleted=deleted,
             search=search,
             limit=limit,
             offset=offset,
@@ -70,10 +336,133 @@ async def list_admissions(
     return {"items": items, "total": total, "limit": limit, "offset": offset}
 
 
+@router.put("/{admission_id}")
+async def update_admission(
+    admission_id: str,
+    body: AdmissionCreate,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_SUBMIT])),
+):
+    try:
+        return await AdmissionService.update_enquiry(
+            admission_id, body.model_dump(), actor_id=ctx.user_id
+        )
+    except AdmissionNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except AdmissionStateError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except AdmissionError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@router.post("/{admission_id}/act")
+async def act_on_admission(
+    admission_id: str,
+    body: AdmissionAct,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_SUBMIT])),
+):
+    try:
+        return await AdmissionService.act(
+            admission_id,
+            body.action,
+            actor_id=ctx.user_id,
+            actor_capabilities=ctx.permissions,
+            comment=body.comment,
+            fee_structure_id=body.fee_structure_id,
+        )
+    except (AdmissionNotFoundError, WorkflowNotFoundError) as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except (AdmissionStateError, IllegalTransitionError) as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except CapabilityDeniedError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except AdmissionError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@router.post("/{admission_id}/enrol")
+async def enrol_admission(
+    admission_id: str,
+    body: AdmissionEnrol,
+    idempotency_key: str = Header(..., alias="Idempotency-Key"),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_ENROL])),
+):
+    if not ctx.institution_id:
+        raise HTTPException(status_code=403, detail={"error_code": "TENANT_MISMATCH"})
+    factory = get_session_factory()
+    try:
+        async with factory() as session:
+            try:
+                record, replay = await begin_idempotency(
+                    session,
+                    institution_id=ctx.institution_id,
+                    key=idempotency_key,
+                    endpoint="POST /api/v1/admissions/{id}/enrol",
+                    body=body,
+                )
+                if replay is not None:
+                    return JSONResponse(
+                        status_code=replay["status_code"], content=replay["body"]
+                    )
+                result = await AdmissionService.enrol(
+                    admission_id,
+                    session=session,
+                    roll_number=body.roll_number,
+                    academic_year=body.academic_year,
+                    semester=body.semester,
+                    actor_id=ctx.user_id,
+                    actor_capabilities=ctx.permissions,
+                )
+                await complete_idempotency(
+                    session, record, status_code=200, response_body=result
+                )
+                await session.commit()
+                return result
+            except Exception:
+                await session.rollback()
+                raise
+    except IdempotencyConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"error_code": exc.code, "message": str(exc)},
+        ) from exc
+    except AdmissionNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except AdmissionStateError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except AdmissionError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@router.get("/seat-matrix")
+async def seat_matrix(
+    academic_year: str | None = Query(None, max_length=7),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_VIEW])),
+):
+    factory = get_session_factory()
+    async with factory() as session:
+        return {"items": await AdmissionService.seat_matrix(session, academic_year=academic_year)}
+
+
+@router.get("/merit-list")
+async def merit_list(
+    programme_id: str | None = Query(None, max_length=20),
+    academic_year: str | None = Query(None, max_length=7),
+    state: str | None = Query(None, max_length=40),
+    limit: int = Query(100, ge=1, le=500),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_VIEW])),
+):
+    factory = get_session_factory()
+    async with factory() as session:
+        return {"items": await AdmissionService.merit_list(
+            session, programme_id=programme_id, academic_year=academic_year,
+            state=state, limit=limit,
+        )}
+
+
 @router.get("/{admission_id}")
 async def get_admission(
     admission_id: str,
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_SUBMIT])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_VIEW])),
 ):
     factory = get_session_factory()
     async with factory() as session:
@@ -85,21 +474,74 @@ async def get_admission(
     return out
 
 
-@router.post("/{admission_id}/act")
-async def act_on_admission(
+@router.get("/{admission_id}/checklist")
+async def admission_checklist(
     admission_id: str,
-    body: AdmissionAct,
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_APPROVE])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_VIEW])),
 ):
+    factory = get_session_factory()
+    async with factory() as session:
+        try:
+            return await AdmissionService.checklist(session, admission_id)
+        except AdmissionNotFoundError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.get("/{admission_id}/enrolment-readiness")
+async def admission_enrolment_readiness(
+    admission_id: str,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_VIEW])),
+):
+    factory = get_session_factory()
+    async with factory() as session:
+        try:
+            return await AdmissionService.enrolment_readiness(session, admission_id)
+        except AdmissionNotFoundError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.post("/{admission_id}/documents/{document_id}/verify")
+async def verify_admission_document(
+    admission_id: str,
+    document_id: str,
+    body: DocumentVerifyRequest,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_SUBMIT])),
+):
+    factory = get_session_factory()
+    async with factory() as session:
+        try:
+            out = await AdmissionService.verify_document(
+                session, admission_id, document_id,
+                verified=body.verified, actor_id=ctx.user_id,
+            )
+            await session.commit()
+            return out
+        except AdmissionNotFoundError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.get("/{admission_id}/print")
+async def print_admission(
+    admission_id: str,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_VIEW])),
+):
+    factory = get_session_factory()
+    async with factory() as session:
+        try:
+            html = await AdmissionService.print_html(session, admission_id)
+        except AdmissionNotFoundError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    return HTMLResponse(content=html)
+
+
+@router.delete("/{admission_id}")
+async def delete_admission(
+    admission_id: str,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_DELETE])),
+):
+    """Permanently soft-delete an admission (admin only, display-only tombstone)."""
     try:
-        return await AdmissionService.act(
-            admission_id,
-            body.action,
-            actor_id=ctx.user_id,
-            actor_capabilities=ctx.permissions,
-            comment=body.comment,
-            fee_structure_id=body.fee_structure_id,
-        )
+        return await AdmissionService.delete_admission(admission_id, actor_id=ctx.user_id)
     except AdmissionNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except AdmissionStateError as exc:
@@ -108,23 +550,117 @@ async def act_on_admission(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
-@router.post("/{admission_id}/enrol")
-async def enrol_admission(
+@router.post("/{admission_id}/attest")
+async def attest_admission_tab(
     admission_id: str,
-    body: AdmissionEnrol,
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_ENROL])),
+    body: AttestRequest,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_SUBMIT])),
 ):
+    """Stamp a tab as attested-none for onboarding progress."""
+    factory = get_session_factory()
+    async with factory() as session:
+        try:
+            result = await AdmissionService.attest(
+                session, admission_id, body.tab, actor_id=ctx.user_id
+            )
+        except AdmissionNotFoundError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        except AdmissionStateError as exc:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+        except AdmissionError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        await session.commit()
+        return result
+
+
+@router.get("/{admission_id}/subjects")
+async def get_admission_subjects(
+    admission_id: str,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_VIEW])),
+):
+    factory = get_session_factory()
+    async with factory() as session:
+        from sqlalchemy import select
+
+        from app.core.tenancy.repository import scope_select
+        from app.models.department import Course, Program, Section
+        from app.services.admission_service import AdmissionService
+        try:
+            adm = await AdmissionService.get(session, admission_id)
+        except Exception:
+            adm = None
+        if adm is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Admission not found")
+        items: list[dict] = []
+        section_id = adm.get("section_id")
+        program_id = adm.get("programme_id") or adm.get("program_id")
+        department_id = None
+
+        if section_id:
+            sec = (await session.execute(scope_select(select(Section).where(Section.id == section_id), Section))).scalar_one_or_none()
+            if sec is not None:
+                program_id = program_id or sec.program_id
+        if program_id:
+            prog = (await session.execute(scope_select(select(Program).where(Program.id == program_id), Program))).scalar_one_or_none()
+            if prog is not None:
+                department_id = prog.department_id
+
+        if department_id:
+            courses = (await session.execute(
+                scope_select(select(Course).where(Course.department_id == department_id), Course).order_by(Course.code)
+            )).scalars().all()
+            for c in courses:
+                items.append({"code": c.code, "name": c.name, "type": "Compulsory", "credits": c.credits})
+        return {"items": items}
+
+@router.post("/{admission_id}/documents/upload")
+async def upload_admission_document(
+    admission_id: str,
+    file: UploadFile = File(...),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_SUBMIT])),
+):
+    admission = await _owned_admission(admission_id, ctx)
+    data = await file.read()
+    if len(data) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="File too large (max 10MB)")
+    ext, content_type = _validated_extension(file.filename, "documents")
+    from app.core.config import settings
+    from app.services.storage.r2_client import compute_sha256, get_r2_client
+    client = get_r2_client()
+    if not client:
+        raise HTTPException(status_code=503, detail="Storage not configured")
+    key = f"admissions/{ctx.institution_id}/{admission['id']}/documents/{uuid.uuid4().hex}{ext}"
+    sha = compute_sha256(data)
     try:
-        return await AdmissionService.enrol(
-            admission_id,
-            roll_number=body.roll_number,
-            academic_year=body.academic_year,
-            semester=body.semester,
-            actor_id=ctx.user_id,
-        )
-    except AdmissionNotFoundError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-    except AdmissionStateError as exc:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
-    except AdmissionError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        client.put_object(Bucket=settings.R2_BUCKET_NAME, Key=key, Body=data, ContentType=content_type)
+    except Exception as exc:
+        logger.exception("R2 upload failed")
+        raise HTTPException(status_code=502, detail="Upload failed") from exc
+    return {"attachment_key": key, "attachment_name": file.filename, "size_bytes": len(data), "sha256": sha, "content_type": content_type}
+
+
+@router.post("/{admission_id}/family-photos/upload")
+async def upload_admission_family_photo(
+    admission_id: str,
+    file: UploadFile = File(...),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_SUBMIT])),
+):
+    admission = await _owned_admission(admission_id, ctx)
+    data = await file.read()
+    if len(data) > 5 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="File too large (max 5MB)")
+    ext, content_type = _validated_extension(file.filename, "family-photos")
+    from app.core.config import settings
+    from app.services.storage.r2_client import compute_sha256, get_r2_client
+    client = get_r2_client()
+    if not client:
+        raise HTTPException(status_code=503, detail="Storage not configured")
+    key = f"admissions/{ctx.institution_id}/{admission['id']}/family-photos/{uuid.uuid4().hex}{ext}"
+    sha = compute_sha256(data)
+    try:
+        client.put_object(Bucket=settings.R2_BUCKET_NAME, Key=key, Body=data, ContentType=content_type)
+    except Exception as exc:
+        logger.exception("R2 upload failed")
+        raise HTTPException(status_code=502, detail="Upload failed") from exc
+    return {"attachment_key": key, "attachment_name": file.filename, "size_bytes": len(data), "sha256": sha, "content_type": content_type}
+

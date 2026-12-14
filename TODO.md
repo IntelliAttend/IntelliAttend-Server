@@ -10,6 +10,123 @@ It tracks the metadata gaps found in the 2026-11-08 audit of the production-copy
 
 ---
 
+## P0 — Core Foundation: Academic / Admission / Fee (added 2026-12-02)
+
+**The only three areas in scope until they are production-ready.** Everything else waits.
+We fix roots, not symptoms. For every item the order is:
+**model + migration → service → API → UI → test**. An item is not done until all five pass.
+
+GitHub check 2026-12-02: no open feature issues in `IntelliAttend-Server` (only Dependabot
+PRs), so direction comes from the code audit recorded here, not from stale docs.
+
+### A — Academic core (the base for school AND college)
+
+- [x] **A1 — One answer for the fiscal year.** `core/settings.py` registry defaults
+  `fiscal_year_start_month=4`, `models/institution.py` defaults `7`. Two sources of truth.
+  Fix: the institution row is authoritative; settings reads from it.
+  Done when: changing the institution's start month changes numbering and fee year everywhere.
+- [x] **A2 — Section is a stable cohort, not a one-year record.** `models/department.py`
+  Section still has free-text `academic_year` + `semester` while docs say the term lives on
+  the offering/timetable version. Fix: use `batch_id` + `term_id` links; remove the
+  free-text where it does not belong. Done when: a section moves to a new year without
+  rewriting its identity.
+- [x] **A3 — Remove the dead `is_current` flag.** `academic_terms.is_current` was set once
+  by migration 0048 and never refreshed; `core/timekernel/terms.py` deliberately ignores it.
+  Fix: delete it or maintain it. No dead state. Done when: current term comes only from
+  `starts_on`/`ends_on`.
+- [x] **A4 — Normalize `academic_year` columns.** Several are `String(9)` but the real value
+  is 7 chars (`2026-27`). Fix: model, migration, and validation agree on one shape.
+- [x] **A5 — Never accept a made-up academic year.** Admission and fee take `academic_year`
+  as a free string with no check. Fix: validate against `academic_terms` for the institution;
+  fail closed. Done when: an unknown year returns a clear error, not silent bad data.
+- [x] **A6 — Term management is missing completely.** No service, no route; terms were seeded
+  once by a migration with `source='convention'`. Fix: service + API + UI to create a term
+  and confirm real dates (`source='confirmed'`). Done when: a school sets its own terms in product.
+- [x] **A7 — Make admission batches real.** `models/admission_batch.py` exists (migration
+  0090) but has no service, no route, no seed. Fix: service + API + seed; link sections to
+  batches. Done when: a batch can be created, listed, and chosen at admission.
+- [x] **A8 — DECIDED: defer the offering/elective engine.** `course_offerings`, `student_groups`,
+  2026-12-02 decision: defer - K-12 does not need electives yet;
+  no half-built tables. Revisit when a higher-ed tenant actually needs
+  student_choice enrollment. Section academic_year/semester remain the
+  documented legacy source until then (A2).
+- [x] **A9 — Campus must be a real entity (naming + structure root fix).** Four tables store
+  `campus_id` as a bare string with two inconsistent widths (`String(20)` and `String(50)`),
+  and there is no `campuses` table. Create `campuses(id, institution_id, code, name, ...)`;
+  convert every bare `campus_id` into a real FK with one consistent type; backfill one row
+  per distinct `(institution, campus)` already in data. This removes the "bare string" noise.
+  Done when: no tenant table has a campus value that does not resolve to a campus row.
+- [x] **A10 — Remove the duplicate hierarchy and the "org" name (approved 2026-12-02).**
+  `models/org_structure.py` shadows campus/department/section with `OrgUnit(kind=...,
+  resource_type, resource_id)` — a second, untyped tree that the authority engine reads
+  instead of the real tables. "Org" is also SKOOL4U's word for tenant (`OrgId`), so the
+  same word means two different levels. Rename `OrgUnit`→`ScopeNode`,
+  `OrgAssignment`→`ScopeAssignment`, `org_preset_service`→`scope_preset_service`; replace
+  `resource_type`/`resource_id` with typed FKs (`campus_id`, `department_id`, `program_id`,
+  `section_id`). Update `core/tenancy/scoped.py` queries. Keep the top-down authority
+  inheritance — it is good engineering and already tested. Do this now (early stage).
+- [x] **A11 — Write the strict vocabulary and enforce it.** In `docs/architecture/CONTEXT.md`:
+  Institution = tenant/customer/legal school-or-college (KEEP — never rename);
+  Campus = physical site under an institution; Department = academic unit;
+  Program = degree or grade; Batch = intake cohort; Section = stable division in a batch;
+  ScopeNode = internal authority binding point, never school-facing;
+  Organization = **only** when describing SKOOL4U artifacts, never in our code.
+  Done when: no `org_` identifiers remain in our code, and docs use one word per concept.
+
+### B — Admission (must be correct before fee)
+
+- [x] **B1 — Put year and batch on the admission.** `Admission` has only `batch_year: int`;
+  `AdmissionCreate` has no academic year. Add `academic_year` + `batch_id` to model and schema.
+  Done when: an enquiry already knows its year and intake cohort.
+- [x] **B2 — Stop taking the year from the caller at enrolment.** `AdmissionService._enrol_in`
+  accepts `academic_year` as a free string from the API caller. Resolve it from the admission
+  record / term resolver. Done when: enrolment uses the institution's real current term.
+- [x] **B3 — Validate the section belongs to that year.** Nothing checks that the chosen
+  section is in the same academic year as the enrolment. Reject mismatch before creating the
+  student and enrolment.
+- [x] **B4 — Make `fee_agreed` honest.** The workflow state says fee agreed, but the
+  `FeeAgreement` row is created later at enrolment by the `admission.committed` subscriber.
+  Either create the agreement at that step or rename the state. Done when: state matches reality.
+- [x] **B5 — Choose the batch at enquiry.** Batch is never linked at admission, so the intake
+  cohort is lost. Add batch selection to `AdmissionCreate`, store it, use it at enrolment.
+
+### C — Fee (after admission)
+
+- [x] **C1 — One active agreement per student PER YEAR (critical).** `FeeService.apply_structure`
+  comment says "per academic year" but the query has no `academic_year` filter, so a student
+  can never get a Year 2 fee. Fix: filter by year; supersede within a year.
+  Done when: Year 1 = ₹50,000 and Year 2 = ₹55,000 both exist and are correct.
+  **NOTE: C1 and C2 are one atomic fix — they are the same bug from two sides.**
+- [x] **C2 — Make the ledger year-aware.** `FeeService.ledger()` sums ALL active agreements
+  across ALL years with no year parameter. After C1 this would wrongly add Year 1 + Year 2.
+  Fix: year-scoped ledger (default: current term). Done when: "what does this student owe
+  THIS year?" has one correct answer.
+- [x] **C3 — Add uniqueness constraints.** No unique on `fee_structures`
+  `(institution, code, academic_year, programme)` or on active `fee_agreements`
+  `(student, academic_year)`. The database must refuse duplicates.
+- [x] **C4 — Allow editing a fee structure.** Only create exists; a school cannot revise a
+  fee. Add PATCH with effective-date rules; old agreements keep their snapshot.
+- [x] **C5 — Decide on instalments.** `fee_heads.recurrence` (`once`/`term`/`month`/`year`)
+  is stored but never used. No instalments or due dates. Decision required: build now or
+  declare flat annual only. No dead field.
+- [x] **C6 — Store `campus_id` on `FeeReceipt`.** It is used for numbering but never saved,
+  so campus-wise fee collection cannot be reported.
+- [x] **C7 — Year rollover as a flow.** Every student is re-applied by hand. Add a
+  "roll fees to next year" workflow + event reusing the same apply path, audited.
+- [x] **C8 — Link fee year to `academic_terms`.** Fee `academic_year` is a free string like
+  the rest; validate it via A5. Done when: a fee cannot attach to a non-existent year.
+
+### Work order
+
+1. A1 (DONE) → 2. A9–A11 (campus table + scope-node naming + vocabulary — do before B,
+because admission stores a bare campus_id) → 3. A2–A8 (academic year/terms/batches + A8 decision)
+→ 4. B1–B5 (admission) → 5. C1+C2 together (atomic) → 6. C3–C8 (constraints, editing, decisions).
+
+**Naming decision 2026-12-02 (user approved):** keep "Institution" as the tenant name.
+No rename. `Org*` → `Scope*` is a separate, deliberate correction of the authority tree.
+
+---
+
 ## Done on this branch
 
 - [x] Tenant boundary contract: isolation model, enforcement, failure semantics (`7e6b41ca`)

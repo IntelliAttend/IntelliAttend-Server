@@ -14,7 +14,8 @@ from the application ones.
 
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel
 
 from app.core.authorization import AuthContext, authorize
 from app.core.limiter import auth_limiter, get_auth_key, get_ip_key, limiter
@@ -48,6 +49,50 @@ async def auth_status(request: Request, body: AuthStatusRequest):
     except Exception as e:
         logger.exception("auth_status failed: %s", e)
         raise
+
+
+class SessionCookieRequest(BaseModel):
+    id_token: str
+
+
+def _cookie_secure(request: Request) -> bool:
+    return request.url.scheme == "https"
+
+
+@router.post("/session")
+@limiter.limit("20/minute", key_func=get_auth_key)
+async def set_session_cookie(request: Request, body: SessionCookieRequest, response: Response):
+    """Exchange a verified Firebase ID token for an httpOnly session cookie.
+
+    The cookie carries the same Firebase ID token the SPA would otherwise
+    keep in localStorage; `ia_session` is read by authorize() when no
+    Bearer header is present. Verification reuses the status check, so an
+    unregistered/invalid token never yields a cookie.
+    """
+    from app.core.authorization import SESSION_COOKIE
+
+    await AuthService.check_auth_status(body.id_token)
+    response.set_cookie(
+        SESSION_COOKIE,
+        body.id_token,
+        httponly=True,
+        secure=_cookie_secure(request),
+        samesite="none",
+        path="/",
+        max_age=3600,
+    )
+    return {"status": "session_set"}
+
+
+@router.delete("/session")
+async def clear_session_cookie(request: Request, response: Response):
+    """Clear the httpOnly session cookie (logout)."""
+    from app.core.authorization import SESSION_COOKIE
+
+    response.delete_cookie(
+        SESSION_COOKIE, path="/", samesite="none", secure=_cookie_secure(request),
+    )
+    return {"status": "session_cleared"}
 
 
 @router.post("/verify-session", response_model=VerifySessionResponse)

@@ -21,6 +21,8 @@ from app.models.period_grid import DEFAULT_WORKING_DAYS
 class EffectiveDay:
     date: date
     kind: str  # regular | working | restricted | holiday | exam | event | plan
+    day_state: str  # working | teaching | exam | event | restricted | holiday
+    is_working_day: bool
     is_teaching_day: bool
     follows_weekday: int | None
     matched_scope: ScopeRef | None
@@ -61,6 +63,8 @@ class CalendarResolver:
         return EffectiveDay(
             date=profile.date,
             kind=profile.teaching_state,
+            day_state=profile.day_state,
+            is_working_day=profile.is_working_day,
             is_teaching_day=profile.is_teaching_day,
             follows_weekday=profile.follows_weekday,
             matched_scope=profile.matched_scope,

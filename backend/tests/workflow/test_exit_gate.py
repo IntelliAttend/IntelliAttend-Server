@@ -119,6 +119,7 @@ async def _fees(session: AsyncSession, student_id: str, amount: float) -> None:
         code="std",
         name="Standard",
         lines=[{"head_code": "term1", "amount": amount}],
+        academic_year="2026-27",
         session=session,
     )
     await FeeService.apply_structure(

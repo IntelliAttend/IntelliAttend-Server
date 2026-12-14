@@ -261,7 +261,7 @@ class TenantBuilder:
         )
         session.add(program)
 
-        term = AcademicTerm(
+        term = AcademicTerm(status="active", 
             id=self.term_id,
             institution_id=self.institution_id,
             code=f"{self.academic_year}-{self.semester}",

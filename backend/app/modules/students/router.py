@@ -111,6 +111,30 @@ async def reset_student_device(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
 
 
+@router.post("/allot-section", status_code=status.HTTP_200_OK)
+async def allot_section(
+    body: schemas.AllotSectionRequest,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.STUDENT_UPDATE])),
+):
+    try:
+        count = await StudentService.allot_section(body.student_ids, body.section_id)
+        return {"success": True, "allotted": count}
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+
+@router.post("/allot-roll-numbers", status_code=status.HTTP_200_OK)
+async def allot_roll_numbers(
+    body: schemas.AllotRollNumbersRequest,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.STUDENT_UPDATE])),
+):
+    try:
+        count = await StudentService.allot_roll_numbers(body.assignments)
+        return {"success": True, "allotted": count}
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+
 @router.post("/{user_id}/toggle-status", response_model=schemas.ToggleStatusResponse)
 async def toggle_student_status(
     user_id: str,

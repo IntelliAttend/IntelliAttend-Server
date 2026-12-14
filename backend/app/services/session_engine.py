@@ -462,7 +462,25 @@ class SessionEngine:
                 filters={"status": SessionStatus.IGNITING}
             )
 
+            # Off-service tenants are not swept by operational jobs. Their
+            # sessions may be read only by an explicit offboarding/export job.
+            # Sessions without a tenant (ad-hoc) keep the old max-age sweep.
+            from app.core.tenancy.lifecycle_gate import live_tenant_ids
+
+            tenant_ids = {
+                getattr(row, "institution_id", None)
+                for row in active_sessions + igniting_sessions
+            } - {None}
+            live_ids = await live_tenant_ids() if tenant_ids else None
+
             for session in active_sessions + igniting_sessions:
+                session_tenant = getattr(session, "institution_id", None)
+                if session_tenant is not None and live_ids is not None and session_tenant not in live_ids:
+                    logger.debug(
+                        "SessionManager: skipping stale sweep for off-service tenant session=%s",
+                        session.id,
+                    )
+                    continue
                 # Pass 1: Close sessions from previous days (covers slot_id=None too)
                 created_at = getattr(session, "created_at", None)
                 if created_at:

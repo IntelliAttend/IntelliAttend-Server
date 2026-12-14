@@ -324,6 +324,8 @@ class StudentService:
                 # Update base profile
                 if "section_id" in data:
                     sp.section_id = data["section_id"]
+                if "roll_number" in data:
+                    sp.roll_number = data["roll_number"]
                 if "department_id" in data:
                     sp.department_id = data["department_id"]
                 if "year" in data:
@@ -365,6 +367,56 @@ class StudentService:
         await invalidate_hydration_cache("student", student_id)
         await NotificationService.send_silent_sync_ping(student_id)
         logger.info("Updated student %s: %s", student_id, data)
+
+    @staticmethod
+    async def allot_section(student_ids: list[str], section_id: str) -> int:
+        factory = get_session_factory()
+        async with factory() as session:
+            from sqlalchemy import select, update
+
+            from app.core.tenancy.repository import scope_select
+            from app.models.admission import Admission
+            from app.models.student_profile import StudentProfile
+
+            stmt = update(StudentProfile).where(
+                StudentProfile.user_id.in_(student_ids)
+            ).values(section_id=section_id)
+            result = await session.execute(stmt)
+            # Keep the admission mirror in step with the student profile.
+            await session.execute(
+                update(Admission).where(
+                    Admission.student_id.in_(student_ids),
+                    Admission.state == "student",
+                ).values(section_id=section_id)
+            )
+            await session.commit()
+            return result.rowcount
+
+    @staticmethod
+    async def allot_roll_numbers(assignments: list[dict]) -> int:
+        factory = get_session_factory()
+        async with factory() as session:
+            from app.models.admission import Admission
+            from app.models.student_profile import StudentProfile
+            count = 0
+            for a in assignments:
+                sid = a.get("student_id")
+                roll = a.get("roll_number")
+                if sid and roll:
+                    from sqlalchemy import update
+                    stmt = update(StudentProfile).where(
+                        StudentProfile.user_id == sid
+                    ).values(roll_number=roll)
+                    await session.execute(stmt)
+                    await session.execute(
+                        update(Admission).where(
+                            Admission.student_id == sid,
+                            Admission.state == "student",
+                        ).values(roll_number=roll)
+                    )
+                    count += 1
+            await session.commit()
+            return count
 
     @staticmethod
     async def delete_student(student_id: str) -> None:

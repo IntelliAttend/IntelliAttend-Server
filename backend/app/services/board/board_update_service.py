@@ -1,6 +1,8 @@
+import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 from datetime import UTC, datetime
 from pathlib import Path
@@ -84,6 +86,68 @@ class BoardUpdateService:
         return version
 
     @staticmethod
+    def store_installer(version: str, installer_content: bytes) -> str:
+        """Write the installer to disk (updates dir + static mirror).
+
+        Storing is separate from applying: staged releases store their file
+        here without touching the live manifest, so nothing reaches boards
+        until an operator activates the release.
+        """
+        # The version comes from the uploader, so it must be a plain version
+        # token — never a path (CodeQL py/path-injection). The on-disk
+        # filename is derived from the content hash, not from user input at
+        # all; discovery (glob by prefix/suffix + newest mtime) is unaffected.
+        if not re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z.\-+]{0,31}", version or ""):
+            raise ValueError(f"Invalid firmware version: {version!r}")
+
+        UPDATE_DIR.mkdir(parents=True, exist_ok=True)
+
+        digest = hashlib.sha256(installer_content).hexdigest()[:16]
+        installer_filename = f"IntelliAttendSmartBoard-{digest}-Setup.exe"
+        installer_path = UPDATE_DIR / installer_filename
+        with open(installer_path, "wb") as f:
+            f.write(installer_content)
+
+        # Also copy to static/smartboard/ so the Admin Panel download page
+        # always serves the latest version.
+        try:
+            STATIC_SMARTBOARD_DIR.mkdir(parents=True, exist_ok=True)
+            static_path = STATIC_SMARTBOARD_DIR / installer_filename
+            shutil.copy2(installer_path, static_path)
+            logger.info("Copied installer to %s", static_path)
+        except Exception as e:
+            logger.warning("Failed to copy installer to static dir: %s", e)
+        return installer_filename
+
+    @staticmethod
+    async def apply_manifest(manifest: dict, audit_event_ids: list[str] | None = None) -> None:
+        """Make a manifest the live global update manifest.
+
+        Writes the DB force_update row (the canonical source boards read),
+        busts board-config caches, and mirrors to latest.json.
+        """
+        from app.services.board.board_config_service import BoardConfigService
+
+        await BoardConfigService.set_force_update(
+            institution_id=None,
+            board_id=None,
+            update=manifest,
+            audit_event_ids=audit_event_ids,
+        )
+
+        if redis_core.redis_client:
+            try:
+                keys = await redis_core.redis_client.keys("board:config:*")
+                if keys:
+                    await redis_core.redis_client.delete(*keys)
+                    logger.info("Busted %d board config cache entries", len(keys))
+            except Exception as e:
+                logger.warning("Failed to bust Redis cache: %s", e)
+
+        with open(LATEST_JSON, "w") as f:
+            json.dump(manifest, f, indent=2)
+
+    @staticmethod
     async def upload_update(
         version: str,
         installer_content: bytes,
@@ -98,22 +162,7 @@ class BoardUpdateService:
         `version` is the 4-part dots format (5.5.0.12) used for filenames.
         `flutter_version` is the 3+1-part format (5.5.0+12) used for SmartBoard manifest.
         """
-        UPDATE_DIR.mkdir(exist_ok=True)
-
-        installer_filename = f"IntelliAttendSmartBoard-{version}-Setup.exe"
-        installer_path = UPDATE_DIR / installer_filename
-        with open(installer_path, "wb") as f:
-            f.write(installer_content)
-
-        # Also copy to static/smartboard/ so the Admin Panel download page
-        # always serves the latest version.
-        try:
-            STATIC_SMARTBOARD_DIR.mkdir(parents=True, exist_ok=True)
-            static_path = STATIC_SMARTBOARD_DIR / installer_filename
-            shutil.copy2(installer_path, static_path)
-            logger.info("Copied installer to %s", static_path)
-        except Exception as e:
-            logger.warning("Failed to copy installer to static dir: %s", e)
+        BoardUpdateService.store_installer(version, installer_content)
 
         now = datetime.now(UTC)
         # Default to local, never silently to production.
@@ -133,35 +182,23 @@ class BoardUpdateService:
             "published_at": now.isoformat(),
         }
 
-        from app.services.board.board_config_service import BoardConfigService
-
-        await BoardConfigService.set_force_update(
-            institution_id=None,
-            board_id=None,
-            update=manifest,
-        )
-
-        if redis_core.redis_client:
-            try:
-                keys = await redis_core.redis_client.keys("board:config:*")
-                if keys:
-                    await redis_core.redis_client.delete(*keys)
-                    logger.info("Busted %d board config cache entries", len(keys))
-            except Exception as e:
-                logger.warning("Failed to bust Redis cache: %s", e)
-
-        with open(LATEST_JSON, "w") as f:
-            json.dump(manifest, f, indent=2)
+        await BoardUpdateService.apply_manifest(manifest)
 
         logger.info("Update uploaded: v%s (sha256=%s)", version, sha256[:16])
         return manifest
 
     @staticmethod
     async def get_update_file(filename: str) -> Path | None:
-        """Get path to an uploaded installer file."""
-        file_path = UPDATE_DIR / filename
-        if file_path.exists():
-            return file_path
+        """Get path to an uploaded installer file by directory-scan match.
+
+        The returned path always comes from listing UPDATE_DIR itself, never
+        from joining user input onto a base path.
+        """
+        if Path(filename).name != filename or not UPDATE_DIR.exists():
+            return None
+        for entry in UPDATE_DIR.iterdir():
+            if entry.name == filename and entry.is_file():
+                return entry
         return None
 
     @staticmethod

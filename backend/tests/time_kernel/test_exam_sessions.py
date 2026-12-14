@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.timekernel.registry import CALENDAR_SOURCES
+from app.models.academic_term import AcademicTerm
 from app.models.base import Base
 from app.models.calendar_day_task import CalendarDayTask
 from app.models.calendar_declaration import CalendarDeclaration
@@ -34,6 +35,7 @@ async def exam_db():
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     tables = [
         Institution.__table__,
+        AcademicTerm.__table__,
         CalendarDeclaration.__table__,
         CalendarSource.__table__,
         CalendarDayTask.__table__,
@@ -47,6 +49,20 @@ async def exam_db():
     async with factory() as session:
         session.add(Institution(id="mrcet", name="MRCET", slug="mrcet", timezone="Asia/Kolkata"))
         session.add(Institution(id="west", name="West", slug="west", timezone="America/New_York"))
+        session.add(
+            AcademicTerm(
+                id="term_2026_1",
+                institution_id="mrcet",
+                code="2026-27-I",
+                name="2026-27 I-Sem",
+                academic_year="2026-27",
+                semester="I-Sem",
+                starts_on=date(2026, 7, 1),
+                ends_on=date(2026, 12, 31),
+                source="convention",
+                status="active",
+            )
+        )
         for code, spec in CALENDAR_SOURCES.items():
             session.add(
                 CalendarSource(

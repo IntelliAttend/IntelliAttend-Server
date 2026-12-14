@@ -2,7 +2,8 @@
 
 The single answer to "may this person do THIS, HERE". No job titles appear
 anywhere in this module. Authority comes only from role bundles bound to
-organizational nodes.
+scope nodes, each of which links to a real campus, department, program or
+section (never an untyped copy of the hierarchy).
 
 Rules implemented here:
 
@@ -31,12 +32,12 @@ from app.core.tenancy.capabilities import Capability, capabilities_for_modules
 
 
 async def _load_unit(session: AsyncSession, institution_id: str, unit_id: str) -> Any | None:
-    from app.models.org_structure import OrgUnit
+    from app.models.org_structure import ScopeNode
 
     return (
         await session.execute(
-            select(OrgUnit).where(
-                OrgUnit.institution_id == institution_id, OrgUnit.id == unit_id
+            select(ScopeNode).where(
+                ScopeNode.institution_id == institution_id, ScopeNode.id == unit_id
             )
         )
     ).scalar_one_or_none()
@@ -49,7 +50,7 @@ async def unit_chain(
 
     Cross-tenant and unknown nodes return an empty chain — deny by default.
     """
-    from app.models.org_structure import OrgUnit
+    from app.models.org_structure import ScopeNode
 
     chain: list[str] = []
     seen: set[str] = set()
@@ -58,8 +59,8 @@ async def unit_chain(
         seen.add(current)
         row = (
             await session.execute(
-                select(OrgUnit).where(
-                    OrgUnit.institution_id == institution_id, OrgUnit.id == current
+                select(ScopeNode).where(
+                    ScopeNode.institution_id == institution_id, ScopeNode.id == current
                 )
             )
         ).scalar_one_or_none()
@@ -72,7 +73,7 @@ async def unit_chain(
 
 async def subtree(session: AsyncSession, institution_id: str, unit_id: str) -> list[str]:
     """The node and all its descendants — the data scope of a branch binding."""
-    from app.models.org_structure import OrgUnit
+    from app.models.org_structure import ScopeNode
 
     if await _load_unit(session, institution_id, unit_id) is None:
         return []
@@ -83,8 +84,8 @@ async def subtree(session: AsyncSession, institution_id: str, unit_id: str) -> l
         out.append(parent)
         children = (
             await session.execute(
-                select(OrgUnit.id).where(
-                    OrgUnit.institution_id == institution_id, OrgUnit.parent_id == parent
+                select(ScopeNode.id).where(
+                    ScopeNode.institution_id == institution_id, ScopeNode.parent_id == parent
                 )
             )
         ).scalars().all()
@@ -128,7 +129,7 @@ async def effective_capabilities(
     node always applies. Sibling and parent nodes are never consulted beyond
     the ancestor chain.
     """
-    from app.models.org_structure import OrgAssignment, RoleBundle
+    from app.models.org_structure import RoleBundle, ScopeAssignment
 
     chain = await unit_chain(session, institution_id, unit_id)
     if not chain:
@@ -139,19 +140,19 @@ async def effective_capabilities(
 
     assignments = (
         await session.execute(
-            select(OrgAssignment, RoleBundle).join(
-                RoleBundle, RoleBundle.id == OrgAssignment.bundle_id
+            select(ScopeAssignment, RoleBundle).join(
+                RoleBundle, RoleBundle.id == ScopeAssignment.bundle_id
             ).where(
-                OrgAssignment.institution_id == institution_id,
-                OrgAssignment.user_id == user_id,
-                OrgAssignment.org_unit_id.in_(chain),
+                ScopeAssignment.institution_id == institution_id,
+                ScopeAssignment.user_id == user_id,
+                ScopeAssignment.scope_node_id.in_(chain),
             )
         )
     ).all()
 
     granted: set[Capability] = set()
     for assignment, bundle in assignments:
-        if assignment.org_unit_id != unit_id and not assignment.inherit:
+        if assignment.scope_node_id != unit_id and not assignment.inherit:
             continue
         try:
             codes = json.loads(bundle.capabilities_json)
@@ -238,9 +239,9 @@ async def scoped_resources(
     node's subtree are visible. An empty resource set means no links have been
     configured yet, which fails open — never silently hide a tenant's data.
     """
-    from sqlalchemy import func
+    from sqlalchemy import func, or_
 
-    from app.models.org_structure import OrgAssignment, OrgUnit
+    from app.models.org_structure import ScopeAssignment, ScopeNode
 
     chain = await unit_chain(session, institution_id, unit_id)
     if not chain:
@@ -250,11 +251,11 @@ async def scoped_resources(
     root_binding = (
         await session.execute(
             select(func.count())
-            .select_from(OrgAssignment)
+            .select_from(ScopeAssignment)
             .where(
-                OrgAssignment.institution_id == institution_id,
-                OrgAssignment.user_id == user_id,
-                OrgAssignment.org_unit_id == root_id,
+                ScopeAssignment.institution_id == institution_id,
+                ScopeAssignment.user_id == user_id,
+                ScopeAssignment.scope_node_id == root_id,
             )
         )
     ).scalar_one()
@@ -264,16 +265,30 @@ async def scoped_resources(
     units = await subtree(session, institution_id, unit_id)
     if not units:
         return False, set()
-    rows = (
+
+    # Typed links: gather every real resource the subtree covers. Downstream
+    # expanders (scoped_section_ids / scoped_user_ids) still accept one set,
+    # so their contract is unchanged - only the source of the ids is honest.
+    nodes = (
         await session.execute(
-            select(OrgUnit.resource_id).where(
-                OrgUnit.institution_id == institution_id,
-                OrgUnit.id.in_(units),
-                OrgUnit.resource_id.is_not(None),
+            select(ScopeNode).where(
+                ScopeNode.institution_id == institution_id,
+                ScopeNode.id.in_(units),
+                or_(
+                    ScopeNode.campus_id.is_not(None),
+                    ScopeNode.department_id.is_not(None),
+                    ScopeNode.program_id.is_not(None),
+                    ScopeNode.section_id.is_not(None),
+                ),
             )
         )
     ).scalars().all()
-    return False, {str(r) for r in rows}
+    ids: set[str] = set()
+    for node in nodes:
+        for value in (node.campus_id, node.department_id, node.program_id, node.section_id):
+            if value is not None:
+                ids.add(str(value))
+    return False, ids
 
 
 async def request_scope(

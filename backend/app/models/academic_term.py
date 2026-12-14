@@ -39,7 +39,7 @@ class AcademicTerm(Base):
     )
     code: Mapped[str] = mapped_column(String(30), nullable=False)
     name: Mapped[str] = mapped_column(String(80), nullable=False)
-    academic_year: Mapped[str] = mapped_column(String(9), nullable=False)
+    academic_year: Mapped[str] = mapped_column(String(7), nullable=False)
     semester: Mapped[str] = mapped_column(String(20), nullable=False)
     term_scheme: Mapped[str] = mapped_column(
         String(20), nullable=False, default="semester", server_default="semester"
@@ -48,7 +48,10 @@ class AcademicTerm(Base):
     starts_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     ends_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     source: Mapped[str] = mapped_column(String(20), nullable=False, default="convention")
-    is_current: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="draft", server_default="draft",
+        comment="draft | active | closing | archived",
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
     )
@@ -99,15 +102,9 @@ class AcademicTerm(Base):
             "source IN ('observed', 'convention', 'confirmed')",
             name="ck_academic_terms_source",
         ),
-        Index("ix_academic_terms_inst_dates", "institution_id", "starts_on", "ends_on"),
-        Index(
-            "uq_academic_terms_current",
-            "institution_id",
-            unique=True,
-            postgresql_where=text("is_current"),
-            # SQLite ignores postgresql_where and would otherwise create a
-            # plain UNIQUE(institution_id), forbidding a second term on a
-            # fresh test DB. Keep the partial semantics on both dialects.
-            sqlite_where=text("is_current"),
+        CheckConstraint(
+            "status IN ('draft', 'active', 'closing', 'archived')",
+            name="ck_academic_terms_status",
         ),
+        Index("ix_academic_terms_inst_dates", "institution_id", "starts_on", "ends_on"),
     )

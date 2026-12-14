@@ -41,7 +41,13 @@ from app.core.tenancy.repository import scope_select
 
 logger = logging.getLogger(__name__)
 
-security_scheme = HTTPBearer()
+# auto_error=False: the admin SPA authenticates with the httpOnly
+# `ia_session` cookie (set by POST /auth/session) and only falls back to a
+# Bearer header when it has one in memory. Mobile/API clients keep using
+# Bearer exactly as before.
+security_scheme = HTTPBearer(auto_error=False)
+
+SESSION_COOKIE = "ia_session"
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -237,11 +243,23 @@ async def _authorize_api_token(
     """Authenticate a scoped platform-issued API token."""
     from app.core.database import get_session_factory
     from app.core.tenancy.context import TenantContext, set_tenant_context
+    from app.core.tenancy.errors import TenantSuspendedError
+    from app.core.tenancy.lifecycle_gate import assert_tenant_live
     from app.modules.platform.tokens_service import resolve_token_access
 
     factory = get_session_factory()
     async with factory() as session:
         info = await resolve_token_access(session, plaintext)
+        if info is not None:
+            # An ita_ token is an actor for one campus. It must obey that
+            # campus's lifecycle just like a Firebase user does.
+            try:
+                await assert_tenant_live(info["institution_id"], session=session)
+            except TenantSuspendedError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail={"error_code": "TENANT_SUSPENDED", "message": str(exc)},
+                ) from exc
     if info is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -274,6 +292,7 @@ async def _authorize_api_token(
 def authorize(
     permissions: list[Permission] | None = None,
     require_active: bool = True,
+    platform_admin: bool = False,
 ) -> Callable:
     """Unified authorization dependency.
 
@@ -299,9 +318,27 @@ def authorize(
 
     async def dependency(
         request: Request,
-        credentials: HTTPAuthorizationCredentials = Security(security_scheme),
+        credentials: HTTPAuthorizationCredentials | None = Security(security_scheme),
     ) -> AuthContext:
-        token = credentials.credentials
+        token = credentials.credentials if credentials else ""
+        via_cookie = False
+        if not token:
+            token = request.cookies.get(SESSION_COOKIE, "")
+            via_cookie = bool(token)
+        if not token:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Not authenticated",
+            )
+        if via_cookie and request.method not in ("GET", "HEAD", "OPTIONS"):
+            # CSRF guard for cookie auth: a cross-site simple request cannot
+            # set custom headers, so requiring one proves same-origin intent.
+            # The SPA's apiClient sends X-IA-Session on every request.
+            if request.headers.get("x-ia-session") != "1":
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail={"error_code": "CSRF_HEADER_REQUIRED"},
+                )
 
         # API tokens are actors too: a scoped, revocable identity issued by the
         # super admin for integrations. They never touch Firebase.
@@ -334,22 +371,27 @@ def authorize(
         if decoded.get("platform_admin"):
             from app.core.tenancy.platform_auth import resolve_platform_admin
 
-            platform_admin = await resolve_platform_admin(uid)
-            if platform_admin is None:
+            resolved_platform_admin = await resolve_platform_admin(uid)
+            if resolved_platform_admin is None:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail={"error_code": "PLATFORM_REQUIRED"},
                 )
             from app.core.config import settings
 
-            if settings.PLATFORM_REQUIRE_MFA and not bool(
-                getattr(platform_admin, "mfa_enrolled", False)
+            # The enroll endpoint itself must stay reachable, or a
+            # non-enrolled operator can never enroll (deadlock).
+            is_enroll_path = request.url.path == "/api/v1/platform/me/mfa/enroll"
+            if (
+                settings.PLATFORM_REQUIRE_MFA
+                and not is_enroll_path
+                and not bool(getattr(resolved_platform_admin, "mfa_enrolled", False))
             ):
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail={"error_code": "MFA_REQUIRED"},
                 )
-            platform_ctx = await _build_platform_context(platform_admin, decoded)
+            platform_ctx = await _build_platform_context(resolved_platform_admin, decoded)
             request.state.user_id = platform_ctx.user_id
             request.state.user_role = platform_ctx.role
             request.state.user_institution_id = None
@@ -522,6 +564,17 @@ def authorize(
         request.state.user_role = ctx.role
         request.state.user_institution_id = ctx.institution_id
         request.state.user_department_id = ctx.department_id
+
+        # Platform-admin gate at the dependency level (defence in depth).
+        # A school user must never reach a platform route, even if a future
+        # handler forgets to call service.require_super_admin(ctx). When this
+        # dependency is requested with platform_admin=True, any non-platform
+        # identity is refused here, before the handler runs.
+        if platform_admin and (ctx.role != "super_admin" or ctx.institution_id is not None):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={"error_code": "PLATFORM_REQUIRED"},
+            )
 
         # No RLS context is set here on purpose. The session hook
         # (`app/core/tenant_session.py`) reads the tenant context itself and

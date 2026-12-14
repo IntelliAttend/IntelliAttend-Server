@@ -58,6 +58,11 @@ def check(name: str, ok: bool, detail: str = "") -> None:
         failures.append(name)
 
 
+# The merged OpenAPI spec is >550 KB. The old 500 KB cap truncated it and
+# made the smoke test report "openapi: valid JSON - could not parse spec".
+MAX_BODY_BYTES = 5_000_000
+
+
 def fetch(base: str, path: str, ctx: ssl.SSLContext | None):
     """Return (status_code|None, body_text). status None = connection error."""
     req = urllib.request.Request(
@@ -65,10 +70,10 @@ def fetch(base: str, path: str, ctx: ssl.SSLContext | None):
     )
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT, context=ctx) as resp:
-            return resp.status, resp.read(500_000).decode("utf-8", "replace")
+            return resp.status, resp.read(MAX_BODY_BYTES).decode("utf-8", "replace")
     except urllib.error.HTTPError as exc:
         try:
-            body = exc.read(500_000).decode("utf-8", "replace")
+            body = exc.read(MAX_BODY_BYTES).decode("utf-8", "replace")
         except Exception:
             body = ""
         return exc.code, body

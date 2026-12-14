@@ -21,7 +21,7 @@ Usage
 -----
     from app.core.settings import get_setting, set_setting
 
-    month = get_setting("fiscal_year_start_month")          # default 4
+    month = get_setting("fiscal_year_start_month")          # institution row or platform default 7
     month = get_setting("fiscal_year_start_month", scope_type="campus", scope_id="c1")
 
     set_setting("fiscal_year_start_month", 7, scope_type="campus",
@@ -44,6 +44,7 @@ from typing import Any, Callable
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.constants import DEFAULT_FISCAL_START_MONTH
 from app.core.database import get_session_factory
 from app.core.tenancy.capabilities import TEMPLATES
 from app.core.tenancy.repository import scope_select, stamp_instance
@@ -106,6 +107,10 @@ class SettingSpec:
     default: Any
     description: str
     validator: Callable[[Any], Any] | None = None
+    # When no institution_settings row exists, read the value from this column
+    # on the institutions row. Keeps one source of truth for facts that are
+    # both identity and policy (TODO A1).
+    institution_column: str | None = None
 
 
 # ── validators ────────────────────────────────────────────────────────
@@ -325,6 +330,210 @@ def _validate_design_blocks(value: Any) -> dict[str, Any]:
     return {"version": version_no, "blocks": blocks}
 
 
+#: Standard admission types every institution may adopt in setup. The
+#: institution enables the subset it actually offers (see
+#: ARCHETYPE_ADMISSION_TYPES for the seed per archetype); the admission
+#: form then offers only the enabled subset.
+STANDARD_ADMISSION_TYPES: tuple[str, ...] = (
+    "Regular",
+    "Lateral Entry",
+    "Transfer / Migration",
+    "Re-admission",
+    "Spot Admission",
+)
+
+#: Seed enabled-list per tenant archetype, applied only until the
+#: institution saves its own `admission_types` override in setup.
+ARCHETYPE_ADMISSION_TYPES: dict[str, list[str]] = {
+    "k12_school": ["Regular", "Transfer / Migration", "Re-admission"],
+    "engineering_college": [
+        "Regular", "Lateral Entry", "Transfer / Migration", "Re-admission",
+    ],
+    "university": [
+        "Regular", "Lateral Entry", "Transfer / Migration", "Re-admission",
+    ],
+    "coaching_center": ["Regular", "Re-admission"],
+}
+
+
+#: Admission quota / category basis is a separate dimension from admission
+#: type (how they enter) and service (what they pay for). Defaults seeded by
+#: archetype; an empty saved list disables the field entirely.
+STANDARD_ADMISSION_QUOTAS: tuple[str, ...] = (
+    "General", "OBC", "SC", "ST", "EWS",
+    "Convenor / Category A", "Management / Category B",
+    "NRI / NRI Sponsored", "Foreign / OCI / CIWG",
+)
+ARCHETYPE_ADMISSION_QUOTAS: dict[str, list[str]] = {
+    "k12_school": ["General", "OBC", "SC", "ST", "EWS"],
+    "engineering_college": [
+        "General", "OBC", "SC", "ST", "EWS",
+        "Convenor / Category A", "Management / Category B",
+        "NRI / NRI Sponsored", "Foreign / OCI / CIWG",
+    ],
+    "university": [
+        "General", "OBC", "SC", "ST", "EWS",
+        "Convenor / Category A", "Management / Category B",
+        "NRI / NRI Sponsored", "Foreign / OCI / CIWG",
+    ],
+    "coaching_center": ["General"],
+}
+
+
+def _validate_admission_quotas(value: Any) -> list[str]:
+    """Enabled quota labels. Empty list means the institution does not track it."""
+    if not isinstance(value, (list, tuple)):
+        raise InvalidSettingValueError("admission_quotas must be a list")
+    cleaned: list[str] = []
+    for item in value:
+        if not isinstance(item, str) or not item.strip():
+            raise InvalidSettingValueError("admission_quotas entries must be non-empty strings")
+        name = item.strip()
+        if len(name) > 30:
+            raise InvalidSettingValueError("admission_quotas entries must be 30 characters or fewer")
+        if name not in cleaned:
+            cleaned.append(name)
+    return cleaned
+
+
+def _validate_infrastructure_blocks(value: Any) -> list[str]:
+    """Names of the institution's own blocks/buildings/hostels/wings.
+
+    Institutional local data — the tenant records it once and owns it.
+    Counts of campuses/departments/courses stay authoritative in their
+    own tables; this list is only for the physical/organisational blocks
+    the institution wants to name for its own use.
+    """
+    if not isinstance(value, (list, tuple)):
+        raise InvalidSettingValueError("infrastructure_blocks must be a list")
+    cleaned: list[str] = []
+    for item in value:
+        if not isinstance(item, str) or not item.strip():
+            raise InvalidSettingValueError("infrastructure_blocks entries must be non-empty strings")
+        name = item.strip()
+        if len(name) > 60:
+            raise InvalidSettingValueError("infrastructure_blocks entries must be 60 characters or fewer")
+        if name not in cleaned:
+            cleaned.append(name)
+    return cleaned
+
+
+#: Class levels / years of study are the institution's own vocabulary. They
+#: are NOT intake batches: a school runs Class 10 or Inter I, a college runs
+#: 1st–4th year, a coaching centre runs its own stages. The timetable, sections
+#: and class displays use these labels; batch year stays an admission cohort.
+ARCHETYPE_CLASS_LEVELS: dict[str, list[str]] = {
+    "k12_school": [
+        "Pre-primary", "Class 1", "Class 2", "Class 3", "Class 4", "Class 5",
+        "Class 6", "Class 7", "Class 8", "Class 9", "Class 10",
+        "Inter I", "Inter II",
+    ],
+    "engineering_college": ["1st Year", "2nd Year", "3rd Year", "4th Year"],
+    "university": ["1st Year", "2nd Year", "3rd Year", "4th Year", "PG"],
+    "coaching_center": ["Foundation", "Intermediate", "Advanced"],
+}
+
+
+def _validate_class_levels(value: Any) -> list[str]:
+    """Ordered, labelled class levels chosen by the institution itself."""
+    if not isinstance(value, (list, tuple)):
+        raise InvalidSettingValueError("class_levels must be a list")
+    cleaned: list[str] = []
+    for item in value:
+        if not isinstance(item, str) or not item.strip():
+            raise InvalidSettingValueError("class_levels entries must be non-empty strings")
+        label = item.strip()
+        if len(label) > 60:
+            raise InvalidSettingValueError("class_levels entries must be 60 characters or fewer")
+        if label not in cleaned:
+            cleaned.append(label)
+    return cleaned
+
+
+def _validate_progression_rule(value: Any) -> str:
+    if value not in ("annual_grade", "credit_based"):
+        raise InvalidSettingValueError("progression_rule must be annual_grade or credit_based")
+    return str(value)
+
+
+def _validate_institution_bands(value: Any) -> list[str]:
+    """Stage bands an institution actually serves (pre-primary, 6–10, 11–12…).
+
+    The type/band agreement check needs a DB read and lives in
+    core.institution_identity (called by every write path). This validator
+    only enforces the vocabulary and shape.
+    """
+    from app.core.institution_identity import ALL_BANDS, canonical_band
+
+    if not isinstance(value, (list, tuple)):
+        raise InvalidSettingValueError("institution_bands must be a list")
+    cleaned: list[str] = []
+    for item in value:
+        if not isinstance(item, str) or not item.strip():
+            raise InvalidSettingValueError("institution_bands entries must be non-empty strings")
+        key = canonical_band(item.strip())
+        if key not in ALL_BANDS:
+            raise InvalidSettingValueError(f"Unknown institution band {key!r}")
+        if key not in cleaned:
+            cleaned.append(key)
+    return cleaned
+
+
+def _validate_institution_subtype(value: Any) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise InvalidSettingValueError("institution_subtype must be a non-empty string")
+    from app.core.institution_identity import ALL_SUBTYPES
+
+    key = value.strip()
+    if key not in ALL_SUBTYPES:
+        raise InvalidSettingValueError(f"Unknown institution subtype {key!r}")
+    return key
+
+
+def _validate_admission_types(value: Any) -> list[str]:
+    """Enabled admission types (how a student enters: Regular, Lateral...).
+
+    At least one type must stay enabled and "Regular" (first-time entry)
+    is always offered — an institution that offers nothing else still
+    admits new students. Names are capped at 30 chars to fit labels like
+    "Transfer / Migration" on the admission form.
+    """
+    if not isinstance(value, (list, tuple)) or not value:
+        raise InvalidSettingValueError("admission_types must be a non-empty list")
+    cleaned: list[str] = []
+    for item in value:
+        if not isinstance(item, str) or not item.strip():
+            raise InvalidSettingValueError("admission_types entries must be non-empty strings")
+        name = item.strip()
+        if len(name) > 30:
+            raise InvalidSettingValueError("admission_types entries must be 30 characters or fewer")
+        if name not in cleaned:
+            cleaned.append(name)
+    if "Regular" not in cleaned:
+        raise InvalidSettingValueError("admission_types must include 'Regular'")
+    return cleaned
+
+
+def _validate_admission_services(value: Any) -> list[str]:
+    """Enabled admission categories/services (e.g. DayScholar, Residential).
+
+    At least one service must stay enabled — an admission always has a
+    category. Names are capped at 20 chars to fit admissions.category.
+    """
+    if not isinstance(value, (list, tuple)) or not value:
+        raise InvalidSettingValueError("admission_services must be a non-empty list")
+    cleaned: list[str] = []
+    for item in value:
+        if not isinstance(item, str) or not item.strip():
+            raise InvalidSettingValueError("admission_services entries must be non-empty strings")
+        name = item.strip()
+        if len(name) > 20:
+            raise InvalidSettingValueError("admission_services entries must be 20 characters or fewer")
+        if name not in cleaned:
+            cleaned.append(name)
+    return cleaned
+
+
 # ── the registry ──────────────────────────────────────────────────────
 # Every key the platform knows. A key not listed here cannot be stored.
 REGISTRY: dict[str, SettingSpec] = {
@@ -333,12 +542,14 @@ REGISTRY: dict[str, SettingSpec] = {
         SettingSpec(
             key="fiscal_year_start_month",
             value_type=SettingType.INTEGER,
-            default=4,
+            default=DEFAULT_FISCAL_START_MONTH,
             description=(
-                "Month the fiscal/academic year turns over. 4 means April, which "
-                "is the Indian school year; other countries set their own."
+                "Month the fiscal/academic year turns over. The platform "
+                "default is July. A tenant's institutions.fiscal_year_start_month "
+                "is authoritative when no scoped override row exists."
             ),
             validator=_validate_month,
+            institution_column="fiscal_year_start_month",
         ),
         SettingSpec(
             key="admission_number_prefix",
@@ -412,6 +623,29 @@ REGISTRY: dict[str, SettingSpec] = {
                 "path (INSTITUTION_MODEL.md §10)."
             ),
             validator=lambda v: v if v in ("", *ARCHETYPES) else _validate_non_empty(v),
+        ),
+        *[
+            SettingSpec(
+                key=f"label_{name}",
+                value_type=SettingType.STRING,
+                default="",
+                description=(
+                    f"Optional tenant override for the {name} label. Empty means "
+                    "use the archetype preset; it is a label only, never logic."
+                ),
+                validator=lambda v: v if isinstance(v, str) else _validate_non_empty(v),
+            )
+            for name in ("department", "program", "section", "term", "class")
+        ],
+        SettingSpec(
+            key="working_days",
+            value_type=SettingType.STRING_LIST,
+            default=["mon", "tue", "wed", "thu", "fri"],
+            description="Working weekdays for this tenant, used by the calendar resolver.",
+            validator=lambda v: v if isinstance(v, list) and all(
+                str(x).lower() in ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+                for x in v
+            ) else _validate_non_empty(v),
         ),
         SettingSpec(
             key="capability_template",
@@ -487,6 +721,110 @@ REGISTRY: dict[str, SettingSpec] = {
                 "Hiding never deletes authored questions."
             ),
             validator=_validate_hidden_types,
+        ),
+        SettingSpec(
+            key="progression_rule",
+            value_type=SettingType.STRING,
+            default="annual_grade",
+            description=(
+                "How students move between years: annual_grade for schools "
+                "and coaching centres, credit_based for colleges/universities. "
+                "The institutions.progression_rule column is authoritative "
+                "until this scoped setting overrides it."
+            ),
+            validator=_validate_progression_rule,
+            institution_column="progression_rule",
+        ),
+        SettingSpec(
+            key="institution_subtype",
+            value_type=SettingType.STRING,
+            default="",
+            description=(
+                "Institution's own sub-type within the provisioned type: "
+                "engineering/general degree/polytechnic for colleges, "
+                "government/aided/private for schools, and so on. "
+                "Selected by the institution, never by the platform."
+            ),
+            validator=_validate_institution_subtype,
+        ),
+        SettingSpec(
+            key="infrastructure_blocks",
+            value_type=SettingType.STRING_LIST,
+            default=[],
+            description=(
+                "The institution's own physical/organisational blocks — "
+                "buildings, hostels, wings or campus blocks. Recorded and "
+                "owned by the institution admin, never by the platform."
+            ),
+            validator=_validate_infrastructure_blocks,
+        ),
+        SettingSpec(
+            key="class_levels",
+            value_type=SettingType.STRING_LIST,
+            default=[],
+            description=(
+                "Ordered class levels / years of study as the institution "
+                "names them (Class 10, Inter I, 1st Year B.Tech, and so on). "
+                "Tenant-owned: sections, class displays and the timetable "
+                "filter use these labels, never the admission batch year. "
+                "Until saved, the archetype seed supplies sensible defaults."
+            ),
+            validator=_validate_class_levels,
+        ),
+        SettingSpec(
+            key="institution_bands",
+            value_type=SettingType.STRING_LIST,
+            default=[],
+            description=(
+                "Which part of the education ladder this institution serves. "
+                "Schools may select pre-primary, primary 1–5, middle 6–8, "
+                "secondary 9–10, senior-secondary 11–12, a combined 6–10 "
+                "school, or composite K–12; colleges/universities select "
+                "diploma, UG, PG or university-with-colleges; coaching "
+                "centres select their own variants. Chosen by the super "
+                "admin in the setup draft, shown read-only to the institution."
+            ),
+            validator=_validate_institution_bands,
+        ),
+        SettingSpec(
+            key="admission_types",
+            value_type=SettingType.STRING_LIST,
+            default=list(ARCHETYPE_ADMISSION_TYPES["k12_school"]),
+            description=(
+                "Admission types this institution offers (how a student "
+                "enters: Regular, Lateral Entry, Transfer / Migration, "
+                "Re-admission, Spot Admission, or a custom label). Until "
+                "the institution saves its own list in setup, the seed "
+                "comes from its archetype: schools get Regular/Transfer/"
+                "Re-admission, colleges and universities also get Lateral "
+                "Entry. The admission form offers only these."
+            ),
+            validator=_validate_admission_types,
+        ),
+        SettingSpec(
+            key="admission_quotas",
+            value_type=SettingType.STRING_LIST,
+            default=list(ARCHETYPE_ADMISSION_QUOTAS["k12_school"]),
+            description=(
+                "Reservation/category basis tracked by this institution "
+                "(General/OBC/SC/ST/EWS for schools; Convenor, Management, "
+                "NRI and Foreign categories for higher education). Separate "
+                "from admission type and service. An empty list disables "
+                "the quota field in the admission form."
+            ),
+            validator=_validate_admission_quotas,
+        ),
+        SettingSpec(
+            key="admission_services",
+            value_type=SettingType.STRING_LIST,
+            default=["DayScholar", "Residential", "Semi-Residential", "Transport"],
+            description=(
+                "Admission categories/services this institution offers "
+                "(e.g. DayScholar, Residential, Semi-Residential, Transport). "
+                "The admission forms offer only these, so setup decides what "
+                "the office can pick."
+            ),
+            validator=_validate_admission_services,
         ),
     )
 }
@@ -579,6 +917,7 @@ async def resolve_setting(
     *,
     scope_chain: list[tuple[str, str | None]] | None = None,
     institution_id: str | None = None,
+    exact_scope: bool = False,
 ) -> Any:
     """Resolve a setting, most specific scope first, then the default.
 
@@ -605,9 +944,59 @@ async def resolve_setting(
 
     rows = await _rows_for(session, institution_id, key)
     if not rows:
+        # No scoped override: fall back to the authoritative column on the
+        # institution row when the registry declares one. This keeps identity
+        # and policy in one place instead of two defaults that can drift (A1).
+        if spec.institution_column:
+            from app.models.institution import Institution
+
+            inst = await session.get(Institution, institution_id)
+            if inst is not None:
+                value = getattr(inst, spec.institution_column, None)
+                if value is not None:
+                    return _coerce(spec, value)
+        if key == "class_levels":
+            archetype = await resolve_setting(
+                session, "tenant_archetype", institution_id=institution_id
+            )
+            seed = ARCHETYPE_CLASS_LEVELS.get(str(archetype or ""))
+            return list(seed) if seed else list(spec.default)
+        if key == "admission_types":
+            # No explicit override saved yet: seed from the tenant's
+            # archetype so a school is never offered Lateral Entry and a
+            # college always is, until setup decides otherwise.
+            archetype = await resolve_setting(
+                session, "tenant_archetype", institution_id=institution_id
+            )
+            seed = ARCHETYPE_ADMISSION_TYPES.get(str(archetype or ""))
+            return list(seed) if seed else list(spec.default)
+        if key == "admission_quotas":
+            archetype = await resolve_setting(
+                session, "tenant_archetype", institution_id=institution_id
+            )
+            seed = ARCHETYPE_ADMISSION_QUOTAS.get(str(archetype or ""))
+            return list(seed) if seed else list(spec.default)
         return default()
 
     by_scope = {(r.scope_type, r.scope_id): r for r in rows}
+
+    # Admin settings reads must not pick up another scope's row: an
+    # institution-level read stays the institution's own value even when a
+    # program has overridden the same key.
+    if exact_scope:
+        wanted = scope_chain[0] if scope_chain else ("institution", None)
+        row = by_scope.get(wanted)
+        if row is not None:
+            return row.value
+        if spec.institution_column:
+            from app.models.institution import Institution
+
+            inst = await session.get(Institution, institution_id)
+            if inst is not None:
+                value = getattr(inst, spec.institution_column, None)
+                if value is not None:
+                    return _coerce(spec, value)
+        return spec.default
 
     # Walk the caller's chain, most specific first.
     for scope_type, scope_id in scope_chain or []:
@@ -627,14 +1016,19 @@ async def get_setting(
     *,
     scope_chain: list[tuple[str, str | None]] | None = None,
     session: AsyncSession | None = None,
+    exact_scope: bool = False,
 ) -> Any:
     """Read a setting. Convenience wrapper over :func:`resolve_setting`."""
     if session is not None:
-        return await resolve_setting(session, key, scope_chain=scope_chain)
+        return await resolve_setting(
+            session, key, scope_chain=scope_chain, exact_scope=exact_scope
+        )
 
     factory = get_session_factory()
     async with factory() as own:
-        return await resolve_setting(own, key, scope_chain=scope_chain)
+        return await resolve_setting(
+            own, key, scope_chain=scope_chain, exact_scope=exact_scope
+        )
 
 
 async def set_setting(

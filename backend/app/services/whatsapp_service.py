@@ -11,13 +11,16 @@ Set OPENWA_ENABLED=True and configure OPENWA_API_URL / OPENWA_API_KEY / OPENWA_S
 
 import logging
 import re
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import httpx
 
+from app.core import time as time_module
 from app.core.config import settings
 from app.core.tenancy.repository import scope_select
+from app.core.time import current_timezone
 
 logger = logging.getLogger(__name__)
 
@@ -143,7 +146,7 @@ async def send_attendance_report(
         date_str: Date string (defaults to today).
     """
     if date_str is None:
-        date_str = datetime.now(UTC).strftime("%d %b %Y")
+        date_str = time_module.now().strftime("%d %b %Y")
 
     pct = (present_count / total_students * 100) if total_students > 0 else 0.0
 
@@ -174,7 +177,6 @@ async def send_attendance_report(
 
 # ── Faculty PIN delivery (individual chats) ───────────────────────────
 
-_IST = timezone(timedelta(hours=5, minutes=30))  # India has no DST — fixed offset is safe
 
 
 def normalize_number(phone: str | None) -> str | None:
@@ -241,34 +243,40 @@ def _mask_phone(phone: str) -> str:
     return f"***{digits[-3:]}" if len(digits) >= 3 else "***"
 
 
-def format_pin_message(faculty_name: str, pin: str, expires_at: datetime | str) -> str:
-    """Build the WhatsApp body for a freshly generated faculty SmartBoard PIN.
+def format_pin_message(faculty_name: str, pin: str, expires_at: datetime | str | None) -> str:
+    """Build the WhatsApp body for a faculty SmartBoard PIN.
 
-    expires_at is stored naive-UTC in the faculty_pins table; rendered in IST.
-    Keep the message lean — nothing beyond name, PIN and expiry, so an
-    accidental forward leaks nothing else.
+    Keep the message lean: nothing beyond name and PIN (and an expiry line
+    only when the PIN actually has one). An accidental forward leaks nothing
+    else. Expiry is rendered in the tenant timezone, never a fixed offset.
     """
-    if isinstance(expires_at, str):
-        expires_at = datetime.fromisoformat(expires_at)
-    if expires_at.tzinfo is None:
-        expires_at = expires_at.replace(tzinfo=UTC)
-    local = expires_at.astimezone(_IST)
     pretty_pin = f"{pin[:3]} {pin[3:]}"
-    return "\n".join(
+    lines = [
+        f"🏫 *{settings.APP_NAME} — SmartBoard PIN*",
+        "",
+        f"Hello {faculty_name or 'Faculty'},",
+        "",
+        f"Your SmartBoard PIN: *{pretty_pin}*",
+    ]
+    if expires_at is not None:
+        if isinstance(expires_at, str):
+            expires_at = datetime.fromisoformat(expires_at)
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=UTC)
+        local = expires_at.astimezone(ZoneInfo(current_timezone()))
+        lines.append(
+            f"Valid until: *{local.strftime('%d %b %Y, %I:%M %p')} {local.tzname()}*"
+        )
+    lines.extend(
         [
-            f"🏫 *{settings.APP_NAME} — SmartBoard PIN*",
-            "",
-            f"Hello {faculty_name or 'Faculty'},",
-            "",
-            f"Your SmartBoard PIN: *{pretty_pin}*",
-            f"Valid until: *{local.strftime('%d %b %Y, %I:%M %p')} IST*",
             "",
             "Enter this PIN on the classroom SmartBoard to start your session.",
             "",
             "⚠️ Do not share this PIN with anyone.",
-            "Need a new PIN? Contact the school office.",
+            "To change or revoke it, use the IntelliAttend admin panel.",
         ]
     )
+    return "\n".join(lines)
 
 
 async def _get_faculty_contact(faculty_id: str) -> tuple[str | None, str | None]:
@@ -290,11 +298,11 @@ async def _get_faculty_contact(faculty_id: str) -> tuple[str | None, str | None]
 async def send_faculty_pin(
     faculty_id: str,
     pin: str,
-    expires_at: datetime | str,
+    expires_at: datetime | str | None,
     faculty_name: str | None = None,
     phone: str | None = None,
 ) -> dict:
-    """Deliver a freshly generated faculty PIN via WhatsApp individual chat.
+    """Deliver a faculty PIN via WhatsApp individual chat.
 
     Loads the faculty's contact info from `users` unless name/phone are passed
     in. Never logs the plaintext PIN or the full phone number.

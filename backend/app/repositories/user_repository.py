@@ -30,7 +30,7 @@ class UserRepository(BaseRepository[User]):
         async with self.session_factory() as session:
             from sqlalchemy import func
 
-            stmt = scope_select(select(User), User).where(func.lower(User.email) == email.strip().lower()).limit(1)
+            stmt = select(User).where(func.lower(User.email) == email.strip().lower()).limit(1)
             result = await session.execute(stmt)
             return cast(User | None, result.scalar_one_or_none())
 

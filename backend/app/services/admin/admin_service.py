@@ -175,6 +175,9 @@ class AdminService:
                 day_of_week=int(day_of_week),
                 start_time=time(sh, sm),
                 end_time=time(eh, em),
+                # Link the timetable entry to the slot component it was built
+                # from; this is how kind/duration survive a save.
+                slot_definition_id=data.get("slot_definition_id"),
             )
             stamp_if_context(slot)
             session.add(slot)
@@ -227,19 +230,32 @@ class AdminService:
                     pass
             if "slot_type" in data:
                 slot.slot_type = data["slot_type"]
+            if "slot_definition_id" in data:
+                slot.slot_definition_id = data["slot_definition_id"]
 
             await session.commit()
 
     @staticmethod
     async def delete_timetable_slot(slot_id: str) -> None:
         """Delete a timetable slot from PostgreSQL."""
-        from sqlalchemy import select
+        from sqlalchemy import func, select
 
         from app.core.database import get_session_factory
-        from app.models.enrollment import TimetableSlot
+        from app.models.enrollment import Enrollment, TimetableSlot
 
         factory = get_session_factory()
         async with factory() as session:
+            # ON DELETE CASCADE on enrollments.timetable_slot_id would wipe
+            # historical enrollment rows. Block deletion whenever ANY
+            # enrollment references this slot, not just active ones.
+            refs = await session.scalar(
+                select(func.count())
+                .select_from(Enrollment)
+                .where(Enrollment.timetable_slot_id == int(slot_id))
+            )
+            if refs:
+                raise ValueError("SLOT_HAS_ENROLLMENTS")
+
             stmt = scope_select(select(TimetableSlot), TimetableSlot).where(TimetableSlot.id == int(slot_id))
             result = await session.execute(stmt)
             slot = result.scalar_one_or_none()

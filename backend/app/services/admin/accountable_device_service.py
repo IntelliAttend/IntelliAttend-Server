@@ -130,6 +130,22 @@ class AccountableDeviceService:
             user = user_result.scalar_one_or_none()
             if not user:
                 raise HTTPException(status_code=404, detail="Board user not found")
+            # The verification token proves the board's identity, not that
+            # its campus is still allowed to use the product.
+            if getattr(user, "institution_id", None):
+                from app.core.tenancy.errors import TenantSuspendedError
+                from app.core.tenancy.lifecycle_gate import assert_tenant_live
+
+                try:
+                    await assert_tenant_live(user.institution_id, session=session)
+                except TenantSuspendedError as exc:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail={
+                            "error_code": "TENANT_SUSPENDED",
+                            "message": str(exc),
+                        },
+                    ) from exc
             if user.auth_status == "disabled" or not user.is_active or user.deleted_at is not None:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,

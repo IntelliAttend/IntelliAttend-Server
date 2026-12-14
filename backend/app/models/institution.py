@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 from sqlalchemy import CheckConstraint, DateTime, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.core.constants import DEFAULT_FISCAL_START_MONTH
 from app.models.base import Base
 
 
@@ -45,10 +46,16 @@ class Institution(Base):
     contact_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     contact_phone: Mapped[str | None] = mapped_column(String(40), nullable=True)
     fiscal_year_start_month: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=7, server_default="7"
+        Integer,
+        nullable=False,
+        default=DEFAULT_FISCAL_START_MONTH,
+        server_default=str(DEFAULT_FISCAL_START_MONTH),
     )
     progression_rule: Mapped[str] = mapped_column(
         String(20), nullable=False, default="annual_grade", server_default="annual_grade"
+    )
+    entitlement_version: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default="1"
     )
 
     created_at: Mapped[datetime] = mapped_column(
