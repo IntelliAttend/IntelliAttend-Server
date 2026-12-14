@@ -98,7 +98,12 @@ async def invalidate_hydration_version(room_id: str) -> None:
 
 
 def session_maker():
-    """The async session factory, for callers that build their own session.
+    """Open an async session for callers that build their own.
+
+    Callers use ``async with session_maker() as session``, so this must
+    return a session (a context manager), not the factory. Returning the
+    factory made ``async with`` raise ``TypeError`` and silently broke
+    faculty/board hydration.
 
     Named `session_maker`, not `get_session`, on purpose. `app.core.database`
     also exports a `get_session`, and it is an async *generator* — so
@@ -106,4 +111,4 @@ def session_maker():
     session. Two same-named helpers with different calling conventions is
     a trap; this one says what it returns.
     """
-    return get_session_factory()
+    return get_session_factory()()

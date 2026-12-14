@@ -14,7 +14,9 @@ from app.models.base import Base
 
 
 def _utcnow():
-    return datetime.now(UTC)
+    # The ledger columns are TIMESTAMP WITHOUT TIME ZONE (see 0092_artifacts),
+    # and asyncpg rejects aware datetimes for them. Store naive UTC.
+    return datetime.now(UTC).replace(tzinfo=None)
 
 
 class Artifact(Base):

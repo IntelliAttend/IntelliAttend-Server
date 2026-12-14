@@ -69,7 +69,14 @@ class AuthContext(BaseModel):
     #: Reach of the effective role, resolved from the institution's own role
     #: definitions. None means "use the legacy role-based mapping".
     scope_class: str | None = None
+    #: Capability persona, resolved from the institution's own role definition
+    #: when one exists (e.g. "exam_cell"). None means "derive from role".
+    persona: str | None = None
     auth_status: str = "active"
+    #: Firebase ``auth_time`` (Unix seconds) of the last interactive
+    #: authentication. Used for recent-authentication checks (e.g. reopening a
+    #: submitted paper). Never derived from ``iat``.
+    auth_time: int | None = None
 
     model_config = {"from_attributes": True}
 
@@ -527,6 +534,31 @@ def authorize(
     return dependency
 
 
+def require_any_permission(*permissions: Permission):
+    """Dependency: allow when the resolved permission set contains ANY of these.
+
+    Unlike ``authorize(permissions=[...])`` (all-of), this backs the broad
+    admin route families where several roles legitimately hold one of a set
+    of permissions, and tenant-defined roles must be honoured. The check runs
+    against the resolved ``AuthContext.permissions`` (institution roles,
+    grants and module ceiling), never against the legacy role name.
+    """
+    wanted = {p.value for p in permissions}
+
+    async def dependency(ctx: AuthContext = Depends(authorize())) -> AuthContext:
+        if not wanted.intersection(ctx.permissions):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "error_code": "INSUFFICIENT_PERMISSIONS",
+                    "message": f"Requires any of: {sorted(wanted)}",
+                },
+            )
+        return ctx
+
+    return dependency
+
+
 # ═══════════════════════════════════════════════════════════════════════════
 # Internal helpers
 # ═══════════════════════════════════════════════════════════════════════════
@@ -544,6 +576,7 @@ async def _build_platform_context(platform_admin: Any, decoded: dict) -> AuthCon
         department_id=None,
         auth_status=platform_admin.status,
         permissions=[],
+        auth_time=_auth_time_of(decoded),
     )
 
 
@@ -594,6 +627,13 @@ async def _resolve_permissions(
             )
         if ctx is not None and access.roles:
             ctx.scope_class = access.roles[0].scope_class
+            # The resolved institution role is the authority, so its persona
+            # (e.g. "exam_cell") drives persona capabilities — not the legacy
+            # users.role. Left None when the tenant has not defined its own
+            # roles, so legacy behaviour is unchanged.
+            first_role = access.roles[0].role_key
+            if first_role:
+                ctx.persona = first_role
         return sorted(access.permissions)
     except Exception:
         # Fail closed. A resolver failure must never widen access.
@@ -603,6 +643,22 @@ async def _resolve_permissions(
             getattr(user, "id", None),
         )
         return []
+
+
+def _auth_time_of(decoded: dict[str, Any]) -> int | None:
+    """The verified Firebase ``auth_time`` claim as an int.
+
+    Deliberately does **not** fall back to ``iat``: token issue time changes on
+    every refresh and must never stand in for a real recent authentication.
+    """
+
+    raw = decoded.get("auth_time")
+    if raw is None:
+        return None
+    try:
+        return int(float(raw))
+    except (TypeError, ValueError):
+        return None
 
 
 async def _build_auth_context(user: Any, decoded: dict) -> AuthContext:
@@ -621,6 +677,7 @@ async def _build_auth_context(user: Any, decoded: dict) -> AuthContext:
         department_id=getattr(user, "department_id", None),
         auth_status=user.auth_status or "active",
         permissions=[p.value for p in ROLE_PERMISSIONS.get(user.role, [])],
+        auth_time=_auth_time_of(decoded),
     )
 
     # Role-specific enrichment

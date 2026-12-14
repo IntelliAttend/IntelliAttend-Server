@@ -4,7 +4,12 @@ No endpoint accepts an object key or an institution id. Both are derived from
 the authenticated tenant context and the ledger row.
 """
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from __future__ import annotations
+
+import io
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi.responses import StreamingResponse
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
@@ -73,6 +78,37 @@ async def artifact_url(
             )
         except ArtifactServiceError as exc:
             raise _fail(exc) from exc
+
+
+@router.get("/{artifact_id}/content")
+async def artifact_content(
+    artifact_id: str,
+    token: str = Query(..., min_length=1),
+):
+    """Stream an artifact's bytes for a valid signed content token.
+
+    Used when the storage provider cannot issue a presigned URL (the local /
+    self-hosted adapter). The token — not an Authorization header, which an
+    ``<img>`` cannot send — authorises this one fetch; it is minted only for a
+    caller who already passed the tenant and ownership checks.
+    """
+    factory = get_session_factory()
+    async with factory() as session:
+        try:
+            data, mime = await ArtifactService.read_content(
+                session, artifact_id=artifact_id, token=token
+            )
+        except ArtifactServiceError as exc:
+            raise _fail(exc) from exc
+    return StreamingResponse(
+        io.BytesIO(data),
+        media_type=mime or "application/octet-stream",
+        headers={
+            "Cache-Control": "private, max-age=300",
+            "Content-Disposition": "inline",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.get("", response_model=ArtifactListOut)

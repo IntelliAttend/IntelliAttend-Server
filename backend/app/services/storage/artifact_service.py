@@ -10,6 +10,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import jwt
 from sqlalchemy import func, select, text
 
 from app.core.config import settings
@@ -38,6 +39,34 @@ class ArtifactServiceError(Exception):
         self.code = code
         self.message = message
         self.status_code = status_code
+
+
+#: Claim scope for the short-lived token that authorises one content fetch.
+_ARTIFACT_CONTENT_SCOPE = "artifact-content"
+
+
+def _sign_content_token(artifact_id: str, institution_id: str, expires_in: int) -> str:
+    """A self-contained, short-lived token for one artifact (a signed URL)."""
+    payload = {
+        "sub": artifact_id,
+        "inst": institution_id,
+        "scope": _ARTIFACT_CONTENT_SCOPE,
+        "exp": datetime.now(UTC) + timedelta(seconds=expires_in),
+    }
+    return jwt.encode(payload, settings.JWT_SECRET, algorithm=settings.JWT_ALGORITHM)
+
+
+def _content_url(artifact: Artifact, expires_in: int) -> str:
+    """Backend-proxied download URL for providers that cannot presign.
+
+    The local/self-hosted adapter never exposes a filesystem path or a raw
+    presigned link, so we hand back a URL to our own ``/artifacts/{id}/content``
+    route carrying a signed, expiring token instead. An ``<img>`` cannot send an
+    Authorization header, so the token is the credential.
+    """
+    token = _sign_content_token(artifact.id, artifact.institution_id, expires_in)
+    base = settings.PUBLIC_BASE_URL.rstrip("/") if settings.PUBLIC_BASE_URL else ""
+    return f"{base}/api/v1/artifacts/{artifact.id}/content?token={token}"
 
 
 def _tenant_id() -> str:
@@ -197,8 +226,11 @@ class ArtifactService:
             size_bytes=len(data),
             security_status=scan_result,
             is_active=True,
+            # Naive UTC: artifacts.expires_at is TIMESTAMP WITHOUT TIME ZONE.
             expires_at=(
-                datetime.now(UTC) + timedelta(days=policy.ttl_days) if policy.ttl_days else None
+                datetime.now(UTC).replace(tzinfo=None) + timedelta(days=policy.ttl_days)
+                if policy.ttl_days
+                else None
             ),
         )
         stamp_instance(artifact)
@@ -246,6 +278,12 @@ class ArtifactService:
         if artifact is None or not belongs_to_current_tenant(artifact):
             raise ArtifactServiceError("ARTIFACT_NOT_FOUND", "Artifact not found", 404)
 
+        # Official paper PDFs are confidential: they are served only through the
+        # branch-authorized, audited paper-PDF endpoints (PdfService.download),
+        # never through a shareable artifact link.
+        if artifact.kind == "exam_paper_pdf":
+            raise ArtifactServiceError("ARTIFACT_FORBIDDEN", "Access denied", 403)
+
         privileged = role in {
             "admin", "institution_admin", "super_admin", "hod", "principal", "faculty"
         }
@@ -264,13 +302,16 @@ class ArtifactService:
         )
         try:
             policy = policy_for(artifact.kind)
+        except ArtifactPolicyError as exc:
+            raise ArtifactServiceError(exc.code, exc.message) from exc
+        try:
             url = await get_object_store().presign(
                 artifact.storage_path, seconds=policy.presign_seconds
             )
-        except ArtifactPolicyError as exc:
-            raise ArtifactServiceError(exc.code, exc.message) from exc
-        except Exception as exc:
-            raise ArtifactServiceError("STORAGE_UNAVAILABLE", "Object storage unavailable", 503) from exc
+        except Exception:  # noqa: BLE001 - provider cannot presign → proxy it
+            # The local/self-hosted adapter (and any provider without a presign
+            # capability) falls back to our own signed content route.
+            url = _content_url(artifact, policy.presign_seconds)
 
         await record_tenant_audit(
             session,
@@ -283,6 +324,53 @@ class ArtifactService:
         return {"url": url, "expires_in": policy.presign_seconds}
 
     @staticmethod
+    async def read_content(
+        session: Any, *, artifact_id: str, token: str
+    ) -> tuple[bytes, str]:
+        """Read an artifact's bytes for a valid signed content token.
+
+        This route is intentionally not behind ``authorize()``: the token is the
+        credential (issued only to a caller who already passed the tenant and
+        ownership checks in ``get_url``). It is scoped to one artifact and
+        expires with the policy's presign window.
+        """
+        try:
+            payload = jwt.decode(
+                token, settings.JWT_SECRET, algorithms=[settings.JWT_ALGORITHM]
+            )
+        except jwt.PyJWTError as exc:
+            raise ArtifactServiceError(
+                "ARTIFACT_LINK_INVALID", "This link is invalid or has expired", 403
+            ) from exc
+        if (
+            payload.get("scope") != _ARTIFACT_CONTENT_SCOPE
+            or payload.get("sub") != artifact_id
+        ):
+            raise ArtifactServiceError(
+                "ARTIFACT_LINK_INVALID", "This link is invalid", 403
+            )
+        artifact = (
+            await session.execute(
+                select(Artifact).where(
+                    Artifact.id == artifact_id, Artifact.is_active.is_(True)
+                )
+            )
+        ).scalar_one_or_none()
+        if artifact is None or artifact.institution_id != payload.get("inst"):
+            raise ArtifactServiceError("ARTIFACT_NOT_FOUND", "Artifact not found", 404)
+        # Defence in depth: a content token must never expose a confidential
+        # paper PDF, even one minted before this restriction was introduced.
+        if artifact.kind == "exam_paper_pdf":
+            raise ArtifactServiceError("ARTIFACT_FORBIDDEN", "Access denied", 403)
+        try:
+            data, _ = await get_object_store().get(artifact.storage_path)
+        except Exception as exc:  # noqa: BLE001
+            raise ArtifactServiceError(
+                "STORAGE_UNAVAILABLE", "Object storage unavailable", 503
+            ) from exc
+        return data, artifact.mime
+
+    @staticmethod
     async def list_for_entity(
         session: Any, *, entity_type: str, entity_id: str
     ) -> list[Artifact]:
@@ -293,6 +381,10 @@ class ArtifactService:
                     Artifact.entity_type == entity_type,
                     Artifact.entity_id == entity_id,
                     Artifact.is_active.is_(True),
+                    # Confidential paper PDFs are never enumerated through the
+                    # generic artifact API; they live behind the paper-PDF
+                    # endpoints and their authorization.
+                    Artifact.kind != "exam_paper_pdf",
                 )
             )
         ).scalars().all()

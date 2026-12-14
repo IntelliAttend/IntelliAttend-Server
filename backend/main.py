@@ -600,6 +600,18 @@ from app.modules.dashboard.router import router as v2_dashboard_router
 from app.modules.departments.router import router as v2_departments_router
 from app.modules.discipline.router import router as discipline_router
 from app.modules.enrollments.router import router as v2_enrollments_router
+from app.modules.exam_management.router import (
+    examinations_router as exam_management_examinations_router,
+)
+from app.modules.exam_management.router import (
+    papers_router as exam_management_papers_router,
+)
+from app.modules.exam_management.router import (
+    setup_router as exam_management_setup_router,
+)
+from app.modules.exam_management.router import (
+    templates_router as exam_management_templates_router,
+)
 from app.modules.exams.router import router as exams_router
 from app.modules.exit.router import router as exit_router
 from app.modules.faculties.router import router as v2_faculties_router
@@ -757,7 +769,7 @@ async def get_server_time():
 
 from pydantic import BaseModel
 
-from app.core.authorization import AuthContext, authorize
+from app.core.authorization import AuthContext, authorize, require_any_permission
 from app.core.rbac.permissions import Permission
 
 
@@ -940,7 +952,11 @@ _G_CORE = [
 ]
 _G_ADMIN = [
     Depends(_gated_route(_Module.ADMIN_CONSOLE)),
-    Depends(_gated_scoped_capability("report.view")),
+    # Explicit resolved permission (admin console read visibility), not a
+    # legacy role name. Held by admin/principal/HOD (report:view) and by the
+    # institution-admin persona (room:view); NOT by faculty or exam_cell. The
+    # module entitlement alone used to admit any authenticated tenant user.
+    Depends(require_any_permission(Permission.REPORT_VIEW, Permission.ROOM_VIEW)),
 ]
 _G_LEAVES = [
     Depends(_gated_route(_Module.LEAVES)),
@@ -978,6 +994,10 @@ _G_EXAMS = [
     Depends(_gated_capability("exams.view", "exams.schedule")),
     Depends(_gated_scoped_capability("exams.view")),
 ]
+# Paper authoring sits behind the same module entitlement, but NOT behind
+# the exams.view capability: faculty hold only exam:paper_contribute and
+# would otherwise be shut out. Each route enforces its own permission.
+_G_EXAM_MANAGEMENT = [Depends(_gated_route(_Module.EXAMINATIONS))]
 
 # App-surface gates: a tenant can switch a whole app or one function off.
 _G_STUDENT_APP = [Depends(_gated_client("student_mobile"))]
@@ -1065,7 +1085,10 @@ app.include_router(
 )
 app.include_router(v2_rooms_router, prefix="/api", tags=["V2 Admin: Rooms"], dependencies=_G_ADMIN)
 app.include_router(
-    v2_sessions_router, prefix="/api", tags=["V2 Admin: Sessions"], dependencies=_G_CORE
+    v2_sessions_router,
+    prefix="/api",
+    tags=["V2 Admin: Sessions"],
+    dependencies=[*_G_CORE, Depends(require_any_permission(Permission.ATTENDANCE_VIEW))],
 )
 app.include_router(
     v2_settings_router, prefix="/api", tags=["V2 Admin: Settings"], dependencies=_G_ADMIN
@@ -1094,6 +1117,10 @@ app.include_router(
 app.include_router(fees_router, dependencies=[*_G_FEES, Depends(_gated_no_impersonation())])
 app.include_router(exit_router, dependencies=_G_CORE)
 app.include_router(exams_router, dependencies=_G_EXAMS)
+app.include_router(exam_management_templates_router, dependencies=_G_EXAM_MANAGEMENT)
+app.include_router(exam_management_examinations_router, dependencies=_G_EXAM_MANAGEMENT)
+app.include_router(exam_management_papers_router, dependencies=_G_EXAM_MANAGEMENT)
+app.include_router(exam_management_setup_router, dependencies=_G_EXAM_MANAGEMENT)
 app.include_router(progression_router, dependencies=_G_CORE)
 app.include_router(reporting_router, dependencies=_G_ADMIN)
 app.include_router(discipline_router, dependencies=_G_ADMIN)

@@ -208,7 +208,9 @@ async def my_context(ctx: AuthContext = Depends(authorize())):
                 )
             ).all()
             modules = effective_modules([(c, bool(e), x) for c, e, x in rows], now=datetime.now(UTC))
-            persona = persona_for_role(ctx.role)
+            # The resolved institution role is the persona when the tenant has
+            # defined one (e.g. exam_cell); otherwise derive from the legacy role.
+            persona = ctx.persona or persona_for_role(ctx.role)
             overrides = {
                 r.capability: bool(r.allowed)
                 for r in (

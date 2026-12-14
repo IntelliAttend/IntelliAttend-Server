@@ -425,7 +425,13 @@ def gated_capability(capability: str, write_capability: str | None = None):
         try:
             async with factory() as session:
                 denies = await effective_capability_denies(
-                    session, tctx.tenant_id, ctx.user_id, ctx.role or tctx.role
+                    session,
+                    tctx.tenant_id,
+                    ctx.user_id,
+                    # The resolved institution role (e.g. "exam_cell") is the
+                    # persona; fall back to the legacy role when the tenant has
+                    # not defined its own roles.
+                    ctx.persona or ctx.role or tctx.role,
                 )
         except Exception:
             return ctx  # pre-0082 schema: no switch exists, keep behaviour

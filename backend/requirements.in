@@ -76,6 +76,12 @@ boto3>=1.43.118            # Cloudflare R2 / S3 object storage (services/storage
 openpyxl>=3.1.0            # .xlsx report templates + export (core/report_engine.py)
 
 # ─────────────────────────────────────────────────────────────────────────────
+# PDF generation (official question papers)
+# ─────────────────────────────────────────────────────────────────────────────
+playwright>=1.65.0         # headless Chromium prints the Phase 5 template HTML to PDF
+pypdf>=5.1.0               # page count/metadata for generated PDFs (no rendering)
+
+# ─────────────────────────────────────────────────────────────────────────────
 # HTTP client & dates
 # ─────────────────────────────────────────────────────────────────────────────
 httpx>=0.25.0              # outbound HTTP: webhooks, WhatsApp gateway, board calls

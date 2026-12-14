@@ -14,6 +14,7 @@ from pydantic import BaseModel
 from app.core import time as time_mod
 from app.core.authorization import AuthContext, authorize
 from app.core.constants import SessionStatus
+from app.core.rbac.permissions import Permission
 from app.core.limiter import limiter
 from app.core.timekernel.clock import server_time_payload
 from app.services.runtime_state_store import runtime_state_store
@@ -354,14 +355,14 @@ async def sync_offline_vault(
 
 
 async def _verify_session_ownership(session_id: str, ctx: AuthContext):
-    """Verify that the current user owns the session or is an admin."""
+    """Verify that the current user owns the session or may override it."""
     session = await session_engine.get_session(session_id)
     if not session:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Session not found.",
         )
-    if ctx.role in ("admin", "super_admin"):
+    if can_override_session_ownership(ctx):
         return session
     session_faculty = session.get("faculty_id", "")
     if ctx.user_id != session_faculty and ctx.email != session_faculty:
@@ -370,6 +371,19 @@ async def _verify_session_ownership(session_id: str, ctx: AuthContext):
             detail="Not authorized to modify this session.",
         )
     return session
+
+
+def can_override_session_ownership(ctx: AuthContext) -> bool:
+    """Session-ownership override is a resolved permission, not a role name.
+
+    Admin holds ``attendance:override``; a tenant may grant it to any role.
+    A platform super-admin is exempt. The legacy ``users.role`` value (which
+    a custom role such as ``exam_cell`` may set to ``admin``) never grants it.
+    """
+    return (
+        ctx.role == "super_admin"
+        or Permission.ATTENDANCE_OVERRIDE.value in ctx.permissions
+    )
 
 
 # REMOVED: POST /verify-otp — broken legacy endpoint (searched wrong status).

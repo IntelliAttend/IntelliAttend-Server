@@ -3,7 +3,7 @@ import logging
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 
 from app.core.authorization import AuthContext, authorize
-from app.core.constants import UserRole
+from app.core.rbac.permissions import Permission
 from app.core.tenancy.repository import scope_select
 from app.modules.resources.schemas import (
     PresignedUrlResponse,
@@ -19,6 +19,18 @@ from app.modules.resources.service import ResourceService
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/resources", tags=["Faculty: Resources"])
+
+
+def _can_manage_resources(ctx: AuthContext) -> bool:
+    """Whether this caller may run tenant-wide resource administration.
+
+    Resolved permission, not the legacy role name. ``academic:manage`` is
+    held by the tenant administrator; a platform super-admin is exempt.
+    """
+    return (
+        ctx.role == "super_admin"
+        or Permission.ACADEMIC_MANAGE.value in ctx.permissions
+    )
 
 
 async def _resolve_institution(faculty_id: str) -> str:
@@ -69,7 +81,7 @@ async def upload_resource(
     ctx: AuthContext = Depends(authorize()),
 ):
     faculty_id = ctx.uid
-    is_admin = ctx.role in (UserRole.ADMIN, UserRole.SUPER_ADMIN)
+    is_admin = _can_manage_resources(ctx)
     institution_id = (
         await _resolve_institution_for_admin(faculty_id)
         if is_admin
@@ -123,7 +135,7 @@ async def upload_resource(
 async def list_my_resources(
     ctx: AuthContext = Depends(authorize()),
 ):
-    is_admin = ctx.role in (UserRole.ADMIN, UserRole.SUPER_ADMIN)
+    is_admin = _can_manage_resources(ctx)
     if is_admin:
         institution_id = await _resolve_institution_for_admin(ctx.uid)
         return await ResourceService.admin_list_all(
@@ -164,7 +176,7 @@ async def delete_resource(
     resource_id: str,
     ctx: AuthContext = Depends(authorize()),
 ):
-    is_admin = ctx.role in (UserRole.ADMIN, UserRole.SUPER_ADMIN)
+    is_admin = _can_manage_resources(ctx)
     result = await ResourceService.delete(resource_id, ctx.uid, is_admin=is_admin)
     if not result.get("success"):
         raise HTTPException(status_code=404, detail=result.get("error"))

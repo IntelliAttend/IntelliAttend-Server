@@ -33,6 +33,8 @@ validator raises. There is no free-form escape hatch - that is the point.
 
 from __future__ import annotations
 
+import copy
+import json
 import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -57,6 +59,10 @@ class SettingType(StrEnum):
     FLOAT = "float"
     BOOLEAN = "boolean"
     STRING_LIST = "string_list"
+    #: A bounded, JSON-serialisable object or array. Used for structured exam
+    #: preferences (field schemas, reusable design blocks) that do not justify
+    #: their own table. The 256 KB ceiling keeps this from becoming a blob store.
+    JSON = "json"
 
 
 class SettingError(Exception):
@@ -149,6 +155,174 @@ def _validate_retention_days(value: Any) -> int:
             "tenant_exit_retention_days must be between 0 and 3650 days"
         )
     return value
+
+
+#: The two examination systems the designer adapts to. Empty means "derive it
+#: from the institution archetype" rather than "no audience".
+EXAM_AUDIENCES = ("school", "college")
+
+#: Level vocabulary shared with the question-type registry. Empty means "all".
+EXAM_LEVELS = (
+    "preprimary",
+    "primary",
+    "middle",
+    "secondary",
+    "senior",
+    "undergrad",
+    "engineering",
+    "postgrad",
+    "professional",
+)
+
+#: A hard ceiling on structured settings. Beyond this a dedicated table is the
+#: honest answer, not a bigger JSON blob.
+_MAX_JSON_BYTES = 256 * 1024
+
+
+def _validate_audience(value: Any) -> str:
+    if not isinstance(value, str):
+        raise InvalidSettingValueError("exam.default_audience must be a string")
+    if value not in ("", *EXAM_AUDIENCES):
+        raise InvalidSettingValueError(
+            f"exam.default_audience must be empty or one of {list(EXAM_AUDIENCES)}"
+        )
+    return value
+
+
+def _validate_level(value: Any) -> str:
+    if not isinstance(value, str):
+        raise InvalidSettingValueError("exam.default_level must be a string")
+    if value not in ("", *EXAM_LEVELS):
+        raise InvalidSettingValueError(
+            f"exam.default_level must be empty or one of {list(EXAM_LEVELS)}"
+        )
+    return value
+
+
+def _validate_hidden_types(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        raise InvalidSettingValueError("exam.hidden_question_types must be a list")
+    seen: set[str] = set()
+    out: list[str] = []
+    for item in value:
+        if not isinstance(item, str):
+            raise InvalidSettingValueError(
+                "exam.hidden_question_types entries must be strings"
+            )
+        if not 1 <= len(item) <= 40 or not item.replace("_", "").isalnum():
+            raise InvalidSettingValueError(
+                "exam.hidden_question_types entries must be slug-like ids"
+            )
+        if item not in seen:
+            seen.add(item)
+            out.append(item)
+    if len(out) > 200:
+        raise InvalidSettingValueError(
+            "exam.hidden_question_types is limited to 200 entries"
+        )
+    return out
+
+
+def _validate_field_schema(value: Any) -> dict[str, Any]:
+    """Structural validation only; labels and visibility are tenant choices.
+
+    Unknown audiences and unknown field attributes are preserved so a newer
+    client can add options without an older server rewriting them away.
+    """
+    if not isinstance(value, dict):
+        raise InvalidSettingValueError("exam.field_schema must be an object")
+    if len(value) > 20:
+        raise InvalidSettingValueError("exam.field_schema has too many audiences")
+    for audience, fields in value.items():
+        if not isinstance(audience, str) or not 1 <= len(audience) <= 40:
+            raise InvalidSettingValueError(
+                "exam.field_schema keys must be audience names"
+            )
+        if not isinstance(fields, dict):
+            raise InvalidSettingValueError(
+                f"exam.field_schema[{audience!r}] must be an object"
+            )
+        if len(fields) > 100:
+            raise InvalidSettingValueError(
+                f"exam.field_schema[{audience!r}] has too many fields"
+            )
+        for field_name, spec in fields.items():
+            if not isinstance(field_name, str) or not 1 <= len(field_name) <= 40:
+                raise InvalidSettingValueError(
+                    "exam.field_schema field names must be short strings"
+                )
+            if not isinstance(spec, dict):
+                raise InvalidSettingValueError(
+                    f"exam.field_schema[{audience!r}][{field_name!r}] must be an object"
+                )
+            label = spec.get("label")
+            if label is not None and (
+                not isinstance(label, str) or len(label) > 80
+            ):
+                raise InvalidSettingValueError(
+                    f"exam.field_schema[{audience!r}][{field_name!r}].label "
+                    "must be a string of at most 80 characters"
+                )
+            for flag in ("visible", "required"):
+                if flag in spec and not isinstance(spec[flag], bool):
+                    raise InvalidSettingValueError(
+                        f"exam.field_schema[{audience!r}][{field_name!r}].{flag} "
+                        "must be a boolean"
+                    )
+    return value
+
+
+def _validate_design_blocks(value: Any) -> dict[str, Any]:
+    """Institution-level reusable design blocks.
+
+    A block is inert JSON: a name, a category and a design partial. It is never
+    executed, and its size is capped by the JSON setting ceiling.
+    """
+    if not isinstance(value, dict):
+        raise InvalidSettingValueError("exam.design_blocks must be an object")
+    blocks = value.get("blocks")
+    if blocks is None:
+        blocks = {}
+    if not isinstance(blocks, dict):
+        raise InvalidSettingValueError("exam.design_blocks.blocks must be an object")
+    if len(blocks) > 100:
+        raise InvalidSettingValueError(
+            "exam.design_blocks is limited to 100 blocks"
+        )
+    for block_id, block in blocks.items():
+        if not isinstance(block_id, str) or not 1 <= len(block_id) <= 64:
+            raise InvalidSettingValueError(
+                "exam.design_blocks block ids must be short strings"
+            )
+        if not isinstance(block, dict):
+            raise InvalidSettingValueError(
+                f"exam.design_blocks[{block_id!r}] must be an object"
+            )
+        name = block.get("name")
+        if not isinstance(name, str) or not 1 <= len(name) <= 80:
+            raise InvalidSettingValueError(
+                f"exam.design_blocks[{block_id!r}].name must be 1-80 characters"
+            )
+        category = block.get("category")
+        if category is not None and (
+            not isinstance(category, str) or len(category) > 40
+        ):
+            raise InvalidSettingValueError(
+                f"exam.design_blocks[{block_id!r}].category must be a short string"
+            )
+        payload = block.get("payload")
+        if not isinstance(payload, dict):
+            raise InvalidSettingValueError(
+                f"exam.design_blocks[{block_id!r}].payload must be an object"
+            )
+    version = value.get("version", 1)
+    try:
+        version_no = int(version)
+    except (TypeError, ValueError) as exc:
+        raise InvalidSettingValueError(
+            "exam.design_blocks.version must be an integer"
+        ) from exc
+    return {"version": version_no, "blocks": blocks}
 
 
 # ── the registry ──────────────────────────────────────────────────────
@@ -262,6 +436,58 @@ REGISTRY: dict[str, SettingSpec] = {
             ),
             validator=_validate_retention_days,
         ),
+        SettingSpec(
+            key="exam.default_audience",
+            value_type=SettingType.STRING,
+            default="",
+            description=(
+                "Institution default for the examination system: 'school', "
+                "'college' or empty. Empty lets the institution archetype "
+                "decide. Every examination may still override it."
+            ),
+            validator=_validate_audience,
+        ),
+        SettingSpec(
+            key="exam.default_level",
+            value_type=SettingType.STRING,
+            default="",
+            description=(
+                "Default education level for the question palette and template "
+                "library. Empty means 'show all levels'."
+            ),
+            validator=_validate_level,
+        ),
+        SettingSpec(
+            key="exam.field_schema",
+            value_type=SettingType.JSON,
+            default={},
+            description=(
+                "Per-audience overrides for examination setup fields: label, "
+                "visibility and required. Merged over the built-in preset; "
+                "hidden fields are neither rendered nor validated."
+            ),
+            validator=_validate_field_schema,
+        ),
+        SettingSpec(
+            key="exam.design_blocks",
+            value_type=SettingType.JSON,
+            default={"version": 1, "blocks": {}},
+            description=(
+                "Institution-level reusable design blocks (named canvas/header "
+                "fragments). Inert JSON, capped at 100 blocks and 256 KB."
+            ),
+            validator=_validate_design_blocks,
+        ),
+        SettingSpec(
+            key="exam.hidden_question_types",
+            value_type=SettingType.STRING_LIST,
+            default=[],
+            description=(
+                "Question-type ids hidden from this institution's palette. "
+                "Hiding never deletes authored questions."
+            ),
+            validator=_validate_hidden_types,
+        ),
     )
 }
 
@@ -297,6 +523,26 @@ def _coerce(spec: SettingSpec, value: Any) -> Any:
         ):
             raise InvalidSettingValueError(f"{spec.key} must be a list of strings")
         coerced = list(value)
+    elif spec.value_type is SettingType.JSON:
+        if not isinstance(value, (dict, list)):
+            raise InvalidSettingValueError(
+                f"{spec.key} must be an object or an array"
+            )
+        try:
+            encoded = json.dumps(
+                value, sort_keys=True, separators=(",", ":"), default=str
+            )
+        except (TypeError, ValueError) as exc:
+            raise InvalidSettingValueError(
+                f"{spec.key} must be JSON-serialisable"
+            ) from exc
+        if len(encoded.encode("utf-8")) > _MAX_JSON_BYTES:
+            raise InvalidSettingValueError(
+                f"{spec.key} exceeds the {_MAX_JSON_BYTES}-byte limit"
+            )
+        # Store a detached canonical copy so later mutation of the caller's
+        # object cannot change what was validated.
+        coerced = json.loads(encoded)
     else:  # pragma: no cover - registry is closed
         raise InvalidSettingValueError(f"{spec.key} has an unsupported type")
 
@@ -341,17 +587,25 @@ async def resolve_setting(
     """
     spec = spec_for(key)
 
+    def default() -> Any:
+        # Mutable defaults (lists, objects) must never be handed out by
+        # reference: one caller mutating the registry would leak into every
+        # tenant. Scalars are immutable, so only container types need a copy.
+        if isinstance(spec.default, (dict, list)):
+            return copy.deepcopy(spec.default)
+        return spec.default
+
     if institution_id is None:
         from app.core.tenancy.context import get_tenant_context
 
         ctx = get_tenant_context()
         if ctx is None:
-            return spec.default
+            return default()
         institution_id = ctx.tenant_id
 
     rows = await _rows_for(session, institution_id, key)
     if not rows:
-        return spec.default
+        return default()
 
     by_scope = {(r.scope_type, r.scope_id): r for r in rows}
 
@@ -365,7 +619,7 @@ async def resolve_setting(
     for row in sorted(rows, key=lambda r: _rank(r.scope_type)):
         return row.value
 
-    return spec.default
+    return default()
 
 
 async def get_setting(

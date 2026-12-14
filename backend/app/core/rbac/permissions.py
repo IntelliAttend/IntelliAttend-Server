@@ -110,6 +110,14 @@ class Permission(str, Enum):
     EXAM_CONDUCT = "exam:conduct"
     EXAM_EVALUATE = "exam:evaluate"
     EXAM_PUBLISH = "exam:publish"
+    # ── Examination paper management (authoring, not scheduling) ────
+    # The Exam Branch owns templates and papers; faculty contribute only
+    # the academic content of a paper assigned to them.
+    EXAM_TEMPLATE_MANAGE = "exam:template_manage"
+    EXAM_PAPER_MANAGE = "exam:paper_manage"
+    EXAM_PAPER_ASSIGN = "exam:paper_assign"
+    EXAM_PAPER_REVIEW = "exam:paper_review"
+    EXAM_PAPER_CONTRIBUTE = "exam:paper_contribute"
     REPORT_MANAGE = "report:manage"
     REPORT_EXPORT = "report:export"
     DISCIPLINE_VIEW = "discipline:view"
@@ -221,6 +229,11 @@ PERMISSION_MODULE: dict[Permission, str] = {
     Permission.EXAM_CONDUCT: "examinations",
     Permission.EXAM_EVALUATE: "examinations",
     Permission.EXAM_PUBLISH: "examinations",
+    Permission.EXAM_TEMPLATE_MANAGE: "examinations",
+    Permission.EXAM_PAPER_MANAGE: "examinations",
+    Permission.EXAM_PAPER_ASSIGN: "examinations",
+    Permission.EXAM_PAPER_REVIEW: "examinations",
+    Permission.EXAM_PAPER_CONTRIBUTE: "examinations",
     # ── notifications ──
     Permission.NOTIFICATION_SEND: "notifications",
     Permission.NOTIFICATION_VIEW: "notifications",
