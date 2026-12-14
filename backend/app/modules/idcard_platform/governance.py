@@ -23,7 +23,22 @@ from app.models.idcard_platform import (
     IdcardQrConfiguration,
     IdcardWorkflowPreset,
 )
+from app.models.institution import Institution
 from app.modules.idcard_platform import service as audit_service
+
+
+async def _require_institution(session: AsyncSession, institution_id: str) -> Institution:
+    """Fail closed on an unknown institution id instead of inventing defaults.
+
+    Without this, typing any random string returns every feature as Enabled
+    (the no-override default below) for an institution that does not exist.
+    """
+    institution = await session.get(Institution, institution_id)
+    if institution is None:
+        raise HTTPException(
+            status_code=404, detail={"error_code": "INSTITUTION_NOT_FOUND"}
+        )
+    return institution
 
 
 @platform_level
@@ -71,6 +86,9 @@ async def set_platform_feature(
 
 @platform_level
 async def list_institution_features(session: AsyncSession, institution_id: str) -> list[dict[str, Any]]:
+    # A real institution with no override inherits platform defaults (Enabled);
+    # an unknown id is an error, never a page of invented Enabled switches.
+    await _require_institution(session, institution_id)
     catalog = (
         await session.execute(select(IdcardFeatureCatalog).order_by(IdcardFeatureCatalog.feature_code))
     ).scalars().all()
@@ -105,6 +123,7 @@ async def set_institution_feature(
     enabled: bool,
     reason: str = "",
 ) -> dict[str, Any]:
+    await _require_institution(session, institution_id)
     feature = (
         await session.execute(
             select(IdcardFeatureCatalog).where(IdcardFeatureCatalog.feature_code == feature_code)

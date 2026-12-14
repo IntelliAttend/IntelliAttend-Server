@@ -157,6 +157,27 @@ async def test_feature_availability_is_independent_for_rfid_and_qr(stage3_db):
         assert denied.value.detail["error_code"] == "FEATURE_DISABLED"
 
 
+async def test_unknown_institution_features_are_not_found(stage3_db):
+    """A random institution id must not render as 'everything Enabled'."""
+    async with stage3_db() as session:
+        ctx = _platform_ctx()
+        with pytest.raises(HTTPException) as not_found:
+            await governance.list_institution_features(session, "hdifheghr")
+        assert not_found.value.status_code == 404
+        assert not_found.value.detail["error_code"] == "INSTITUTION_NOT_FOUND"
+
+        with pytest.raises(HTTPException) as not_found_set:
+            await governance.set_institution_feature(
+                session, ctx=ctx, institution_id="hdifheghr", feature_code="qr", enabled=False
+            )
+        assert not_found_set.value.status_code == 404
+        assert not_found_set.value.detail["error_code"] == "INSTITUTION_NOT_FOUND"
+
+        # A real institution with no override still inherits Enabled defaults.
+        defaults = await governance.list_institution_features(session, "other")
+        assert defaults and all(row["enabled"] is True for row in defaults)
+
+
 async def test_disabled_feature_blocks_writes_but_reads_stay_available(stage3_db, monkeypatch):
     import app.core.tenancy.capability_guard as capability_guard
 
