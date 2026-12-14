@@ -104,7 +104,10 @@ class AttendanceRecord(Base):
     )
 
     __table_args__ = (
-        UniqueConstraint("session_id", "student_id", name="uq_attendance_records_session_student"),
+        UniqueConstraint(
+            "institution_id", "session_id", "student_id",
+            name="uq_attendance_records_tenant_session_student",
+        ),
     )
 
     student = relationship("User", back_populates="attendance_records")
@@ -160,11 +163,12 @@ class AttendanceSummary(Base):
 
     __table_args__ = (
         UniqueConstraint(
+            "institution_id",
             "student_id",
             "course_code",
             "section_id",
             "academic_year",
             "semester",
-            name="uq_attendance_summary",
+            name="uq_attendance_summary_tenant",
         ),
     )
