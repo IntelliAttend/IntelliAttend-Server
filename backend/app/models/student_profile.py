@@ -32,6 +32,7 @@ class StudentProfile(Base):
         String(128), ForeignKey("users.id", ondelete="CASCADE"), unique=True, nullable=False
     )
     roll_number: Mapped[str] = mapped_column(String(20), unique=True, nullable=False)
+    class_level: Mapped[str | None] = mapped_column(String(60), nullable=True, index=True)
     section_id: Mapped[str] = mapped_column(
         String(50), ForeignKey("sections.id", ondelete="RESTRICT"), nullable=True
     )

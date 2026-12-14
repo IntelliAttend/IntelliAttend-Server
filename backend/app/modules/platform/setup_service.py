@@ -18,8 +18,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_session_factory
+from app.core.settings import set_setting
 from app.core.tenancy.context import tenant_scope
 from app.core.tenancy.versioning import bump_entitlement_version
+from app.core.tenant_lifecycle import ARCHETYPES
 from app.modules.platform.service import record_audit
 
 
@@ -226,6 +228,82 @@ async def publish(
             if key in identity and identity[key] not in (None, ""):
                 setattr(inst, key, identity[key])
 
+        # 1b. Archetype drives terminology; institution_type is identity
+        # metadata. They must agree before we publish a tenant that the UI
+        # will render with the wrong labels.
+        archetype = str(config.get("archetype") or identity.get("archetype") or "").strip()
+        expected = {
+            "k12": "k12_school",
+            "college": "engineering_college",
+            "university": "university",
+            "coaching": "coaching_center",
+        }.get(str(inst.institution_type or ""))
+        if archetype and archetype not in ARCHETYPES:
+            raise HTTPException(status_code=400, detail={"error_code": "INVALID_ARCHETYPE"})
+        if archetype and expected and archetype != expected:
+            raise HTTPException(
+                status_code=400,
+                detail={"error_code": "ARCHETYPE_TYPE_MISMATCH", "expected": expected},
+            )
+        if archetype:
+            from app.core.institution_identity import (
+                IdentityMismatchError,
+                assert_identity_agreement,
+                progression_rule_for,
+            )
+
+            try:
+                await assert_identity_agreement(
+                    session, institution_id, archetype=archetype
+                )
+            except IdentityMismatchError as exc:
+                raise HTTPException(
+                    status_code=400,
+                    detail={"error_code": "IDENTITY_MISMATCH", "message": str(exc)},
+                ) from exc
+            await set_setting("tenant_archetype", archetype, session=session, actor_id=actor_id)
+            # Progression is determined by the institution kind, not bought
+            # separately: schools/coaching promote by annual grade, colleges
+            # and universities run on credits/semesters.
+            if not identity.get("progression_rule"):
+                rule = progression_rule_for(archetype)
+                inst.progression_rule = rule
+                await set_setting("progression_rule", rule, session=session, actor_id=actor_id)
+        bands = config.get("institution_bands") or identity.get("institution_bands")
+        if bands:
+            from app.core.institution_identity import (
+                IdentityMismatchError,
+                assert_identity_agreement,
+            )
+
+            try:
+                await assert_identity_agreement(
+                    session, institution_id, bands=list(bands)
+                )
+            except IdentityMismatchError as exc:
+                raise HTTPException(
+                    status_code=400,
+                    detail={"error_code": "IDENTITY_MISMATCH", "message": str(exc)},
+                ) from exc
+            await set_setting(
+                "institution_bands", list(bands), session=session, actor_id=actor_id
+            )
+            if not inst.institution_type and expected:
+                inst.institution_type = next(
+                    k for k, v in {"k12": "k12_school", "college": "engineering_college",
+                                   "university": "university", "coaching": "coaching_center"}.items()
+                    if v == archetype
+                )
+        working_days = config.get("working_days") or identity.get("working_days")
+        if working_days:
+            day_names = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+            normalized = [
+                day_names[int(v) - 1] if isinstance(v, int) and 1 <= int(v) <= 7
+                else str(v).lower()[:3]
+                for v in working_days
+            ]
+            await set_setting("working_days", normalized, session=session, actor_id=actor_id)
+
         # 2. Modules, with dependency closure validation.
         if "modules" in config:
             wanted = {parse_module(code) for code in config["modules"]}
@@ -248,14 +326,20 @@ async def publish(
                 if row is None:
                     session.add(InstitutionModule(
                         institution_id=institution_id, module_code=module.value,
-                        enabled=True, activated_at=datetime.now(UTC),
+                        enabled=True, access_mode="active",
+                        activated_at=datetime.now(UTC),
                     ))
                 else:
+                    # enabled must stay in sync with access_mode (DB check
+                    # ck_institution_modules_enabled_sync) — flipping only
+                    # enabled violates the constraint on flush.
                     row.enabled = True
+                    row.access_mode = "active"
                     row.disabled_at = None
             for code, row in existing.items():
                 if code not in {m.value for m in wanted} and row.enabled:
                     row.enabled = False
+                    row.access_mode = "disabled"
                     row.disabled_at = datetime.now(UTC)
 
         # 3. Clients and per-surface functions.
@@ -335,11 +419,13 @@ async def publish(
                 row.present = bool(present)
 
         # 5. Org preset (idempotent, never overwrites edits).
-        if config.get("scope_preset"):
+        # The wizard sends `org_preset`; older drafts may send `scope_preset`.
+        preset = config.get("scope_preset") or config.get("org_preset")
+        if preset:
             try:
                 await apply_preset(
                     session, institution_id=institution_id,
-                    preset=config["scope_preset"],
+                    preset=preset,
                     root_admin_user_id=config.get("root_admin_user_id", ""),
                 )
             except ValueError as exc:
@@ -442,11 +528,18 @@ async def provision_operator(
         ))
         for item in responsibilities:
             role = str(item.get("role") or item.get("persona") or "admin")
+            # Institution-wide roles are already scoped by institution_id on
+            # the UserRole row. `institution` is not a legal scope_type value
+            # (ck_user_roles_ck_user_roles_scope_type allows only
+            # department/section/program/campus or NULL), so normalise it.
+            raw_scope = str(item.get("scope_type") or "") or None
+            scope_type = None if raw_scope in (None, "institution", "all") else raw_scope
+            scope_id = None if scope_type is None else (str(item["scope_id"]) if item.get("scope_id") else None)
             session.add(UserRole(
                 id=_new_id("ur"), institution_id=institution_id, user_id=user_id,
                 role_key=role,
-                scope_type=str(item["scope_type"]) if item.get("scope_type") else None,
-                scope_id=str(item["scope_id"]) if item.get("scope_id") else None,
+                scope_type=scope_type,
+                scope_id=scope_id,
                 granted_by=actor_id,
             ))
         await record_audit(

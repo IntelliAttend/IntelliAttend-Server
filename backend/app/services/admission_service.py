@@ -19,7 +19,7 @@ import logging
 from datetime import UTC, date, datetime, time
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_session_factory
@@ -31,9 +31,11 @@ from app.core.tenancy.context import get_tenant_context
 from app.core.tenancy.repository import guard_fetch_or_none, scope_select, stamp_instance
 from app.core.time import now
 from app.core.workflow import WorkflowEngine
+from app.models.academic_term import AcademicTerm
 from app.models.additional_info import StudentAdditionalInfo
 from app.models.admission import Admission
 from app.models.admission_info import AdmissionContact, StudentAddress, StudentGuardian
+from app.models.campus import Campus
 from app.models.department import Section
 from app.models.document import StudentDocument
 from app.models.family_photo import StudentFamilyPhoto
@@ -46,6 +48,7 @@ from app.models.office_use import StudentOfficeFlag, StudentOfficeUse
 from app.models.sibling import StudentSibling
 from app.models.student_note import StudentNote
 from app.models.user import User
+from app.services.guardian_otp import GuardianOtpService, consume_verified_phone
 from app.services.system.document_series_service import DocumentSeriesService
 
 logger = logging.getLogger(__name__)
@@ -53,6 +56,38 @@ logger = logging.getLogger(__name__)
 WORKFLOW_CODE = "admission.approval"
 APPLICATION_SERIES = "application"
 ADMISSION_SERIES = "admission"
+
+# Mandatory documents for approval. Keys match the document-type labels the
+# office UI offers (doc_type/document_title are set to the same value there).
+REQUIRED_DOCUMENTS: tuple[tuple[str, str], ...] = (
+    ("birth_certificate", "Birth Certificate"),
+    ("transfer_certificate", "Transfer Certificate"),
+    ("student_aadhaar", "Student Aadhaar"),
+    ("passport_photo", "Passport Photo"),
+    ("previous_report_card", "Previous Report Card"),
+)
+
+# Entry-page tabs in display order. Onboarding progress = completed / total;
+# 100% means the student is fully onboarded (admission info is captured by
+# the wizard, the rest is completed on the entry screen).
+ONBOARDING_TABS = (
+    "admission_info",
+    "additional_info",
+    "fee_record",
+    "medical",
+    "sibling",
+    "office_use",
+    "documents",
+    "family_photos",
+    "notes",
+    "subjects",
+)
+
+# Tabs an office user may attest as "nothing to record" (no medical
+# conditions, no siblings, no notes, no family photo) instead of leaving
+# progress stranded below 100% for a truthfully empty section.
+ATTESTABLE_TABS = {"medical", "siblings", "notes", "family_photos"}
+
 
 class AdmissionError(Exception):
     """Base class for admission failures."""
@@ -127,6 +162,68 @@ class AdmissionService:
         return "institution"
 
     @staticmethod
+    async def _allocate_application_no(
+        session: AsyncSession, *, scope: str, fiscal_key: str, prefix: str
+    ) -> str:
+        """Take the next application number that is free in this institution.
+
+        Numbering may be scoped per campus while the unique index is
+        (institution_id, application_no), so a campus-scoped counter can
+        re-issue a number already used under another scope. Skip ahead
+        until a free number is found. Soft-deleted rows still occupy their
+        number (the index does not filter them), so neither does this check.
+        """
+        for _ in range(50):
+            candidate = await DocumentSeriesService.next_number(
+                series_key=APPLICATION_SERIES,
+                scope_chain=scope,
+                fiscal_key=fiscal_key,
+                prefix=prefix,
+                session=session,
+            )
+            existing = (
+                await session.execute(
+                    scope_select(
+                        select(Admission.id).where(Admission.application_no == candidate),
+                        Admission,
+                    )
+                )
+            ).scalars().first()
+            if existing is None:
+                return candidate
+        raise AdmissionError("Could not allocate a unique application number. Please retry.")
+
+    @staticmethod
+    async def _allocate_admission_no(
+        session: AsyncSession, *, scope: str, fiscal_key: str, prefix: str
+    ) -> str:
+        """Allocate a globally unique admission number for this institution.
+
+        The series may be scoped per campus, but admission numbers must be
+        unique across the institution. Skip a counter value already used by
+        another campus instead of silently re-issuing it.
+        """
+        for _ in range(50):
+            candidate = await DocumentSeriesService.next_number(
+                series_key=ADMISSION_SERIES,
+                scope_chain=scope,
+                fiscal_key=fiscal_key,
+                prefix=prefix,
+                session=session,
+            )
+            existing = (
+                await session.execute(
+                    scope_select(
+                        select(Admission.id).where(Admission.admission_no == candidate),
+                        Admission,
+                    )
+                )
+            ).scalars().first()
+            if existing is None:
+                return candidate
+        raise AdmissionError("Could not allocate a unique admission number. Please retry.")
+
+    @staticmethod
     def _serialize(row: Admission) -> dict[str, Any]:
         return {
             "id": row.id,
@@ -155,6 +252,7 @@ class AdmissionService:
             "guardian_name": row.guardian_name,
             "guardian_relation": row.guardian_relation,
             "guardian_phone": row.guardian_phone,
+            "guardian_phone_verified_at": row.guardian_phone_verified_at.isoformat() if row.guardian_phone_verified_at else None,
             "guardian_email": row.guardian_email,
             "previous_school": row.previous_school,
             "previous_class": row.previous_class,
@@ -164,18 +262,142 @@ class AdmissionService:
             "programme_id": row.programme_id,
             "campus_id": row.campus_id,
             "section_id": row.section_id,
+            "class_level": row.class_level,
             "roll_number": row.roll_number,
             "batch_year": row.batch_year,
+            "academic_year": row.academic_year,
             "admission_type": row.admission_type,
+            "quota": row.quota,
+            "term_id": row.term_id,
             "fee_structure_id": row.fee_structure_id,
             "student_id": row.student_id,
             "enrolled_at": row.enrolled_at.isoformat() if row.enrolled_at else None,
             "created_at": row.created_at.isoformat() if row.created_at else None,
+            "deleted_at": row.deleted_at.isoformat() if row.deleted_at else None,
+            "onboarding_attestations": row.onboarding_attestations or {},
         }
+
+    @staticmethod
+    def _assert_not_deleted(admission: Admission) -> None:
+        """Deleted admissions are display-only tombstones: never editable."""
+        if admission.deleted_at is not None:
+            raise AdmissionStateError("Admission is deleted and read-only")
 
     # ------------------------------------------------------------------
     # Stage 0 - enquiry
     # ------------------------------------------------------------------
+    @staticmethod
+    async def _validate_placement(
+        session: AsyncSession,
+        data: dict[str, Any],
+        *,
+        previous_type: str | None = None,
+        previous_year: str | None = None,
+        previous_quota: str | None = None,
+        previous_term: str | None = None,
+    ) -> None:
+        """Enforce the institution-configured Academic-step choices.
+
+        - ``admission_type`` must be one of the types this institution
+          enabled in setup (``admission_types`` setting, archetype-seeded
+          until saved). Free text the office used to type is refused.
+        - ``academic_year`` must not be back-dated: years earlier than
+          the current fiscal year are refused, and when terms exist only
+          configured years at/after the current one are offered (the
+          earliest configured year becomes the floor when a tenant has
+          not configured the current year yet). Enrolment still applies
+          the fail-closed configured-year check later.
+
+        Absent values stay allowed here (the public-apply portal sends
+        neither); the wizard requires both. On update, unchanged legacy
+        values are left alone so old drafts remain editable.
+        """
+        admission_type = (data.get("admission_type") or "").strip() \
+            if isinstance(data.get("admission_type"), str) else data.get("admission_type")
+        if admission_type and admission_type != (previous_type or "").strip():
+            enabled = await get_setting("admission_types", session=session) or []
+            if admission_type not in enabled:
+                raise AdmissionError(
+                    f"Admission type {admission_type!r} is not offered by this "
+                    f"institution. Enabled types: {', '.join(enabled) or 'none'}."
+                )
+
+        academic_year = data.get("academic_year")
+        if academic_year and academic_year != previous_year:
+            from app.core.academic import current_academic_year
+
+            ctx = get_tenant_context()
+            institution_id = ctx.tenant_id if ctx is not None else None
+            current = await current_academic_year(session, institution_id or "")
+            configured = sorted({
+                str(y) for y in (
+                    await session.execute(
+                        scope_select(
+                            select(AcademicTerm.academic_year).distinct(),
+                            AcademicTerm,
+                        )
+                    )
+                ).scalars().all()
+                if y
+            })
+            allowed = [y for y in configured if y >= current]
+            floor = allowed[0] if allowed else (configured[0] if configured else current)
+            if str(academic_year) < floor:
+                raise AdmissionError(
+                    f"Academic year {academic_year!r} is in the past for this "
+                    f"institution. Admissions can only be taken for "
+                    f"{floor} onwards."
+                )
+
+        quota = (data.get("quota") or "").strip() \
+            if isinstance(data.get("quota"), str) else data.get("quota")
+        if quota and quota != (previous_quota or "").strip():
+            enabled = await get_setting("admission_quotas", session=session) or []
+            if quota not in enabled:
+                raise AdmissionError(
+                    f"Quota {quota!r} is not configured by this institution. "
+                    f"Enabled quotas: {', '.join(enabled) or 'none'}."
+                )
+
+        term_id = data.get("term_id")
+        if term_id and term_id != previous_term:
+            term = (
+                await session.execute(
+                    scope_select(
+                        select(AcademicTerm).where(AcademicTerm.id == term_id),
+                        AcademicTerm,
+                    )
+                )
+            ).scalar_one_or_none()
+            if term is None:
+                raise AdmissionError(f"Unknown academic term {term_id!r} for this institution")
+            if academic_year and term.academic_year != str(academic_year):
+                raise AdmissionError(
+                    f"Term {term_id!r} belongs to {term.academic_year}, "
+                    f"not academic year {academic_year}"
+                )
+
+        structure_id = data.get("fee_structure_id")
+        service = data.get("category")
+        if structure_id and service:
+            from app.models.fee import FeeStructure
+
+            structure = (
+                await session.execute(
+                    scope_select(
+                        select(FeeStructure).where(FeeStructure.id == structure_id),
+                        FeeStructure,
+                    )
+                )
+            ).scalar_one_or_none()
+            if structure is None:
+                raise AdmissionError(f"Unknown fee structure {structure_id!r} for this institution")
+            if structure.service and structure.service != service:
+                raise AdmissionError(
+                    f"Fee structure {structure.code!r} is for service "
+                    f"{structure.service!r}, not {service!r}"
+                )
+
     @staticmethod
     async def create_enquiry(
         data: dict[str, Any],
@@ -209,6 +431,23 @@ class AdmissionService:
             raise AdmissionError("student_name is required")
 
         campus_id = data.get("campus_id")
+        if campus_id:
+            # The wizard's Campus ID is free text; an unknown value would
+            # otherwise reach the composite campus FK as a raw 500 (and
+            # seed a junk per-campus numbering scope). Reject it readably.
+            campus = (
+                await session.execute(
+                    scope_select(select(Campus).where(Campus.id == campus_id), Campus)
+                )
+            ).scalar_one_or_none()
+            if campus is None:
+                raise AdmissionError(
+                    f"Unknown campus {campus_id!r} for this institution. "
+                    "Leave Campus ID blank or use a campus of this school."
+                )
+
+        await AdmissionService._validate_placement(session, data)
+
         fiscal = await AdmissionService._fiscal_key(session)
         scope = await AdmissionService._series_scope(session, campus_id)
         prefix = str(
@@ -217,13 +456,20 @@ class AdmissionService:
 
         # The number is taken inside the same transaction as the row, so a
         # rollback returns it to the series and the sequence stays gapless.
-        application_no = await DocumentSeriesService.next_number(
-            series_key=APPLICATION_SERIES,
-            scope_chain=scope,
-            fiscal_key=fiscal,
-            prefix=prefix,
-            session=session,
+        application_no = await AdmissionService._allocate_application_no(
+            session, scope=scope, fiscal_key=fiscal, prefix=prefix,
         )
+
+        class_level = data.get("class_level")
+        if not class_level and data.get("section_id"):
+            from app.models.department import Section
+
+            class_level = await session.scalar(
+                scope_select(
+                    select(Section.class_level).where(Section.id == data["section_id"]),
+                    Section,
+                )
+            )
 
         admission = Admission(
             application_no=application_no,
@@ -276,15 +522,30 @@ class AdmissionService:
             programme_id=data.get("programme_id"),
             campus_id=campus_id,
             section_id=data.get("section_id"),
+            class_level=class_level,
             batch_year=data.get("batch_year"),
             academic_year=data.get("academic_year"),
             batch_id=data.get("batch_id"),
             admission_type=data.get("admission_type"),
+            quota=data.get("quota"),
+            term_id=data.get("term_id"),
+            fee_structure_id=data.get("fee_structure_id"),
             created_by=created_by,
         )
         stamp_instance(admission)
         session.add(admission)
         await session.flush()
+
+        # Claim a verified guardian-phone OTP (single-use) for this admission.
+        if admission.guardian_phone and await consume_verified_phone(
+            session, phone=admission.guardian_phone
+        ):
+            admission.guardian_phone_verified_at = datetime.now(UTC)
+            await session.flush()
+            logger.info(
+                "guardian phone verified stamp consumed: %s (%s)",
+                admission.application_no, admission.id,
+            )
 
         # Restored from cbbe94dc: bind uploaded artifacts inside the same
         # transaction. An ArtifactServiceError must abort the enquiry, not
@@ -378,6 +639,45 @@ class AdmissionService:
         ).scalar_one_or_none()
         if admission is None:
             raise AdmissionNotFoundError(f"No admission {admission_id!r}")
+        AdmissionService._assert_not_deleted(admission)
+        previous_guardian_phone = admission.guardian_phone
+        # Verified-identity lock: once the guardian phone is OTP-verified,
+        # the student/guardian identity block is the onboarding source of
+        # truth (and the fee-collection contact) and cannot be edited.
+        # The phone itself may change only after the new number is verified.
+        if admission.guardian_phone_verified_at is not None:
+            locked_current = {
+                "student_name": admission.student_name,
+                "first_name": admission.first_name,
+                "middle_name": admission.middle_name,
+                "last_name": admission.last_name,
+                "surname": admission.surname,
+                "gender": admission.gender,
+                "blood_group": admission.blood_group,
+                "guardian_name": admission.guardian_name,
+                "guardian_relation": admission.guardian_relation,
+                "guardian_occupation": admission.guardian_occupation,
+                "guardian_email": admission.guardian_email,
+            }
+            conditional_fields = {"first_name", "middle_name", "last_name", "surname"}
+            changed = [
+                field
+                for field, current in locked_current.items()
+                if data.get(field) != current and (field not in conditional_fields or field in data)
+            ]
+            if "dob" in data and AdmissionService._coerce_date(data.get("dob")) != admission.dob:
+                changed.append("dob")
+            if changed:
+                raise AdmissionStateError(
+                    "Verified student/guardian details are locked and cannot be changed: "
+                    + ", ".join(changed)
+                )
+            if data.get("guardian_phone") != admission.guardian_phone and not await GuardianOtpService.has_verified_phone(
+                session, phone=data.get("guardian_phone") or ""
+            ):
+                raise AdmissionStateError(
+                    "Verify the new guardian phone number before changing it"
+                )
         if admission.state not in ("draft", "registered"):
             raise AdmissionStateError(
                 f"Cannot edit an admission in state {admission.state!r}"
@@ -386,6 +686,15 @@ class AdmissionService:
         name = (data.get("student_name") or "").strip()
         if not name:
             raise AdmissionError("student_name is required")
+
+        await AdmissionService._validate_placement(
+            session,
+            data,
+            previous_type=admission.admission_type,
+            previous_year=admission.academic_year,
+            previous_quota=admission.quota,
+            previous_term=admission.term_id,
+        )
 
         admission.student_name = name
         if "first_name" in data:
@@ -453,6 +762,17 @@ class AdmissionService:
         admission.academic_year = data.get("academic_year")
         admission.batch_id = data.get("batch_id")
         admission.admission_type = data.get("admission_type")
+        admission.quota = data.get("quota")
+        admission.term_id = data.get("term_id")
+
+        # A changed guardian phone loses its verified stamp until the new
+        # number is verified (and consumed) again.
+        if admission.guardian_phone != previous_guardian_phone:
+            admission.guardian_phone_verified_at = None
+            if admission.guardian_phone and await consume_verified_phone(
+                session, phone=admission.guardian_phone
+            ):
+                admission.guardian_phone_verified_at = datetime.now(UTC)
 
         await AdmissionService._sync_guardians(session, admission.id, data.get("guardians"), admission.institution_id)
         await AdmissionService._sync_addresses(session, admission.id, data.get("addresses"), admission.institution_id)
@@ -811,6 +1131,139 @@ class AdmissionService:
                 "url": url,
             })
         out["family_photos"] = photo_out
+        out.update(
+            (await AdmissionService._progress_map(session, [row])).get(row.id, {})
+        )
+        return out
+
+    @staticmethod
+    async def _progress_map(
+        session: AsyncSession, rows: list[Admission]
+    ) -> dict[str, dict[str, Any]]:
+        """Per-admission onboarding completion over ONBOARDING_TABS.
+
+        Bulk-loads tab presence with a handful of IN queries (no N+1), and
+        mirrors the checklist/subjects rules used by the detail endpoints.
+        """
+        if not rows:
+            return {}
+        from app.models.department import Course, Program
+
+        ids = [r.id for r in rows]
+
+        async def _present(model: Any) -> set[str]:
+            got = (
+                await session.execute(
+                    scope_select(
+                        select(model.admission_id).where(model.admission_id.in_(ids)),
+                        model,
+                    )
+                )
+            ).scalars().all()
+            return set(got)
+
+        async def _counts(model: Any) -> dict[str, int]:
+            got = (
+                await session.execute(
+                    scope_select(
+                        select(model.admission_id, func.count())
+                        .where(model.admission_id.in_(ids))
+                        .group_by(model.admission_id),
+                        model,
+                    )
+                )
+            ).all()
+            return {aid: int(n) for aid, n in got}
+
+        additional_ids = await _present(StudentAdditionalInfo)
+        office_ids = await _present(StudentOfficeUse)
+        sibling_counts = await _counts(StudentSibling)
+        note_counts = await _counts(StudentNote)
+        photo_counts = await _counts(StudentFamilyPhoto)
+        medical_obs_ids = await _present(StudentMedicalObservation)
+        medical_ill_ids = await _present(StudentIllnessRecord)
+
+        all_docs = (
+            await session.execute(
+                scope_select(
+                    select(StudentDocument).where(
+                        StudentDocument.admission_id.in_(ids),
+                        StudentDocument.deleted_at.is_(None),
+                    ),
+                    StudentDocument,
+                )
+            )
+        ).scalars().all()
+        docs_by_adm: dict[str, list[Any]] = {}
+        for doc in all_docs:
+            docs_by_adm.setdefault(doc.admission_id, []).append(doc)
+
+        # Subjects resolve programme/section -> department -> courses
+        # (same rule as GET /admissions/{id}/subjects).
+        section_ids = {r.section_id for r in rows if r.section_id}
+        section_prog: dict[str, str] = {}
+        if section_ids:
+            sec_rows = (
+                await session.execute(
+                    scope_select(select(Section).where(Section.id.in_(section_ids)), Section)
+                )
+            ).scalars().all()
+            section_prog = {s.id: s.program_id for s in sec_rows if s.program_id}
+        prog_ids = {r.programme_id for r in rows if r.programme_id} | set(section_prog.values())
+        prog_dept: dict[str, str] = {}
+        if prog_ids:
+            prog_rows = (
+                await session.execute(
+                    scope_select(select(Program).where(Program.id.in_(prog_ids)), Program)
+                )
+            ).scalars().all()
+            prog_dept = {p.id: p.department_id for p in prog_rows if p.department_id}
+        course_depts: set[str] = set()
+        if prog_dept:
+            course_rows = (
+                await session.execute(
+                    scope_select(
+                        select(Course.department_id).where(
+                            Course.department_id.in_(set(prog_dept.values()))
+                        ),
+                        Course,
+                    )
+                )
+            ).scalars().all()
+            course_depts = set(course_rows)
+
+        out: dict[str, dict[str, Any]] = {}
+        for r in rows:
+            attest = r.onboarding_attestations or {}
+            docs_for = docs_by_adm.get(r.id, [])
+            documents_complete = all(
+                bool(
+                    (match := next((d for d in docs_for if AdmissionService._doc_matches(d, label)), None))
+                    and match.verified_at
+                )
+                for _key, label in REQUIRED_DOCUMENTS
+            )
+            medical_data = bool(
+                r.medical_notes or r.allergies or r.chronic_conditions or r.medication
+            ) or r.id in medical_obs_ids or r.id in medical_ill_ids
+            dept_id = prog_dept.get(r.programme_id or section_prog.get(r.section_id or "", ""), "")
+            tabs = {
+                "admission_info": True,
+                "additional_info": r.id in additional_ids,
+                "fee_record": bool(r.fee_structure_id),
+                "medical": medical_data or "medical" in attest,
+                "sibling": sibling_counts.get(r.id, 0) > 0 or "siblings" in attest,
+                "office_use": r.id in office_ids,
+                "documents": documents_complete,
+                "family_photos": photo_counts.get(r.id, 0) > 0 or "family_photos" in attest,
+                "notes": note_counts.get(r.id, 0) > 0 or "notes" in attest,
+                "subjects": dept_id in course_depts,
+            }
+            done = sum(1 for v in tabs.values() if v)
+            out[r.id] = {
+                "onboarding_progress": round(100 * done / len(ONBOARDING_TABS)),
+                "onboarding_tabs": tabs,
+            }
         return out
 
     @staticmethod
@@ -820,35 +1273,72 @@ class AdmissionService:
         state: str | None = None,
         campus_id: str | None = None,
         section_id: str | None = None,
+        academic_year: str | None = None,
+        deleted: bool = False,
         search: str | None = None,
         limit: int = 100,
         offset: int = 0,
     ) -> tuple[list[dict[str, Any]], int]:
         stmt = scope_select(select(Admission), Admission)
-        if state:
-            stmt = stmt.where(Admission.state == state)
-        if campus_id:
-            stmt = stmt.where(Admission.campus_id == campus_id)
-        if section_id:
-            stmt = stmt.where(Admission.section_id == section_id)
-        if search:
-            like = f"%{search.strip()}%"
-            stmt = stmt.where(
-                Admission.student_name.ilike(like)
-                | Admission.application_no.ilike(like)
-                | Admission.admission_no.ilike(like)
-                | Admission.guardian_phone.ilike(like)
-            )
-
         count_stmt = scope_select(
             select(func.count()).select_from(Admission), Admission
         )
+        # Deleted rows are tombstones: hidden from the working list, and
+        # shown only when explicitly requested (admin read-only view).
+        deleted_filter = (
+            Admission.deleted_at.is_not(None) if deleted else Admission.deleted_at.is_(None)
+        )
+        stmt = stmt.where(deleted_filter)
+        count_stmt = count_stmt.where(deleted_filter)
         if state:
+            stmt = stmt.where(Admission.state == state)
             count_stmt = count_stmt.where(Admission.state == state)
         if campus_id:
+            stmt = stmt.where(Admission.campus_id == campus_id)
             count_stmt = count_stmt.where(Admission.campus_id == campus_id)
         if section_id:
+            stmt = stmt.where(Admission.section_id == section_id)
             count_stmt = count_stmt.where(Admission.section_id == section_id)
+        if academic_year:
+            stmt = stmt.where(Admission.academic_year == academic_year)
+            count_stmt = count_stmt.where(Admission.academic_year == academic_year)
+        if search:
+            # Search every identifying detail collected on the admission,
+            # not just the student name: office staff look people up by
+            # guardian name, phone, email, city and category too. Phone
+            # matching is digit-normalised so "+91 98..." finds "98...".
+            term = search.strip()
+            escaped = (
+                term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            )
+            like = f"%{escaped}%"
+            conditions = [
+                Admission.student_name.ilike(like),
+                Admission.first_name.ilike(like),
+                Admission.middle_name.ilike(like),
+                Admission.last_name.ilike(like),
+                Admission.application_no.ilike(like),
+                Admission.admission_no.ilike(like),
+                Admission.guardian_name.ilike(like),
+                Admission.guardian_email.ilike(like),
+                Admission.student_mobile.ilike(like),
+                Admission.student_email.ilike(like),
+                Admission.city.ilike(like),
+                Admission.category.ilike(like),
+            ]
+            digits = "".join(ch for ch in term if ch.isdigit())
+            if digits:
+                digit_like = f"%{digits}%"
+                for column in (Admission.guardian_phone, Admission.student_mobile):
+                    conditions.append(
+                        func.regexp_replace(
+                            func.coalesce(column, ""), r"[^0-9]", "", "g"
+                        ).ilike(digit_like)
+                    )
+            search_filter = or_(*conditions)
+            stmt = stmt.where(search_filter)
+            count_stmt = count_stmt.where(search_filter)
+
         total = int((await session.execute(count_stmt)).scalar() or 0)
 
         rows = (
@@ -856,7 +1346,13 @@ class AdmissionService:
                 stmt.order_by(Admission.created_at.desc()).limit(limit).offset(offset)
             )
         ).scalars().all()
-        return [AdmissionService._serialize(r) for r in rows], total
+        progress = await AdmissionService._progress_map(session, rows)
+        items = []
+        for r in rows:
+            item = AdmissionService._serialize(r)
+            item.update(progress.get(r.id, {}))
+            items.append(item)
+        return items, total
 
     # ------------------------------------------------------------------
     # flow
@@ -920,11 +1416,23 @@ class AdmissionService:
         ).scalar_one_or_none()
         if admission is None:
             raise AdmissionNotFoundError(f"No admission {admission_id!r}")
+        AdmissionService._assert_not_deleted(admission)
         if not admission.workflow_instance_id:
             raise AdmissionStateError("Admission has no workflow instance")
 
         if action == "agree_fee" and not fee_structure_id:
             raise AdmissionError("agree_fee requires fee_structure_id")
+
+        if action == "approve":
+            # Enforcement: mandatory documents must be present AND verified
+            # before approval. Checked before the workflow transition so a
+            # refusal never leaves a half-moved workflow behind.
+            checklist = await AdmissionService.checklist(session, admission.id)
+            if not checklist["complete"]:
+                missing = [r["label"] for r in checklist["required"] if not r["verified"]]
+                raise AdmissionStateError(
+                    "Mandatory documents incomplete or unverified: " + ", ".join(missing)
+                )
 
         result = await WorkflowEngine.act(
             instance_id=admission.workflow_instance_id,
@@ -932,6 +1440,7 @@ class AdmissionService:
             actor_id=actor_id,
             actor_capabilities=actor_capabilities,
             comment=comment,
+            fee_structure_id=fee_structure_id,
             session=session,
         )
 
@@ -948,7 +1457,536 @@ class AdmissionService:
         out = AdmissionService._serialize(admission)
         out["action"] = action
         out["state"] = result["state"]
+        if action in ("submit", "agree_fee", "approve", "reject"):
+            out["guardian_notification"] = await AdmissionService._notify_guardian(
+                session, admission, action, comment=comment,
+            )
         return out
+
+    # ------------------------------------------------------------------
+    # delete (admin tombstone) + onboarding attestations
+    # ------------------------------------------------------------------
+    @staticmethod
+    async def delete_admission(
+        admission_id: str,
+        *,
+        actor_id: str | None = None,
+        session: AsyncSession | None = None,
+    ) -> dict[str, Any]:
+        """Soft-delete an admission permanently (display-only afterwards).
+
+        Enrolled students can never be deleted — they exit through the
+        withdrawal flow, because fees/attendance/exams already hang off
+        the student record. Cancelled admissions can be resumed instead;
+        deletion is the terminal, irreversible path.
+        """
+        if session is not None:
+            return await AdmissionService._delete_in(session, admission_id, actor_id=actor_id)
+        factory = get_session_factory()
+        async with factory() as own:
+            result = await AdmissionService._delete_in(own, admission_id, actor_id=actor_id)
+            await own.commit()
+            return result
+
+    @staticmethod
+    async def _delete_in(
+        session: AsyncSession, admission_id: str, *, actor_id: str | None
+    ) -> dict[str, Any]:
+        admission = (
+            await session.execute(
+                scope_select(select(Admission).where(Admission.id == admission_id), Admission)
+            )
+        ).scalar_one_or_none()
+        if admission is None:
+            raise AdmissionNotFoundError(f"No admission {admission_id!r}")
+        if admission.deleted_at is not None:
+            raise AdmissionStateError("Admission is already deleted")
+        if admission.state == "student" or admission.student_id:
+            raise AdmissionStateError(
+                "Enrolled student admissions cannot be deleted; use the withdrawal flow"
+            )
+        admission.deleted_at = datetime.now(UTC)
+        await session.flush()
+        logger.info(
+            "admission deleted (tombstone): %s (%s) by %s",
+            admission.application_no, admission.id, actor_id,
+        )
+        return AdmissionService._serialize(admission)
+
+    @staticmethod
+    async def attest(
+        session: AsyncSession,
+        admission_id: str,
+        tab: str,
+        *,
+        actor_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Stamp a tab as attested-none (truthfully empty) for progress."""
+        if tab not in ATTESTABLE_TABS:
+            raise AdmissionError(
+                f"Tab {tab!r} cannot be attested; attestable tabs: {sorted(ATTESTABLE_TABS)}"
+            )
+        admission = (
+            await session.execute(
+                scope_select(select(Admission).where(Admission.id == admission_id), Admission)
+            )
+        ).scalar_one_or_none()
+        if admission is None:
+            raise AdmissionNotFoundError(f"No admission {admission_id!r}")
+        AdmissionService._assert_not_deleted(admission)
+        attestations = dict(admission.onboarding_attestations or {})
+        attestations[tab] = {"by": actor_id, "at": datetime.now(UTC).isoformat()}
+        admission.onboarding_attestations = attestations
+        await session.flush()
+        progress = (
+            await AdmissionService._progress_map(session, [admission])
+        ).get(admission.id, {})
+        return {"admission_id": admission.id, "tab": tab, "attestations": attestations, **progress}
+
+    # ------------------------------------------------------------------
+    # document checklist, merit/seats, guardian notification, printing
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _doc_matches(doc: Any, label: str) -> bool:
+        wanted = " ".join(label.lower().split())
+        for value in (getattr(doc, "doc_type", None), getattr(doc, "document_title", None)):
+            if value and " ".join(str(value).lower().split()) == wanted:
+                return True
+        return False
+
+    @staticmethod
+    async def checklist(session: AsyncSession, admission_id: str) -> dict[str, Any]:
+        admission = (
+            await session.execute(
+                scope_select(select(Admission).where(Admission.id == admission_id), Admission)
+            )
+        ).scalar_one_or_none()
+        if admission is None:
+            raise AdmissionNotFoundError(f"No admission {admission_id!r}")
+        docs = (await session.execute(scope_select(
+            select(StudentDocument).where(
+                StudentDocument.admission_id == admission_id,
+                StudentDocument.deleted_at.is_(None),
+            ),
+            StudentDocument,
+        ))).scalars().all()
+        required = []
+        for key, label in REQUIRED_DOCUMENTS:
+            match = next((d for d in docs if AdmissionService._doc_matches(d, label)), None)
+            required.append({
+                "key": key,
+                "label": label,
+                "present": match is not None,
+                "verified": bool(match and match.verified_at),
+                "document_id": match.id if match else None,
+                "verified_by": match.verified_by if match else None,
+            })
+        return {
+            "admission_id": admission_id,
+            "required": required,
+            "complete": all(r["verified"] for r in required),
+        }
+
+    @staticmethod
+    async def enrolment_readiness(
+        session: AsyncSession, admission_id: str
+    ) -> dict[str, Any]:
+        """Everything that must be true before Enrol, shown as explicit checks.
+
+        Only checks whose ``required`` flag is true block enrolment. The
+        guardian OTP check is informational: the platform offers verification
+        but does not force it on institutions that do not use WhatsApp.
+        """
+        admission = (
+            await session.execute(
+                scope_select(select(Admission).where(Admission.id == admission_id), Admission)
+            )
+        ).scalar_one_or_none()
+        if admission is None:
+            raise AdmissionNotFoundError(f"No admission {admission_id!r}")
+
+        checks: list[dict[str, Any]] = []
+
+        def add(key: str, label: str, ok: bool, detail: str, required: bool = True) -> None:
+            checks.append({"key": key, "label": label, "ok": bool(ok), "detail": detail, "required": required})
+
+        add(
+            "state", "Approved",
+            admission.state == "approved",
+            f"Current workflow state: {admission.state}",
+        )
+        has_identity = bool(
+            admission.student_name.strip()
+            and (admission.first_name or admission.last_name)
+            and admission.guardian_name
+            and admission.guardian_phone
+        )
+        add(
+            "identity", "Student and guardian identity",
+            has_identity,
+            "Student name, first/last name, guardian name and phone are captured"
+            if has_identity else "Student or guardian identity is incomplete",
+        )
+        add(
+            "phone_verified", "Guardian phone verified (optional)",
+            admission.guardian_phone_verified_at is not None,
+            "WhatsApp OTP verified" if admission.guardian_phone_verified_at
+            else "Not verified — optional unless your institution requires it",
+            required=False,
+        )
+
+        checklist = await AdmissionService.checklist(session, admission_id)
+        missing_docs = [r["label"] for r in checklist["required"] if not r["verified"]]
+        add(
+            "documents", "Mandatory documents verified",
+            checklist["complete"],
+            "All five documents verified" if checklist["complete"]
+            else "Missing or unverified: " + ", ".join(missing_docs),
+        )
+        add(
+            "fee", "Fee structure agreed",
+            bool(admission.fee_structure_id and admission.fee_selected_at),
+            "Fee agreed and recorded" if admission.fee_structure_id and admission.fee_selected_at
+            else "Agree a fee structure in the list before enrolment",
+        )
+
+        term = None
+        if admission.term_id:
+            term = (
+                await session.execute(
+                    scope_select(
+                        select(AcademicTerm).where(AcademicTerm.id == admission.term_id),
+                        AcademicTerm,
+                    )
+                )
+            ).scalar_one_or_none()
+        else:
+            stmt = scope_select(select(AcademicTerm), AcademicTerm)
+            if admission.academic_year:
+                stmt = stmt.where(AcademicTerm.academic_year == admission.academic_year)
+            term = (await session.execute(stmt.order_by(AcademicTerm.starts_on))).scalars().first()
+        term_ok = term is not None and (
+            getattr(term, "status", "active") in (None, "active")
+        )
+        add(
+            "academic_term", "Active academic term",
+            term_ok,
+            f"{term.academic_year} · {term.name} ({term.status})" if term else "No configured term for this year",
+        )
+
+        seat_detail = "No section assigned — seat check not applicable"
+        seat_ok = admission.section_id is None
+        if admission.section_id:
+            section = (
+                await session.execute(
+                    scope_select(
+                        select(Section).where(Section.id == admission.section_id), Section
+                    )
+                )
+            ).scalar_one_or_none()
+            if section is None:
+                seat_detail = "Assigned section no longer exists"
+            elif section.capacity is None:
+                seat_ok, seat_detail = True, f"{section.name}: unlimited capacity"
+            else:
+                enrolled = await session.scalar(
+                    scope_select(
+                        select(func.count()).select_from(Admission).where(
+                            Admission.section_id == admission.section_id,
+                            Admission.state == "student",
+                        ),
+                        Admission,
+                    )
+                )
+                approved = await session.scalar(
+                    scope_select(
+                        select(func.count()).select_from(Admission).where(
+                            Admission.section_id == admission.section_id,
+                            Admission.state == "approved",
+                            Admission.id != admission.id,
+                        ),
+                        Admission,
+                    )
+                )
+                used = int(enrolled or 0) + int(approved or 0)
+                seat_ok = used < int(section.capacity)
+                seat_detail = f"{section.name}: {used}/{section.capacity} seats used"
+        add("seat", "Seat available", seat_ok, seat_detail)
+
+        return {
+            "admission_id": admission_id,
+            "state": admission.state,
+            "checks": checks,
+            "can_enrol": all(c["ok"] for c in checks if c["required"]),
+            "blocking": [c["label"] for c in checks if c["required"] and not c["ok"]],
+        }
+
+    @staticmethod
+    async def verify_document(
+        session: AsyncSession, admission_id: str, document_id: str,
+        *, verified: bool, actor_id: str | None,
+    ) -> dict[str, Any]:
+        doc = (await session.execute(scope_select(
+            select(StudentDocument).where(StudentDocument.id == document_id),
+            StudentDocument,
+        ))).scalar_one_or_none()
+        if doc is None or doc.admission_id != admission_id or doc.deleted_at is not None:
+            raise AdmissionNotFoundError(f"No document {document_id!r} on this admission")
+        owning = (
+            await session.execute(
+                scope_select(select(Admission).where(Admission.id == admission_id), Admission)
+            )
+        ).scalar_one_or_none()
+        if owning is not None:
+            AdmissionService._assert_not_deleted(owning)
+        if verified:
+            doc.verified_at = datetime.now(UTC)
+            doc.verified_by = actor_id
+        else:
+            doc.verified_at = None
+            doc.verified_by = None
+        doc.updated_at = datetime.now(UTC)
+        await session.flush()
+        return {
+            "id": doc.id,
+            "verified": doc.verified_at is not None,
+            "verified_by": doc.verified_by,
+            "verified_at": doc.verified_at.isoformat() if doc.verified_at else None,
+        }
+
+    @staticmethod
+    async def seat_matrix(
+        session: AsyncSession, *, academic_year: str | None = None,
+    ) -> list[dict[str, Any]]:
+        from app.models.department import Program
+
+        stmt = scope_select(
+            select(Section).where(Section.deleted_at.is_(None)), Section,
+        )
+        if academic_year:
+            stmt = stmt.where(Section.academic_year == academic_year)
+        sections = (await session.execute(stmt.order_by(Section.name))).scalars().all()
+
+        # Workflow states: enrolment lands on "student" (see seed_workflows).
+        counts_stmt = scope_select(
+            select(Admission.section_id, Admission.state, func.count(Admission.id))
+            .where(Admission.section_id.is_not(None), Admission.state.in_(["approved", "student"])),
+            Admission,
+        )
+        if academic_year:
+            counts_stmt = counts_stmt.where(Admission.academic_year == academic_year)
+        counts = {
+            (sid, state): int(n)
+            for sid, state, n in (await session.execute(
+                counts_stmt.group_by(Admission.section_id, Admission.state)
+            )).all()
+        }
+        programme_names: dict[str, str] = {}
+        programme_ids = {s.program_id for s in sections if s.program_id}
+        if programme_ids:
+            for pid, pname in (await session.execute(
+                scope_select(
+                    select(Program.id, Program.name).where(Program.id.in_(programme_ids)),
+                    Program,
+                )
+            )).all():
+                programme_names[pid] = pname
+
+        out = []
+        for sec in sections:
+            enrolled = counts.get((sec.id, "student"), 0)
+            approved = counts.get((sec.id, "approved"), 0)
+            capacity = sec.capacity
+            out.append({
+                "section_id": sec.id,
+                "section_name": sec.name,
+                "programme_id": sec.program_id,
+                "programme_name": programme_names.get(sec.program_id or ""),
+                "academic_year": sec.academic_year,
+                "capacity": capacity,
+                "enrolled": enrolled,
+                "approved": approved,
+                "available": (
+                    capacity - enrolled - approved if capacity is not None else None
+                ),
+            })
+        return out
+
+    @staticmethod
+    async def merit_list(
+        session: AsyncSession, *, programme_id: str | None = None,
+        academic_year: str | None = None, state: str | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        stmt = scope_select(select(Admission), Admission)
+        if programme_id:
+            stmt = stmt.where(Admission.programme_id == programme_id)
+        if academic_year:
+            stmt = stmt.where(Admission.academic_year == academic_year)
+        if state:
+            stmt = stmt.where(Admission.state == state)
+        stmt = stmt.order_by(
+            Admission.previous_percentage.desc().nulls_last(),
+            Admission.application_no.asc(),
+        ).limit(max(1, min(int(limit or 100), 500)))
+        rows = (await session.execute(stmt)).scalars().all()
+        return [
+            {
+                "rank": i + 1,
+                "admission_id": r.id,
+                "application_no": r.application_no,
+                "student_name": r.student_name,
+                "previous_percentage": r.previous_percentage,
+                "previous_school": r.previous_school,
+                "programme_id": r.programme_id,
+                "section_id": r.section_id,
+                "state": r.state,
+                "academic_year": r.academic_year,
+            }
+            for i, r in enumerate(rows)
+        ]
+
+    @staticmethod
+    async def _notify_guardian(
+        session: AsyncSession, admission: Admission, action: str,
+        *, comment: str | None = None,
+    ) -> dict[str, Any]:
+        """Record an in-app decision notification for the guardian account.
+
+        Best-effort by design: a notification failure must never fail the
+        admission action itself. Guardians without a linked user account
+        (matched by email) get no stored notification — the response says
+        so honestly instead of pretending an SMS/email was sent.
+        """
+        result: dict[str, Any] = {"recorded": False, "channel": None}
+        try:
+            from uuid import uuid4
+
+            from app.models.notification import StoredNotification
+
+            email = admission.guardian_email
+            if not email:
+                guardian = (await session.execute(
+                    select(StudentGuardian)
+                    .where(StudentGuardian.admission_id == admission.id)
+                    .order_by(StudentGuardian.is_primary.desc())
+                    .limit(1)
+                )).scalar_one_or_none()
+                email = getattr(guardian, "email", None) if guardian else None
+            if not email:
+                return result
+            user = (await session.execute(
+                scope_select(
+                    select(User).where(User.email == email, User.is_active.is_(True)),
+                    User,
+                )
+            )).scalars().first()
+            if user is None:
+                return result
+
+            titles = {
+                "submit": "Application received",
+                "agree_fee": "Fee structure agreed",
+                "approve": "Admission approved",
+                "reject": "Admission update",
+                "enrol": "Student enrolled",
+            }
+            title = titles.get(action, "Admission update")
+            body = (
+                f"Application {admission.application_no} for {admission.student_name}: "
+                f"{action}." + (f" {comment}" if comment else "")
+            )
+            now = datetime.now(UTC)
+            session.add(StoredNotification(
+                id=str(uuid4()),
+                institution_id=admission.institution_id,
+                user_id=user.id,
+                type="admission_decision",
+                notification_type="admission_decision",
+                title=title,
+                body=body,
+                data={
+                    "admission_id": admission.id,
+                    "application_no": admission.application_no,
+                    "action": action,
+                },
+                event_id=str(uuid4()),
+                created_at=now,
+            ))
+            await session.flush()
+            result = {"recorded": True, "channel": "in_app", "user_id": user.id}
+            try:
+                from app.services.system.websocket_manager import manager
+
+                await manager.broadcast_to_user(user.id, {
+                    "type": "notification",
+                    "event": "notification",
+                    "title": title,
+                    "body": body,
+                    "data": {"admission_id": admission.id, "action": action},
+                })
+            except Exception:
+                pass
+        except Exception:
+            logger.warning("guardian notification failed for admission %s", admission.id, exc_info=True)
+        return result
+
+    @staticmethod
+    async def print_html(session: AsyncSession, admission_id: str) -> str:
+        import html as _html
+
+        admission = (
+            await session.execute(
+                scope_select(select(Admission).where(Admission.id == admission_id), Admission)
+            )
+        ).scalar_one_or_none()
+        if admission is None:
+            raise AdmissionNotFoundError(f"No admission {admission_id!r}")
+        from app.models.institution import Institution
+
+        inst = await session.get(Institution, admission.institution_id or "")
+        inst_name = inst.name if inst else (admission.institution_id or "Institution")
+
+        def row(label: str, value: Any) -> str:
+            text = "" if value is None else str(value)
+            return f"<tr><th>{_html.escape(label)}</th><td>{_html.escape(text)}</td></tr>"
+
+        rows = "".join([
+            row("Application No", admission.application_no),
+            row("Admission No", admission.admission_no),
+            row("Status", admission.state),
+            row("Student Name", admission.student_name),
+            row("Date of Birth", admission.dob),
+            row("Gender", admission.gender),
+            row("Blood Group", admission.blood_group),
+            row("Address", admission.address),
+            row("City / State / PIN", f"{admission.city or ''} {admission.state_name or ''} {admission.pincode or ''}".strip()),
+            row("Guardian", f"{admission.guardian_name or ''} ({admission.guardian_relation or ''})"),
+            row("Guardian Phone", admission.guardian_phone),
+            row("Guardian Email", admission.guardian_email),
+            row("Previous School", admission.previous_school),
+            row("Previous Class / Board", f"{admission.previous_class or ''} / {admission.previous_board or ''}"),
+            row("Previous Percentage", admission.previous_percentage),
+            row("Programme / Section", f"{admission.programme_id or ''} / {admission.section_id or ''}"),
+            row("Academic Year", admission.academic_year),
+            row("Roll Number", admission.roll_number),
+            row("Fee Structure", admission.fee_structure_id),
+            row("Source", admission.source),
+            row("Applied On", admission.created_at.date() if admission.created_at else ""),
+        ])
+        return (
+            "<!doctype html><html><head><meta charset='utf-8'>"
+            f"<title>Admission { _html.escape(admission.application_no) }</title>"
+            "<style>body{font-family:Arial,sans-serif;padding:32px;color:#111}h1{font-size:20px}"
+            "table{border-collapse:collapse;width:100%}th,td{border:1px solid #ccc;padding:6px 10px;text-align:left}"
+            "th{width:220px;background:#f3f4f6}</style></head><body>"
+            f"<h1>{_html.escape(inst_name)} — Admission Form</h1>"
+            f"<p>Application No: {_html.escape(admission.application_no)}</p>"
+            f"<table>{rows}</table>"
+            "<p style='margin-top:24px;color:#555'>Generated from IntelliAttend admissions. "
+            "Verify details against the original documents before filing.</p>"
+            "</body></html>"
+        )
 
     # ------------------------------------------------------------------
     # Stage 3 - enrolment
@@ -1018,6 +2056,17 @@ class AdmissionService:
             raise AdmissionStateError(
                 f"Only an approved admission can be enrolled (state={admission.state!r})"
             )
+        # The workflow is the authority. Check the transition and capability
+        # BEFORE any user/profile/enrolment side effect so a denial cannot
+        # leave a half-enrolled student behind.
+        transition = await WorkflowEngine.act(
+            instance_id=admission.workflow_instance_id,
+            action="enrol",
+            actor_id=actor_id,
+            actor_capabilities=actor_capabilities,
+            session=session,
+            allow_admission_enrol=True,
+        )
         # B2/A5: the year is not caller-controlled truth. It must be a real
         # academic term belonging to this institution.
         from app.core.academic import AcademicYearError, validate_academic_year
@@ -1061,12 +2110,8 @@ class AdmissionService:
         prefix = str(
             await get_setting("admission_number_prefix", session=session) or "ADM"
         )
-        admission_no = await DocumentSeriesService.next_number(
-            series_key=ADMISSION_SERIES,
-            scope_chain=scope,
-            fiscal_key=fiscal,
-            prefix=prefix,
-            session=session,
+        admission_no = await AdmissionService._allocate_admission_no(
+            session, scope=scope, fiscal_key=fiscal, prefix=prefix
         )
 
         # The student account is derived from the tenant, never from a
@@ -1097,9 +2142,12 @@ class AdmissionService:
             user_id=user_id,
             roll_number=roll,
             section_id=admission.section_id,
+            # The class level is the institution's own label, carried from the
+            # application (or the section) — never inferred from batch year.
+            class_level=admission.class_level,
             department_id=None,
             program_id=admission.programme_id,
-            year=1,  # current year of study (1..12); batch_year is the intake year
+            year=1,  # legacy numeric year; class_level is authoritative for display
             enrollment_year=admission.batch_year,
             dob=admission.dob,
             gender=admission.gender,
@@ -1120,19 +2168,16 @@ class AdmissionService:
         admission.student_id = user_id
         admission.enrolled_at = datetime.now(UTC)
 
-        # Move the workflow to its terminal "student" state. The workflow is
-        # the authority; the mirror (admission.state) follows.
-        try:
-            result = await WorkflowEngine.act(
-                instance_id=admission.workflow_instance_id,
-                action="enrol",
-                actor_id=actor_id,
-                actor_capabilities=actor_capabilities,
-                session=session,
-            )
-            admission.state = result["state"]
-        except Exception as exc:
-            logger.warning("workflow enrol transition failed: %s", exc)
+        # Phase 5: the roll series only proposes a number — the person at the
+        # enrol dialog confirmed `roll`. Advance it by one so the next
+        # proposal moves on. Advisory: a numbering failure never leaves a
+        # half-enrolled student (the service logs and returns cleanly).
+        from app.services.roll_number_service import consume as _consume_roll
+
+        await _consume_roll(session, admission.section_id)
+
+        # Mirror the authoritative workflow state.
+        admission.state = transition["state"]
 
         # Seat the student when a section is known.
         if admission.section_id:
@@ -1149,6 +2194,21 @@ class AdmissionService:
                     f"Section {section.id!r} belongs to {section.academic_year}, "
                     f"not {academic_year}"
                 )
+            if section.capacity is not None:
+                # Exclude self: the workflow mirror above already flipped
+                # this admission to "student" inside the same transaction.
+                enrolled_count = await session.scalar(scope_select(
+                    select(func.count(Admission.id)).where(
+                        Admission.section_id == section.id,
+                        Admission.state == "student",
+                        Admission.id != admission.id,
+                    ),
+                    Admission,
+                ))
+                if (enrolled_count or 0) >= section.capacity:
+                    raise AdmissionStateError(
+                        f"Section {section.id!r} is full (capacity {section.capacity})"
+                    )
 
             enrollment = Enrollment(
                 student_id=user_id,
@@ -1181,6 +2241,7 @@ class AdmissionService:
                 "student_name": admission.student_name,
                 "roll_number": roll,
                 "section_id": admission.section_id,
+                "class_level": admission.class_level,
                 "programme_id": admission.programme_id,
                 "campus_id": admission.campus_id,
                 "fee_structure_id": admission.fee_structure_id,
@@ -1200,6 +2261,9 @@ class AdmissionService:
         out = AdmissionService._serialize(admission)
         out["student_id"] = user_id
         out["admission_no"] = admission_no
+        out["guardian_notification"] = await AdmissionService._notify_guardian(
+            session, admission, "enrol",
+        )
         return out
 
     @staticmethod

@@ -8,7 +8,10 @@ PlatformAuditEvent row before returning — see record_audit().
 
 from __future__ import annotations
 
+import csv
 import hashlib
+import io
+import json
 import logging
 import secrets
 import uuid
@@ -933,6 +936,21 @@ async def update_profile(session: Any, *, institution_id: str, fields: dict[str,
     inst = await session.get(Institution, institution_id)
     if inst is None:
         raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
+    if "institution_type" in fields and fields["institution_type"] is not None:
+        from app.core.institution_identity import (
+            IdentityMismatchError,
+            assert_identity_agreement,
+        )
+
+        try:
+            await assert_identity_agreement(
+                session, institution_id, institution_type=str(fields["institution_type"])
+            )
+        except IdentityMismatchError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail={"error_code": "IDENTITY_MISMATCH", "message": str(exc)},
+            ) from exc
     changed: dict[str, Any] = {}
     for field in PROFILE_FIELDS:
         if field in fields and fields[field] is not None:
@@ -1995,6 +2013,8 @@ async def set_domain(
 @platform_level
 async def fleet(session: Any) -> list[dict[str, Any]]:
     """Board fleet with last heartbeat and an explicit online calculation."""
+    from app.models.department import Room
+
     boards = (await session.execute(select(BoardProfile).order_by(BoardProfile.device_name))).scalars().all()
     latest: dict[str, datetime] = {}
     for board_id, seen in (
@@ -2003,20 +2023,852 @@ async def fleet(session: Any) -> list[dict[str, Any]]:
         )
     ).all():
         latest[board_id] = seen
+    room_ids = {b.room_id for b in boards if b.room_id}
+    rooms_by_id: dict[str, Room] = {}
+    if room_ids:
+        rooms_by_id = {
+            r.id: r
+            for r in (await session.execute(
+                select(Room).where(Room.id.in_(room_ids))
+            )).scalars().all()
+        }
     now = datetime.now(UTC)
-    return [
-        {
+    out = []
+    for b in boards:
+        room = rooms_by_id.get(b.room_id) if b.room_id else None
+        out.append({
             "id": b.id,
             "board_id": b.user_id,
             "name": b.device_name or b.user_id,
+            "device_name": b.device_name,
+            "serial": b.motherboard_serial or b.hardware_fingerprint or b.user_id,
             "institution_id": b.institution_id,
+            "room_id": b.room_id,
+            "room_label": (
+                f"{room.building} · Room {room.room_number}" if room
+                else ("Unassigned" if not b.room_id else "Unknown room")
+            ),
             "status": b.status,
             "app_version": b.app_version,
             "last_heartbeat_at": latest.get(b.user_id).isoformat() if latest.get(b.user_id) else None,
             "online": bool(latest.get(b.user_id) and (now - latest[b.user_id]) < timedelta(minutes=5)),
+        })
+    return out
+
+
+@platform_level
+async def list_tenant_rooms(session: Any, *, institution_id: str) -> list[dict[str, Any]]:
+    """Active rooms of one tenant, for the fleet assign-room picker."""
+    from app.models.department import Room
+
+    rows = (await session.execute(
+        select(Room)
+        .where(Room.institution_id == institution_id, Room.status == "active")
+        .order_by(Room.building, Room.room_number)
+    )).scalars().all()
+    return [
+        {
+            "id": r.id,
+            "building": r.building,
+            "room_number": r.room_number,
+            "floor": r.floor,
+            "label": f"{r.building} · Room {r.room_number}" if r.building else f"Room {r.room_number}",
         }
-        for b in boards
+        for r in rows
     ]
+
+
+@platform_level
+async def assign_board_room(
+    session: Any, *, profile_id: int, room_id: str | None,
+    actor_id: str, actor_email: str | None,
+) -> dict[str, Any]:
+    """Assign (or unassign with null) a board to a room in its own tenant."""
+    from app.models.department import Room
+
+    board = await session.get(BoardProfile, profile_id)
+    if board is None:
+        raise HTTPException(status_code=404, detail={"error_code": "BOARD_NOT_FOUND"})
+    if room_id is not None:
+        room = await session.get(Room, room_id)
+        if room is None:
+            raise HTTPException(status_code=404, detail={"error_code": "ROOM_NOT_FOUND"})
+        if room.institution_id != board.institution_id:
+            raise HTTPException(status_code=400, detail={"error_code": "ROOM_TENANT_MISMATCH"})
+        if room.status != "active":
+            raise HTTPException(status_code=400, detail={"error_code": "ROOM_NOT_ACTIVE"})
+    board.room_id = room_id
+    board.updated_at = datetime.now(UTC)
+    await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email,
+        institution_id=board.institution_id, action="BOARD_ROOM_ASSIGNED",
+        detail={"board_profile_id": profile_id, "board_id": board.user_id, "room_id": room_id},
+    )
+    return {"id": board.id, "board_id": board.user_id, "room_id": board.room_id}
+
+
+@platform_level
+async def set_board_status(
+    session: Any, *, profile_id: int, status: str,
+    actor_id: str, actor_email: str | None,
+) -> dict[str, Any]:
+    """Activate/deactivate a board (soft state; profile rows are kept)."""
+    if status not in ("active", "deactivated"):
+        raise HTTPException(status_code=400, detail={"error_code": "BOARD_STATUS_INVALID"})
+    board = await session.get(BoardProfile, profile_id)
+    if board is None:
+        raise HTTPException(status_code=404, detail={"error_code": "BOARD_NOT_FOUND"})
+    board.status = status
+    board.updated_at = datetime.now(UTC)
+    await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email,
+        institution_id=board.institution_id, action="BOARD_STATUS_CHANGED",
+        detail={"board_profile_id": profile_id, "board_id": board.user_id, "status": status},
+    )
+    return {"id": board.id, "board_id": board.user_id, "status": board.status}
+
+
+BOARD_COMMANDS = ("restart", "shutdown", "cancel_shutdown")
+
+
+def _command_dict(row: Any) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "board_profile_id": row.board_profile_id,
+        "board_id": row.board_id,
+        "institution_id": row.institution_id,
+        "command": row.command,
+        "delay_seconds": row.delay_seconds,
+        "reason": row.reason,
+        "status": row.status,
+        "issued_by": row.issued_by,
+        "delivered_at": row.delivered_at.isoformat() if row.delivered_at else None,
+        "ack_at": row.ack_at.isoformat() if row.ack_at else None,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    }
+
+
+async def _board_reachable(board_id: str) -> bool:
+    """Local WS subscribers, or a Redis presence key from another instance."""
+    try:
+        from app.services.system.websocket_manager import manager
+
+        if manager.get_board_subscriber_count(board_id) > 0:
+            return True
+    except Exception:
+        pass
+    try:
+        from app.core.redis import redis_client
+
+        if redis_client:
+            return await redis_client.get(f"presence:board:{board_id}") is not None
+    except Exception:
+        pass
+    return False
+
+
+@platform_level
+async def issue_board_command(
+    session: Any, *, profile_id: int, command: str, delay_seconds: int = 60,
+    reason: str = "", actor_id: str, actor_email: str | None,
+) -> dict[str, Any]:
+    """Persist a device command and attempt immediate WS delivery.
+
+    The command row is the record of truth: `pending` until the board is
+    reachable (now, or when it next fetches pending commands on reconnect),
+    then `delivered`, then `acknowledged`/`failed` from the device.
+    """
+    from app.models.board_command import BoardCommand
+    from app.services.system.broadcast_helper import build_system_command_payload
+
+    if command not in BOARD_COMMANDS:
+        raise HTTPException(
+            status_code=400,
+            detail={"error_code": "BOARD_COMMAND_INVALID", "message": f"Unsupported command {command!r}"},
+        )
+    board = await session.get(BoardProfile, profile_id)
+    if board is None:
+        raise HTTPException(status_code=404, detail={"error_code": "BOARD_NOT_FOUND"})
+    if board.status != "active":
+        raise HTTPException(status_code=409, detail={"error_code": "BOARD_DEACTIVATED"})
+
+    delay = max(5, min(600, int(delay_seconds or 60)))
+    now = datetime.now(UTC)
+    row = BoardCommand(
+        id=str(uuid.uuid4()),
+        institution_id=board.institution_id,
+        board_profile_id=board.id,
+        board_id=board.user_id,
+        command=command,
+        delay_seconds=delay,
+        reason=reason or "",
+        status="pending",
+        issued_by=actor_email or actor_id,
+        created_at=now,
+        updated_at=now,
+    )
+    session.add(row)
+    await session.flush()
+
+    ws_delivered = False
+    try:
+        from app.services.system.websocket_manager import manager
+
+        payload = build_system_command_payload(
+            command_id=row.id, command=command, delay_seconds=delay, reason=row.reason,
+        )
+        result = await manager.broadcast_to_board(board.user_id, payload)
+        ws_delivered = bool(result.get("subscriber_count", 0) > 0) or await _board_reachable(board.user_id)
+    except Exception:
+        ws_delivered = False
+    if ws_delivered:
+        row.status = "delivered"
+        row.delivered_at = now
+        row.updated_at = now
+
+    await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email,
+        institution_id=board.institution_id, action="BOARD_COMMAND_ISSUED",
+        detail={
+            "command_id": row.id, "board_profile_id": board.id,
+            "board_id": board.user_id, "command": command,
+            "delay_seconds": delay, "ws_delivered": ws_delivered,
+        },
+    )
+    await session.flush()
+    return {**_command_dict(row), "ws_delivered": ws_delivered}
+
+
+@platform_level
+async def list_board_commands(session: Any, *, profile_id: int, limit: int = 20) -> list[dict[str, Any]]:
+    from app.models.board_command import BoardCommand
+
+    rows = (await session.execute(
+        select(BoardCommand)
+        .where(BoardCommand.board_profile_id == profile_id)
+        .order_by(BoardCommand.created_at.desc())
+        .limit(max(1, min(int(limit or 20), 100)))
+    )).scalars().all()
+    return [_command_dict(r) for r in rows]
+
+
+async def fetch_pending_board_commands(
+    session: Any, *, board_id: str, institution_id: str,
+) -> list[dict[str, Any]]:
+    """Board-side: pending commands for this board; fetching marks delivery."""
+    from app.models.board_command import BoardCommand
+    from app.services.system.broadcast_helper import build_system_command_payload
+
+    rows = (await session.execute(
+        select(BoardCommand).where(
+            BoardCommand.board_id == board_id,
+            BoardCommand.institution_id == institution_id,
+            BoardCommand.status == "pending",
+        ).order_by(BoardCommand.created_at)
+    )).scalars().all()
+    now = datetime.now(UTC)
+    payloads: list[dict[str, Any]] = []
+    for row in rows:
+        row.status = "delivered"
+        row.delivered_at = now
+        row.updated_at = now
+        payloads.append(build_system_command_payload(
+            command_id=row.id, command=row.command,
+            delay_seconds=row.delay_seconds, reason=row.reason,
+        ))
+    if rows:
+        await session.flush()
+    return payloads
+
+
+async def ack_board_command(
+    session: Any, *, board_id: str, institution_id: str,
+    command_id: str, status: str,
+) -> dict[str, Any]:
+    from app.models.board_command import BoardCommand
+
+    if status not in ("acknowledged", "failed"):
+        raise HTTPException(status_code=400, detail={"error_code": "BOARD_COMMAND_ACK_INVALID"})
+    row = await session.get(BoardCommand, command_id)
+    if row is None or row.board_id != board_id or row.institution_id != institution_id:
+        raise HTTPException(status_code=404, detail={"error_code": "BOARD_COMMAND_NOT_FOUND"})
+    row.status = status
+    row.ack_at = datetime.now(UTC)
+    row.updated_at = row.ack_at
+    await session.flush()
+    return _command_dict(row)
+
+
+# ── Firmware rollout control ─────────────────────────────────────────────
+
+
+def _release_dict(row: Any) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "version": row.version,
+        "flutter_version": row.flutter_version,
+        "filename": row.filename,
+        "sha256": row.sha256,
+        "release_notes": row.release_notes,
+        "force": row.force,
+        "rollout_percentage": row.rollout_percentage,
+        "status": row.status,
+        "created_by": row.created_by,
+        "activated_at": row.activated_at.isoformat() if row.activated_at else None,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    }
+
+
+def _manifest_for(row: Any, rollout_percentage: int) -> dict[str, Any]:
+    import os as _os
+
+    from app.services.board.board_update_service import BoardUpdateService
+
+    base_url = _os.environ.get("SERVER_PUBLIC_URL", "http://localhost:8000")
+    return {
+        "minimum_version": BoardUpdateService._to_flutter_version(row.version, row.flutter_version),
+        "download_url": f"{base_url}/api/v1/board/download/latest",
+        "sha256": row.sha256,
+        "commit_hash": "",
+        "force": row.force,
+        "rollout_percentage": rollout_percentage,
+        "release_notes": row.release_notes,
+        "published_at": (row.activated_at or row.created_at).isoformat(),
+    }
+
+
+@platform_level
+async def list_firmware_releases(session: Any) -> list[dict[str, Any]]:
+    from app.models.firmware_release import FirmwareRelease
+
+    rows = (await session.execute(
+        select(FirmwareRelease).order_by(FirmwareRelease.created_at.desc()).limit(50)
+    )).scalars().all()
+    return [_release_dict(r) for r in rows]
+
+
+@platform_level
+async def create_firmware_release(
+    session: Any, *, version: str, flutter_version: str = "", release_notes: str = "",
+    force: bool = True, rollout_percentage: int = 0, content: bytes,
+    actor_id: str, actor_email: str | None,
+) -> dict[str, Any]:
+    """Stage a release: store the installer, record it, apply nothing."""
+    import hashlib
+
+    from app.models.firmware_release import FirmwareRelease
+    from app.services.board.board_update_service import BoardUpdateService
+
+    if not (0 <= int(rollout_percentage) <= 100):
+        raise HTTPException(status_code=400, detail={"error_code": "ROLLOUT_INVALID"})
+    existing = (await session.execute(
+        select(FirmwareRelease).where(FirmwareRelease.version == version)
+    )).scalar_one_or_none()
+    if existing is not None:
+        raise HTTPException(status_code=409, detail={"error_code": "FIRMWARE_VERSION_EXISTS"})
+
+    filename = BoardUpdateService.store_installer(version, content)
+    now = datetime.now(UTC)
+    row = FirmwareRelease(
+        id=str(uuid.uuid4()),
+        version=version,
+        flutter_version=flutter_version or "",
+        filename=filename,
+        sha256=hashlib.sha256(content).hexdigest(),
+        release_notes=release_notes or "",
+        force=bool(force),
+        rollout_percentage=int(rollout_percentage),
+        status="staged",
+        created_by=actor_email or actor_id,
+        created_at=now,
+        updated_at=now,
+    )
+    session.add(row)
+    await session.flush()
+    await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email,
+        institution_id=None, action="FIRMWARE_RELEASE_STAGED",
+        detail={"release_id": row.id, "version": version, "rollout_percentage": row.rollout_percentage},
+    )
+    return _release_dict(row)
+
+
+@platform_level
+async def _apply_release(session: Any, row: Any, rollout_percentage: int) -> None:
+    from app.services.board.board_update_service import BoardUpdateService
+
+    now = datetime.now(UTC)
+    row.activated_at = row.activated_at or now
+    row.updated_at = now
+    row.rollout_percentage = rollout_percentage
+    # apply_manifest commits through its own session; propagate this
+    # transaction's audit marker so the platform-audit guard accepts it.
+    # Callers must record_audit BEFORE applying for the marker to exist.
+    markers = list(session.info.get("platform_audit_event_ids", []))
+    await BoardUpdateService.apply_manifest(
+        _manifest_for(row, rollout_percentage),
+        audit_event_ids=markers or None,
+    )
+
+
+@platform_level
+async def activate_firmware_release(
+    session: Any, *, release_id: str, rollout_percentage: int | None = None,
+    actor_id: str, actor_email: str | None,
+) -> dict[str, Any]:
+    from app.models.firmware_release import FirmwareRelease
+
+    row = await session.get(FirmwareRelease, release_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail={"error_code": "FIRMWARE_RELEASE_NOT_FOUND"})
+    if row.status == "active":
+        raise HTTPException(status_code=409, detail={"error_code": "FIRMWARE_ALREADY_ACTIVE"})
+    target = row.rollout_percentage if rollout_percentage is None else int(rollout_percentage)
+    if not (0 <= target <= 100):
+        raise HTTPException(status_code=400, detail={"error_code": "ROLLOUT_INVALID"})
+
+    previous = (await session.execute(
+        select(FirmwareRelease).where(FirmwareRelease.status == "active")
+    )).scalars().all()
+    for old in previous:
+        old.status = "superseded"
+        old.updated_at = datetime.now(UTC)
+
+    row.status = "active"
+    await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email,
+        institution_id=None, action="FIRMWARE_RELEASE_ACTIVATED",
+        detail={"release_id": row.id, "version": row.version, "rollout_percentage": target},
+    )
+    await _apply_release(session, row, target)
+    await session.flush()
+    return _release_dict(row)
+
+
+@platform_level
+async def set_firmware_rollout(
+    session: Any, *, release_id: str, rollout_percentage: int,
+    actor_id: str, actor_email: str | None,
+) -> dict[str, Any]:
+    from app.models.firmware_release import FirmwareRelease
+
+    if not (0 <= int(rollout_percentage) <= 100):
+        raise HTTPException(status_code=400, detail={"error_code": "ROLLOUT_INVALID"})
+    row = await session.get(FirmwareRelease, release_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail={"error_code": "FIRMWARE_RELEASE_NOT_FOUND"})
+    if row.status != "active":
+        raise HTTPException(status_code=409, detail={"error_code": "FIRMWARE_NOT_ACTIVE"})
+    await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email,
+        institution_id=None, action="FIRMWARE_ROLLOUT_CHANGED",
+        detail={"release_id": row.id, "version": row.version, "rollout_percentage": int(rollout_percentage)},
+    )
+    await _apply_release(session, row, int(rollout_percentage))
+    await session.flush()
+    return _release_dict(row)
+
+
+@platform_level
+async def rollback_firmware(
+    session: Any, *, release_id: str,
+    actor_id: str, actor_email: str | None,
+) -> dict[str, Any]:
+    """Roll the active release back to the previous superseded one (or halt)."""
+    from app.models.firmware_release import FirmwareRelease
+    from app.services.board.board_update_service import BoardUpdateService
+
+    row = await session.get(FirmwareRelease, release_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail={"error_code": "FIRMWARE_RELEASE_NOT_FOUND"})
+    if row.status != "active":
+        raise HTTPException(status_code=409, detail={"error_code": "FIRMWARE_NOT_ACTIVE"})
+
+    previous = (await session.execute(
+        select(FirmwareRelease).where(FirmwareRelease.status == "superseded")
+        .order_by(FirmwareRelease.activated_at.desc()).limit(1)
+    )).scalar_one_or_none()
+
+    row.status = "rolled_back"
+    row.updated_at = datetime.now(UTC)
+    restored = previous.version if previous is not None else None
+    await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email,
+        institution_id=None, action="FIRMWARE_ROLLED_BACK",
+        detail={"release_id": row.id, "version": row.version, "restored_version": restored},
+    )
+    if previous is not None:
+        previous.status = "active"
+        await _apply_release(session, previous, previous.rollout_percentage or 100)
+    else:
+        # Nothing to roll back to: halt the rollout at 0% on this release.
+        row.rollout_percentage = 0
+        markers = list(session.info.get("platform_audit_event_ids", []))
+        await BoardUpdateService.apply_manifest(
+            _manifest_for(row, 0), audit_event_ids=markers or None,
+        )
+    await session.flush()
+    return {**_release_dict(row), "restored_version": restored}
+
+
+# ── Automations hub (per-tenant rule visibility + control) ───────────────
+
+
+def _calendar_when(row: Any) -> str:
+    if row.trigger_type == "time":
+        return f"Once on {row.trigger_date} at {row.trigger_time}"
+    if row.trigger_type == "calendar_event":
+        return f"When calendar event '{row.source_code}' occurs"
+    return f"Threshold evaluated by {row.module_code}"
+
+
+def _calendar_next_run(row: Any, now: datetime) -> datetime | None:
+    if not row.enabled or row.status != "published" or row.trigger_type != "time":
+        return None
+    if row.trigger_date is None or row.trigger_time is None:
+        return None
+    when = datetime.combine(row.trigger_date, row.trigger_time, tzinfo=UTC)
+    if row.last_dispatched_on == row.trigger_date:
+        return None
+    return when
+
+
+@platform_level
+async def tenant_automations(session: Any, *, institution_id: str) -> list[dict[str, Any]]:
+    """Unified rule cards for one tenant: calendar actions + media pushes."""
+    from app.models.calendar_action import CalendarAction
+    from app.models.media_push import MediaPushSession
+
+    now = datetime.now(UTC)
+    items: list[dict[str, Any]] = []
+
+    cal_rows = (await session.execute(
+        select(CalendarAction)
+        .where(CalendarAction.institution_id == institution_id)
+        .order_by(CalendarAction.trigger_date, CalendarAction.id)
+    )).scalars().all()
+    for row in cal_rows:
+        nxt = _calendar_next_run(row, now)
+        items.append({
+            "kind": "calendar_action",
+            "id": str(row.id),
+            "name": row.name,
+            "when_text": _calendar_when(row),
+            "do_text": row.action_type.replace("_", " ").replace(".", " · "),
+            "audience_text": (
+                f"{row.scope_type}" + (f" {row.scope_id}" if row.scope_id else "")
+            ),
+            "enabled": bool(row.enabled),
+            "status": row.status,
+            "next_run_at": nxt.isoformat() if nxt else None,
+            "last_run_at": (
+                f"{row.last_dispatched_on} (×{row.dispatch_count})" if row.last_dispatched_on else None
+            ),
+            "meta": {
+                "module_code": row.module_code,
+                "trigger_type": row.trigger_type,
+                "dispatch_count": row.dispatch_count,
+            },
+        })
+
+    media_rows = (await session.execute(
+        select(MediaPushSession)
+        .where(
+            MediaPushSession.institution_id == institution_id,
+            MediaPushSession.status.in_(["scheduled", "active"]),
+        )
+        .order_by(MediaPushSession.next_fire_at)
+    )).scalars().all()
+    for row in media_rows:
+        cfg = row.schedule_config or {}
+        recurrence = cfg.get("recurrence") or "once"
+        window = (
+            f"{cfg.get('start_time', '')}-{cfg.get('end_time', '')}".strip("-")
+        )
+        when_text = (
+            f"{recurrence} {window}".strip() if cfg else "Immediate / manual"
+        )
+        target = row.target_config or {}
+        if target.get("board_ids"):
+            audience = f"{len(target['board_ids'])} board(s)"
+        elif target.get("building"):
+            audience = f"Building {target['building']}"
+        elif target.get("department"):
+            audience = f"Department {target['department']}"
+        else:
+            audience = "All boards"
+        items.append({
+            "kind": "media_push",
+            "id": row.id,
+            "name": row.title,
+            "when_text": when_text,
+            "do_text": f"Push {row.media_type} to boards",
+            "audience_text": audience,
+            "enabled": row.status == "active",
+            "status": row.status,
+            "next_run_at": row.next_fire_at.isoformat() if row.next_fire_at else None,
+            "last_run_at": row.last_fired_at.isoformat() if row.last_fired_at else None,
+            "meta": {"media_type": row.media_type, "recurrence": recurrence},
+        })
+
+    items.sort(key=lambda i: (i["next_run_at"] is None, i["next_run_at"] or ""))
+    return items
+
+
+@platform_level
+async def set_calendar_action_enabled(
+    session: Any, *, institution_id: str, action_id: int, enabled: bool,
+    actor_id: str, actor_email: str | None,
+) -> dict[str, Any]:
+    from app.models.calendar_action import CalendarAction
+
+    row = await session.get(CalendarAction, action_id)
+    if row is None or row.institution_id != institution_id:
+        raise HTTPException(status_code=404, detail={"error_code": "AUTOMATION_NOT_FOUND"})
+    row.enabled = bool(enabled)
+    row.updated_at = datetime.now(UTC)
+    await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email,
+        institution_id=institution_id,
+        action="AUTOMATION_RESUMED" if enabled else "AUTOMATION_PAUSED",
+        detail={"kind": "calendar_action", "automation_id": row.id, "name": row.name},
+    )
+    await session.flush()
+    return {"id": str(row.id), "enabled": row.enabled}
+
+
+@platform_level
+async def cancel_media_push(
+    session: Any, *, institution_id: str, session_id: str,
+    actor_id: str, actor_email: str | None,
+) -> dict[str, Any]:
+    from app.models.media_push import MediaPushSession
+
+    row = await session.get(MediaPushSession, session_id)
+    if row is None or row.institution_id != institution_id:
+        raise HTTPException(status_code=404, detail={"error_code": "AUTOMATION_NOT_FOUND"})
+    if row.status not in ("scheduled", "active"):
+        raise HTTPException(status_code=409, detail={"error_code": "AUTOMATION_NOT_CANCELLABLE"})
+    row.status = "cancelled"
+    row.updated_at = datetime.now(UTC)
+    await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email,
+        institution_id=institution_id, action="AUTOMATION_CANCELLED",
+        detail={"kind": "media_push", "automation_id": row.id, "name": row.title},
+    )
+    await session.flush()
+    return {"id": row.id, "status": row.status}
+
+
+@platform_level
+async def test_automation(
+    session: Any, *, institution_id: str, kind: str, item_id: str,
+) -> dict[str, Any]:
+    """Dry-run: would this rule fire if evaluated right now? (No side effects.)"""
+    now = datetime.now(UTC)
+    if kind == "calendar_action":
+        from app.models.calendar_action import CalendarAction
+
+        row = await session.get(CalendarAction, int(item_id))
+        if row is None or row.institution_id != institution_id:
+            raise HTTPException(status_code=404, detail={"error_code": "AUTOMATION_NOT_FOUND"})
+        if not row.enabled or row.status != "published":
+            reason = "Rule is disabled (paused)." if not row.enabled else f"Rule status is '{row.status}', not published."
+            return {"would_fire": False, "reason": reason}
+        if row.trigger_type == "time":
+            when = _calendar_next_run(row, now)
+            if when is not None and when <= now:
+                return {"would_fire": True, "reason": f"Due since {when.isoformat()} and not yet dispatched for {row.trigger_date}."}
+            return {"would_fire": False, "reason": f"Scheduled for {row.trigger_date} at {row.trigger_time}."}
+        if row.trigger_type == "calendar_event":
+            return {
+                "would_fire": False,
+                "reason": f"Needs calendar event '{row.source_code}' today — evaluate from the tenant Calendar day view.",
+            }
+        return {
+            "would_fire": False,
+            "reason": f"Threshold rules are evaluated continuously by {row.module_code}, not on a schedule.",
+        }
+
+    if kind == "media_push":
+        from app.models.media_push import MediaPushSession
+
+        row = await session.get(MediaPushSession, item_id)
+        if row is None or row.institution_id != institution_id:
+            raise HTTPException(status_code=404, detail={"error_code": "AUTOMATION_NOT_FOUND"})
+        if row.status == "scheduled" and row.next_fire_at and row.next_fire_at <= now:
+            return {"would_fire": True, "reason": "Next fire time reached — the scheduler will push it within a minute."}
+        if row.status == "active":
+            return {"would_fire": True, "reason": "Push is live on its targeted boards."}
+        return {
+            "would_fire": False,
+            "reason": f"Next fire at {row.next_fire_at.isoformat() if row.next_fire_at else '—'} (status {row.status}).",
+        }
+
+    raise HTTPException(status_code=400, detail={"error_code": "AUTOMATION_KIND_INVALID"})
+
+
+@platform_level
+async def seed_starter_kit(
+    session: Any, *, institution_id: str,
+    actor_id: str, actor_email: str | None,
+) -> dict[str, Any]:
+    """Seed the minimal academic skeleton a new tenant needs to go live.
+
+    Idempotent: creates only what is missing — one starter Department,
+    Program, Section, AcademicTerm (draft, clearly labelled for review), a
+    starter Course and one template TimetableSlot (only when a staff user
+    exists to hold it). People are never fabricated: the readiness smoke
+    step (real faculty + student profiles) stays the school's own task.
+    Everything seeded is editable/deletable by the tenant afterwards.
+    """
+    from app.core.time import utc_now
+    from app.models.academic_term import AcademicTerm
+    from app.models.department import Course, Department, Program, Section
+    from app.models.enrollment import TimetableSlot
+    from app.models.institution_setting import InstitutionSetting
+    from app.models.user import User
+
+    inst = await session.get(Institution, institution_id)
+    if inst is None:
+        raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
+
+    today = utc_now().date()
+    year_start = today.year if today.month >= 4 else today.year - 1
+    academic_year = f"{year_start}-{(year_start + 1) % 100:02d}"
+    semester = "Semester 1"
+    created: dict[str, Any] = {}
+
+    # Department (first existing wins; starter kit only fills gaps).
+    dept = (await session.execute(
+        select(Department).where(Department.institution_id == institution_id)
+        .order_by(Department.created_at).limit(1)
+    )).scalar_one_or_none()
+    if dept is None:
+        dept = Department(
+            id=f"dept_{uuid.uuid4().hex[:12]}",
+            institution_id=institution_id, name="General Department", code="GEN",
+        )
+        session.add(dept)
+        await session.flush()
+        created["department_id"] = dept.id
+
+    # Program under that department.
+    program = (await session.execute(
+        select(Program).where(Program.institution_id == institution_id)
+        .order_by(Program.created_at).limit(1)
+    )).scalar_one_or_none()
+    if program is None:
+        archetype = (await session.execute(
+            select(InstitutionSetting.value).where(
+                InstitutionSetting.institution_id == institution_id,
+                InstitutionSetting.key == "tenant_archetype",
+                InstitutionSetting.scope_type == "institution",
+            )
+        )).scalar_one_or_none()
+        duration = 1 if str(archetype or "") in ("k12_school", "coaching_center") else 4
+        program = Program(
+            id=f"prog_{uuid.uuid4().hex[:12]}",
+            institution_id=institution_id, department_id=dept.id,
+            name="General Program", code="GEN1", duration_years=duration,
+        )
+        session.add(program)
+        await session.flush()
+        created["program_id"] = program.id
+
+    # Academic term for this year/semester.
+    term = (await session.execute(
+        select(AcademicTerm).where(
+            AcademicTerm.institution_id == institution_id,
+            AcademicTerm.academic_year == academic_year,
+            AcademicTerm.semester == semester,
+        )
+    )).scalar_one_or_none()
+    if term is None:
+        term = AcademicTerm(
+            id=f"term_{uuid.uuid4().hex[:20]}",
+            institution_id=institution_id,
+            code=f"starter-{year_start}",
+            name=f"Starter Term {academic_year} — review before use",
+            academic_year=academic_year, semester=semester,
+            term_scheme="semester", status="draft", source="convention",
+        )
+        session.add(term)
+        await session.flush()
+        created["term_id"] = term.id
+
+    # Section under the program for this term.
+    section = (await session.execute(
+        select(Section).where(
+            Section.institution_id == institution_id,
+            Section.deleted_at.is_(None),
+        ).order_by(Section.created_at).limit(1)
+    )).scalar_one_or_none()
+    if section is None:
+        section = Section(
+            id=f"sec_{uuid.uuid4().hex[:16]}",
+            institution_id=institution_id, program_id=program.id,
+            name="Section A — starter (rename for your intake)",
+            academic_year=academic_year, semester=semester, term_id=term.id,
+        )
+        session.add(section)
+        await session.flush()
+        created["section_id"] = section.id
+
+    # Starter course (codes.code is a global PK; prefix with the tenant slug).
+    base_code = f"{institution_id.upper()[:12]}-STRT"[:20]
+    course = await session.get(Course, base_code)
+    if course is not None and course.institution_id != institution_id:
+        suffix = 2
+        while course is not None and course.institution_id != institution_id:
+            candidate = f"{base_code[:17]}-{suffix}"[:20]
+            course = await session.get(Course, candidate)
+            suffix += 1
+        base_code = candidate
+    if course is None:
+        course = Course(
+            code=base_code, institution_id=institution_id,
+            name="Starter Course — replace with your first course",
+            department_id=dept.id,
+        )
+        session.add(course)
+        await session.flush()
+        created["course_code"] = course.code
+
+    # One template slot, held by the earliest active staff account. Skipped
+    # (reported, not faked) when the tenant has no staff user yet.
+    slot = (await session.execute(
+        select(TimetableSlot).where(TimetableSlot.institution_id == institution_id).limit(1)
+    )).scalar_one_or_none()
+    if slot is None:
+        holder = (await session.execute(
+            select(User).where(
+                User.institution_id == institution_id,
+                User.is_active.is_(True),
+                User.role != "student",
+            ).order_by(User.created_at).limit(1)
+        )).scalar_one_or_none()
+        if holder is None:
+            created["slot_skipped"] = "no_staff_user"
+        else:
+            from datetime import time as _time
+
+            slot = TimetableSlot(
+                institution_id=institution_id, course_code=course.code,
+                faculty_id=holder.id, section_id=section.id,
+                slot_type="regular", day_of_week=1,
+                start_time=_time(9, 0), end_time=_time(10, 0),
+            )
+            session.add(slot)
+            await session.flush()
+            created["slot_id"] = slot.id
+
+    await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email,
+        institution_id=institution_id, action="STARTER_KIT_SEEDED",
+        detail={"created": created},
+    )
+    return {"institution_id": institution_id, "created": created}
 
 
 @platform_level
@@ -2036,6 +2888,36 @@ async def audit_rows(session: Any, *, institution_id: str = "", limit: int = 100
         }
         for r in rows
     ]
+
+
+@platform_level
+async def export_audit_csv(session: Any, *, institution_id: str = "") -> str:
+    """Full audit export as CSV text (no 500-row UI cap).
+
+    The rows endpoint stays capped for screen rendering; exports must carry
+    the complete trail or they silently drop evidence.
+    """
+    stmt = (
+        select(PlatformAuditEvent)
+        .order_by(PlatformAuditEvent.created_at.desc())
+        .limit(100_000)
+    )
+    if institution_id:
+        stmt = stmt.where(PlatformAuditEvent.institution_id == institution_id)
+    rows = (await session.execute(stmt)).scalars().all()
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["id", "created_at", "action", "actor", "institution_id", "detail"])
+    for r in rows:
+        writer.writerow([
+            r.id,
+            r.created_at.isoformat() if r.created_at else "",
+            r.action,
+            r.actor_email or r.actor_id,
+            r.institution_id or "",
+            json.dumps(r.detail or {}, default=str),
+        ])
+    return buf.getvalue()
 
 
 @platform_level

@@ -103,12 +103,38 @@ async def _seed_flow(session: AsyncSession) -> None:
                 to_state="approved",
                 label="Approve admission",
                 required_capability="admission:approve",
-                is_terminal=True,
+                is_terminal=False,
                 order=2,
+            ),
+            WorkflowTransition(
+                workflow_code="admission.approval",
+                from_state="approved",
+                action="enrol",
+                to_state="student",
+                label="Create student record",
+                required_capability="admission:enrol",
+                is_terminal=True,
+                order=3,
             ),
         ]
     )
     await session.commit()
+
+
+async def _seed_verified_documents(session, admission_id):
+    """Mandatory-document gate: seed + verify every required document."""
+    from datetime import UTC, datetime
+
+    from app.models.document import StudentDocument
+    from app.services.admission_service import REQUIRED_DOCUMENTS
+
+    for _key, label in REQUIRED_DOCUMENTS:
+        session.add(StudentDocument(
+            admission_id=admission_id, institution_id=TENANT_ID,
+            document_title=label, doc_type=label,
+            verified_at=datetime.now(UTC), verified_by="u-1",
+        ))
+    await session.flush()
 
 
 @pytest.mark.asyncio
@@ -166,6 +192,7 @@ async def test_a_student_walks_from_enquiry_to_enrolment(session):
     assert agreed["fee_structure_id"] == "fee_structure_1"
 
     # ── Stage 2: approval ───────────────────────────────────────────
+    await _seed_verified_documents(session, enquiry["id"])
     approved = await AdmissionService.act(
         enquiry["id"],
         "approve",
@@ -177,11 +204,28 @@ async def test_a_student_walks_from_enquiry_to_enrolment(session):
     assert approved["state"] == "approved"
 
     # ── Stage 3: enrolment ──────────────────────────────────────────
+    # A denied enrol capability must abort BEFORE any side effect: no user,
+    # no student, no event, and the workflow stays in "approved".
+    from app.core.workflow import CapabilityDeniedError
+
+    await _seed_verified_documents(session, enquiry["id"])
+    with pytest.raises(CapabilityDeniedError):
+        await AdmissionService.enrol(
+            enquiry["id"],
+            roll_number="26-001",
+            academic_year="2026-27",
+            actor_id="u-1",
+            actor_capabilities=[],
+            session=session,
+        )
+    assert await session.get(User, "26-001@test-school.edu") is None
+
     enrolled = await AdmissionService.enrol(
         enquiry["id"],
         roll_number="26-001",
         academic_year="2026-27",
         actor_id="u-1",
+        actor_capabilities=CAPS,
         session=session,
     )
     assert enrolled["admission_no"].startswith("ADM")
@@ -222,6 +266,7 @@ async def test_the_admission_event_is_recorded_and_deduplicated(session):
     enquiry = await AdmissionService.create_enquiry(
         {"student_name": "Bala"}, created_by="u-1", session=session
     )
+    await _seed_verified_documents(session, enquiry["id"])
     for action, caps in (
         ("submit", CAPS),
         ("agree_fee", CAPS),
@@ -236,7 +281,7 @@ async def test_the_admission_event_is_recorded_and_deduplicated(session):
             session=session,
         )
     await AdmissionService.enrol(
-        enquiry["id"], roll_number="26-002", academic_year="2026-27", session=session
+        enquiry["id"], roll_number="26-002", academic_year="2026-27", actor_capabilities=CAPS, session=session
     )
 
     events = (await session.execute(select(DomainEventRecord))).scalars().all()
@@ -256,7 +301,7 @@ async def test_an_unapproved_admission_cannot_be_enrolled(session):
     )
     with pytest.raises(AdmissionStateError):
         await AdmissionService.enrol(
-            enquiry["id"], roll_number="26-003", academic_year="2026-27", session=session
+            enquiry["id"], roll_number="26-003", academic_year="2026-27", actor_capabilities=CAPS, session=session
         )
 
 
@@ -294,6 +339,7 @@ async def test_enrolment_refuses_an_unconfigured_academic_year(session):
     enquiry = await AdmissionService.create_enquiry(
         {"student_name": "Farah"}, created_by="u-1", session=session
     )
+    await _seed_verified_documents(session, enquiry["id"])
     for action in ("submit", "agree_fee", "approve"):
         await AdmissionService.act(
             enquiry["id"],
@@ -305,7 +351,7 @@ async def test_enrolment_refuses_an_unconfigured_academic_year(session):
         )
     with pytest.raises(AdmissionError, match="not configured"):
         await AdmissionService.enrol(
-            enquiry["id"], roll_number="26-004", academic_year="2030-31", session=session
+            enquiry["id"], roll_number="26-004", academic_year="2030-31", actor_capabilities=CAPS, session=session
         )
 
 
@@ -317,6 +363,7 @@ async def test_enrolment_refuses_a_malformed_academic_year(session):
     enquiry = await AdmissionService.create_enquiry(
         {"student_name": "Gita"}, created_by="u-1", session=session
     )
+    await _seed_verified_documents(session, enquiry["id"])
     for action in ("submit", "agree_fee", "approve"):
         await AdmissionService.act(
             enquiry["id"],
@@ -328,7 +375,7 @@ async def test_enrolment_refuses_a_malformed_academic_year(session):
         )
     with pytest.raises(AdmissionError, match="YYYY-YY"):
         await AdmissionService.enrol(
-            enquiry["id"], roll_number="26-005", academic_year="2026", session=session
+            enquiry["id"], roll_number="26-005", academic_year="2026", actor_capabilities=CAPS, session=session
         )
 
 
@@ -352,6 +399,7 @@ async def test_an_actor_without_the_capability_cannot_approve(session):
         fee_structure_id="fs1",
         session=session,
     )
+    await _seed_verified_documents(session, enquiry["id"])
     with pytest.raises(CapabilityDeniedError):
         await AdmissionService.act(
             enquiry["id"],

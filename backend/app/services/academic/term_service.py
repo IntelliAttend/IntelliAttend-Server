@@ -150,6 +150,7 @@ class TermService:
             "starts_on": row.starts_on.isoformat() if row.starts_on else None,
             "ends_on": row.ends_on.isoformat() if row.ends_on else None,
             "source": row.source,
+            "status": row.status,
         }
 
     @staticmethod

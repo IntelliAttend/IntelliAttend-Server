@@ -42,6 +42,8 @@ class StudentDocument(Base):
     returned_on: Mapped[datetime | None] = mapped_column(Date, nullable=True)
     returned_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
     signature_thumb_taken: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    verified_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC))

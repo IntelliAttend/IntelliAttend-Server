@@ -110,6 +110,72 @@ class TimetableVersionService:
             return vid
 
     @staticmethod
+    async def sync_from_slots(version_id: str) -> dict:
+        """Replace a draft's entries with the section's edited weekly grid.
+
+        The admin edits the grid on the timetable screen; publication must
+        reflect exactly that grid, so entries are derived from the section's
+        timetable slots (one row per placed subject) rather than maintained as
+        a second, drifting store.
+        """
+        from app.models.enrollment import TimetableSlot
+        from app.models.slot_definition import SlotDefinition
+
+        factory = get_session_factory()
+        async with factory() as session:
+            ver = guard_fetch_or_none(await session.get(TimetableVersion, version_id))
+            if not ver or ver.status != "draft":
+                raise ValueError("Version not editable (not draft)")
+
+            slots = (
+                await session.execute(
+                    scope_select(
+                        select(TimetableSlot).where(
+                            TimetableSlot.section_id == ver.section_id
+                        ),
+                        TimetableSlot,
+                    )
+                )
+            ).scalars().all()
+            defs = (
+                await session.execute(scope_select(select(SlotDefinition), SlotDefinition))
+            ).scalars().all()
+            def_by_id = {d.id: d for d in defs}
+            def_by_time = {(d.start_time, d.end_time): d for d in defs}
+
+            old = (
+                await session.execute(
+                    select(TimetableEntry).where(TimetableEntry.version_id == version_id)
+                )
+            ).scalars().all()
+            for entry in old:
+                await session.delete(entry)
+            await session.flush()
+
+            count = 0
+            for slot in slots:
+                definition = def_by_id.get(slot.slot_definition_id) or def_by_time.get(
+                    (slot.start_time, slot.end_time)
+                )
+                session.add(
+                    TimetableEntry(
+                        version_id=version_id,
+                        day_of_week=int(slot.day_of_week),
+                        period_id=None,
+                        period_number=definition.period_number if definition else None,
+                        entry_kind="class",
+                        course_code=slot.course_code,
+                        faculty_id=slot.faculty_id,
+                        room_id=slot.room_id,
+                        slot_type=slot.slot_type if slot.slot_type in ("regular", "lab", "break") else "regular",
+                        is_lab=slot.slot_type == "lab",
+                    )
+                )
+                count += 1
+            await session.commit()
+            return {"synced": count, "section_id": ver.section_id}
+
+    @staticmethod
     async def get_version(version_id: str) -> dict | None:
         factory = get_session_factory()
         async with factory() as session:

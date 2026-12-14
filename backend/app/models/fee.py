@@ -138,6 +138,9 @@ class FeeStructure(Base):
         String(20), ForeignKey("programs.id", ondelete="RESTRICT"), nullable=True, index=True
     )
     campus_id: Mapped[str | None] = mapped_column(String(50), nullable=True, index=True)
+    # Null = institution-wide; otherwise only admissions with this service
+    # (DayScholar, Residential, Transport…) may use this structure.
+    service: Mapped[str | None] = mapped_column(String(20), nullable=True, index=True)
     academic_year: Mapped[str | None] = mapped_column(
         String(7), nullable=True, index=True, comment="e.g. 2026-27"
     )

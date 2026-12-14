@@ -1,6 +1,6 @@
 from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
@@ -74,6 +74,14 @@ async def upsert_entry(version_id: str, body: dict, ctx: AuthContext = Depends(a
         notes=body.get("notes"),
     )
     return {"message": "ok"}
+
+
+@router.post("/{version_id}/sync-from-slots")
+async def sync_from_slots(version_id: str, ctx: AuthContext = Depends(authorize())):
+    try:
+        return await TimetableVersionService.sync_from_slots(version_id)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
 
 
 @router.post("/{version_id}/validate")

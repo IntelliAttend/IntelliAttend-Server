@@ -204,6 +204,12 @@ class Settings(BaseSettings):
     # Faculty SmartBoard PIN delivery over WhatsApp (individual chats).
     # Effective only when OPENWA_ENABLED=True.
     PIN_WHATSAPP_ENABLED: bool = True
+    # Guardian phone OTP over the same WhatsApp gateway (individual chats).
+    GUARDIAN_OTP_WHATSAPP_ENABLED: bool = True
+    # Local/dev only: return the OTP code in the API response so the flow can
+    # be proven on localhost/staging without a real WhatsApp number. Never
+    # enable in production (the code would leak to anyone who can call send).
+    OTP_DEV_ECHO: bool = False
     # Prepended to 10-digit stored phone numbers when building WhatsApp JIDs.
     WHATSAPP_DEFAULT_COUNTRY_CODE: str = "91"
 

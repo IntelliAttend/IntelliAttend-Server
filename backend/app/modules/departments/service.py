@@ -4,6 +4,7 @@ from sqlalchemy import select
 
 from app.core.database import get_session_factory
 from app.core.tenancy.context import get_required_tenant
+from app.core.tenancy.ids import tenant_scoped_id
 from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.models.department import Department
 
@@ -32,18 +33,23 @@ class DepartmentService:
     async def create_department(data: dict) -> dict:
         factory = get_session_factory()
         async with factory() as session:
-            # Check if exists
-            stmt = scope_select(select(Department), Department).where(Department.id == data["id"])
+            tenant_id = get_required_tenant().tenant_id
+            dept_id = data.get("id") or tenant_scoped_id(tenant_id, data["code"], max_len=20)
+
+            # Check both the string PK and the tenant's natural code — two
+            # tenants may share a code but never a global primary key.
+            stmt = scope_select(select(Department), Department).where(
+                (Department.id == dept_id) | (Department.code == data["code"])
+            )
             existing = (await session.execute(stmt)).scalar_one_or_none()
             if existing:
                 raise ValueError("DEPARTMENT_EXISTS")
 
-            tenant_id = get_required_tenant().tenant_id
             requested_tenant = data.get("institution_id")
             if requested_tenant and requested_tenant != tenant_id:
                 raise ValueError("TENANT_MISMATCH")
             dept = Department(
-                id=data["id"],
+                id=dept_id,
                 institution_id=tenant_id,
                 name=data["name"],
                 code=data["code"],

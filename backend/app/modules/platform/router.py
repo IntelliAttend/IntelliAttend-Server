@@ -1,24 +1,37 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
+from dataclasses import asdict
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
+from app.core.time import utc_now
+from app.models.tenant_handover import TenantHandover
+from app.models.tenant_onboarding_record import TenantOnboardingRecord
 from app.modules.platform import service
 from app.modules.platform.lifecycle import router as lifecycle_router
 from app.modules.platform.schemas import (
     ApplyScopePresetRequest,
+    AssignBoardRoomRequest,
     AssignRoleRequest,
     AssignScopeBundleRequest,
+    AutomationEnabledRequest,
+    AutomationTestRequest,
     CloseSupportRequest,
     CreateInstitutionRequest,
     CreateTokenRequest,
+    FirmwareRolloutRequest,
     GroupMemberRequest,
     GroupRoleRequest,
+    HandoverRequest,
+    IssueBoardCommandRequest,
     LinkScopeNodeResourceRequest,
     OpenSupportRequest,
     OperatorActionRequest,
     PreviewSetupRequest,
     ProvisionOperatorRequest,
+    PublishOnboardingRequest,
     PublishSetupRequest,
     RevokeClientRequest,
     RoleActionRequest,
@@ -29,6 +42,7 @@ from app.modules.platform.schemas import (
     SaveRoleBundleRequest,
     SaveRoleRequest,
     SaveSetupDraftRequest,
+    SetBoardStatusRequest,
     SetCapabilityRequest,
     SetCapabilityTemplateRequest,
     SetClientRequest,
@@ -42,7 +56,18 @@ from app.modules.platform.schemas import (
     TokenActionRequest,
     TransferAssignmentRequest,
     UpdateProfileRequest,
+    ValidateGatesRequest,
 )
+from app.services.onboarding.gate_validator import validate_all_gates
+from app.services.onboarding.onboarding_service import (
+    GatesNotClearedError,
+    HandoverCredentialError,
+    OnboardingNotLockedError,
+    OnboardingServiceError,
+    handover_onboarding,
+    publish_onboarding,
+)
+from app.services.storage.artifact_service import ArtifactService, ArtifactServiceError
 
 router = APIRouter(tags=["Platform"])
 
@@ -87,6 +112,11 @@ async def enroll_platform_mfa(ctx: AuthContext = Depends(authorize(platform_admi
         if row is None:
             raise HTTPException(status_code=404, detail={"error_code": "PLATFORM_REQUIRED"})
         row.mfa_enrolled = True
+        await service.record_audit(
+            session, actor_id=ctx.user_id, actor_email=getattr(ctx, "email", None),
+            institution_id=None, action="PLATFORM_MFA_ENROLLED",
+            detail={"platform_admin_id": row.id},
+        )
         await session.commit()
     return {"mfa_enrolled": True}
 
@@ -763,6 +793,15 @@ async def provision_operator(body: ProvisionOperatorRequest, ctx: AuthContext = 
     actor_id, actor_email = _actor(ctx)
     factory = get_session_factory()
     async with factory() as session:
+        locked = (
+            await session.execute(
+                select(TenantOnboardingRecord.id)
+                .where(TenantOnboardingRecord.institution_id == body.institution_id)
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if locked is None:
+            raise HTTPException(status_code=403, detail={"error_code": "HANDOVER_GATE_BLOCKED"})
         return await _setup.provision_operator(
             session, institution_id=body.institution_id, name=body.name,
             email=body.email, responsibilities=body.responsibilities,
@@ -776,6 +815,15 @@ async def reset_operator_password(body: OperatorActionRequest, ctx: AuthContext 
     actor_id, actor_email = _actor(ctx)
     factory = get_session_factory()
     async with factory() as session:
+        locked = (
+            await session.execute(
+                select(TenantOnboardingRecord.id)
+                .where(TenantOnboardingRecord.institution_id == body.institution_id)
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if locked is None:
+            raise HTTPException(status_code=403, detail={"error_code": "HANDOVER_GATE_BLOCKED"})
         return await _setup.reset_operator_password(
             session, institution_id=body.institution_id, user_id=body.user_id,
             actor_id=actor_id, actor_email=actor_email,
@@ -792,6 +840,158 @@ async def revoke_operator(body: OperatorActionRequest, ctx: AuthContext = Depend
             session, institution_id=body.institution_id, user_id=body.user_id,
             actor_id=actor_id, actor_email=actor_email,
         )
+
+
+@router.post("/api/v1/platform/setup/gates/validate")
+async def validate_onboarding_gates(
+    body: ValidateGatesRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))
+):
+    service.require_super_admin(ctx)
+    result = validate_all_gates(
+        body.gates, archetype=body.archetype, state=body.state,
+        today=utc_now().date(), mode=body.mode,
+        prior_locked_sha256=body.prior_locked_sha256,
+    )
+    return {
+        "valid": result.valid,
+        "issues": [asdict(issue) for issue in result.issues],
+        "has_pending_exceptions": result.has_pending_exceptions,
+    }
+
+
+@router.post("/api/v1/platform/setup/onboarding/publish")
+async def publish_tenant_onboarding(
+    body: PublishOnboardingRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))
+):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        try:
+            result = await publish_onboarding(
+                session, institution_id=body.institution_id, gates=body.gates,
+                archetype=body.archetype, state=body.state, today=utc_now().date(),
+                mode=body.mode, prior_locked_sha256=body.prior_locked_sha256,
+                reason=body.reason, actor_id=actor_id, actor_email=actor_email,
+            )
+        except GatesNotClearedError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail={"error_code": "GATES_NOT_CLEARED",
+                        "issues": [asdict(issue) for issue in exc.issues]},
+            ) from exc
+        await session.commit()
+    return {
+        "onboarding_record_id": result.onboarding_record_id,
+        "payload_sha256": result.payload_sha256,
+        "version": result.version,
+        "status": result.status,
+        "counters_seeded": list(result.counters_seeded),
+    }
+
+
+@router.post("/api/v1/platform/setup/assets", status_code=201)
+async def upload_onboarding_asset(
+    institution_id: str = Form(...),
+    kind: str = Form(...),
+    doc_subtype: str | None = Form(None),
+    file: UploadFile = File(...),
+    ctx: AuthContext = Depends(authorize(platform_admin=True)),
+):
+    service.require_super_admin(ctx)
+    allowed = {
+        "onboarding_logo", "onboarding_letterhead", "onboarding_signature",
+        "onboarding_seal", "onboarding_contract",
+    }
+    if kind not in allowed:
+        raise HTTPException(status_code=400, detail={"error_code": "UNKNOWN_ASSET_KIND"})
+    actor_id, _ = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        locked = (
+            await session.execute(
+                select(TenantOnboardingRecord.id)
+                .where(TenantOnboardingRecord.institution_id == institution_id)
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if locked is not None:
+            raise HTTPException(status_code=409, detail={"error_code": "ONBOARDING_LOCKED"})
+        try:
+            artifact = await ArtifactService.upload(
+                session, data=await file.read(),
+                file_name=file.filename or "asset",
+                mime_type=file.content_type or "application/octet-stream",
+                kind=kind, entity_type="onboarding", owner_id=actor_id,
+                institution_id=institution_id, actor_id=actor_id,
+            )
+        except ArtifactServiceError as exc:
+            raise HTTPException(status_code=exc.status_code,
+                                detail={"error_code": exc.code, "message": exc.message}) from exc
+        await session.commit()
+    return {
+        "storage_key": artifact.storage_path, "sha256": artifact.sha256,
+        "mime": artifact.mime, "size_bytes": artifact.size_bytes,
+        "doc_subtype": doc_subtype,
+    }
+
+
+@router.post("/api/v1/platform/setup/handover")
+async def handover_tenant(
+    body: HandoverRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))
+):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        try:
+            result = await handover_onboarding(
+                session, institution_id=body.institution_id,
+                operator_name=body.operator_name, operator_email=body.operator_email,
+                actor_id=actor_id, actor_email=actor_email,
+                reason=body.reason or "Onboarding handover complete",
+            )
+        except OnboardingNotLockedError as exc:
+            raise HTTPException(status_code=403, detail={"error_code": "HANDOVER_GATE_BLOCKED",
+                                                         "message": str(exc)}) from exc
+        except HandoverCredentialError as exc:
+            raise HTTPException(status_code=502, detail={"error_code": "CREDENTIAL_FAILED",
+                                                         "message": str(exc)}) from exc
+        except OnboardingServiceError as exc:
+            raise HTTPException(status_code=400, detail={"error_code": "HANDOVER_FAILED",
+                                                         "message": str(exc)}) from exc
+        await session.commit()
+    if result.already_handed_over:
+        return result.replay()
+    return {
+        "already_handed_over": False,
+        "operator_email": result.operator_email,
+        "delivered_at": result.delivered_at.isoformat(),
+        "payload_sha256_ref": result.payload_sha256_ref,
+        "temporary_password": result.temporary_password,
+    }
+
+
+@router.get("/api/v1/platform/setup/handover/{institution_id}")
+async def get_handover_state(
+    institution_id: str, ctx: AuthContext = Depends(authorize(platform_admin=True))
+):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        row = (
+            await session.execute(
+                select(TenantHandover).where(TenantHandover.institution_id == institution_id)
+            )
+        ).scalar_one_or_none()
+        if row is None:
+            raise HTTPException(status_code=404, detail={"error_code": "NOT_HANDED_OVER"})
+        return {
+            "already_handed_over": True,
+            "operator_email": row.operator_email,
+            "delivered_at": row.delivered_at.isoformat(),
+            "payload_sha256_ref": row.payload_sha256_ref,
+        }
 
 
 @router.post("/api/v1/platform/institutions/{institution_id}/module-seats")
@@ -938,9 +1138,241 @@ async def fleet(ctx: AuthContext = Depends(authorize(platform_admin=True))):
         return await service.fleet(session)
 
 
+@router.get("/api/v1/platform/institutions/{institution_id}/rooms")
+async def tenant_rooms(institution_id: str, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.list_tenant_rooms(session, institution_id=institution_id)
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/starter-kit")
+async def seed_starter_kit(institution_id: str, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        out = await service.seed_starter_kit(
+            session, institution_id=institution_id,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+        await session.commit()
+        return out
+
+
+@router.post("/api/v1/platform/fleet/{profile_id}/room")
+async def assign_board_room(profile_id: int, body: AssignBoardRoomRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        out = await service.assign_board_room(
+            session, profile_id=profile_id, room_id=body.room_id,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+        await session.commit()
+        return out
+
+
+@router.post("/api/v1/platform/fleet/{profile_id}/status")
+async def set_board_status(profile_id: int, body: SetBoardStatusRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        out = await service.set_board_status(
+            session, profile_id=profile_id, status=body.status,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+        await session.commit()
+        return out
+
+
+@router.post("/api/v1/platform/fleet/{profile_id}/command")
+async def issue_board_command(profile_id: int, body: IssueBoardCommandRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        out = await service.issue_board_command(
+            session, profile_id=profile_id, command=body.command,
+            delay_seconds=body.delay_seconds, reason=body.reason,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+        await session.commit()
+        return out
+
+
+@router.get("/api/v1/platform/fleet/{profile_id}/commands")
+async def board_command_history(profile_id: int, limit: int = 20, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return {"items": await service.list_board_commands(session, profile_id=profile_id, limit=limit)}
+
+
+@router.get("/api/v1/platform/firmware/releases")
+async def list_firmware_releases(ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return {"items": await service.list_firmware_releases(session)}
+
+
+@router.post("/api/v1/platform/firmware/releases", status_code=201)
+async def create_firmware_release(
+    version: str = Form(...),
+    release_notes: str = Form(""),
+    force: bool = Form(True),
+    rollout_percentage: int = Form(0),
+    flutter_version: str = Form(""),
+    file: UploadFile = File(...),
+    ctx: AuthContext = Depends(authorize(platform_admin=True)),
+):
+    """Stage a release (stores the installer only — nothing reaches boards)."""
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    content = await file.read()
+    factory = get_session_factory()
+    async with factory() as session:
+        out = await service.create_firmware_release(
+            session, version=version, flutter_version=flutter_version,
+            release_notes=release_notes, force=force,
+            rollout_percentage=rollout_percentage, content=content,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+        await session.commit()
+        return out
+
+
+@router.post("/api/v1/platform/firmware/releases/{release_id}/activate")
+async def activate_firmware_release(
+    release_id: str, body: FirmwareRolloutRequest | None = None,
+    ctx: AuthContext = Depends(authorize(platform_admin=True)),
+):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        out = await service.activate_firmware_release(
+            session, release_id=release_id,
+            rollout_percentage=body.rollout_percentage if body else None,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+        await session.commit()
+        return out
+
+
+@router.post("/api/v1/platform/firmware/releases/{release_id}/rollout")
+async def set_firmware_rollout(
+    release_id: str, body: FirmwareRolloutRequest,
+    ctx: AuthContext = Depends(authorize(platform_admin=True)),
+):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        out = await service.set_firmware_rollout(
+            session, release_id=release_id,
+            rollout_percentage=body.rollout_percentage,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+        await session.commit()
+        return out
+
+
+@router.post("/api/v1/platform/firmware/releases/{release_id}/rollback")
+async def rollback_firmware(
+    release_id: str,
+    ctx: AuthContext = Depends(authorize(platform_admin=True)),
+):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        out = await service.rollback_firmware(
+            session, release_id=release_id,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+        await session.commit()
+        return out
+
+
+@router.get("/api/v1/platform/institutions/{institution_id}/automations")
+async def tenant_automations(institution_id: str, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return {"items": await service.tenant_automations(session, institution_id=institution_id)}
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/automations/calendar/{action_id}/enabled")
+async def set_calendar_action_enabled(
+    institution_id: str, action_id: int, body: AutomationEnabledRequest,
+    ctx: AuthContext = Depends(authorize(platform_admin=True)),
+):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        out = await service.set_calendar_action_enabled(
+            session, institution_id=institution_id, action_id=action_id,
+            enabled=body.enabled, actor_id=actor_id, actor_email=actor_email,
+        )
+        await session.commit()
+        return out
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/automations/media/{session_id}/cancel")
+async def cancel_media_push(
+    institution_id: str, session_id: str,
+    ctx: AuthContext = Depends(authorize(platform_admin=True)),
+):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        out = await service.cancel_media_push(
+            session, institution_id=institution_id, session_id=session_id,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+        await session.commit()
+        return out
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/automations/test")
+async def test_automation(
+    institution_id: str, body: AutomationTestRequest,
+    ctx: AuthContext = Depends(authorize(platform_admin=True)),
+):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.test_automation(
+            session, institution_id=institution_id, kind=body.kind, item_id=body.item_id,
+        )
+
+
 @router.get("/api/v1/platform/audit/rows")
 async def audit_rows(institution_id: str = "", limit: int = 100, ctx: AuthContext = Depends(authorize(platform_admin=True))):
     service.require_super_admin(ctx)
     factory = get_session_factory()
     async with factory() as session:
         return await service.audit_rows(session, institution_id=institution_id, limit=limit)
+
+
+@router.get("/api/v1/platform/audit/export")
+async def audit_export(institution_id: str = "", ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    """Full audit trail as CSV (the rows endpoint stays capped for screens)."""
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        csv_text = await service.export_audit_csv(session, institution_id=institution_id)
+    import io as _io
+
+    filename = f"tenant-audit-{institution_id}.csv" if institution_id else "platform-audit.csv"
+    return StreamingResponse(
+        _io.StringIO(csv_text),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )

@@ -19,6 +19,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
+from sqlalchemy.exc import IntegrityError
 
 # Windows' default event loop is the Proactor loop, which psycopg cannot
 # use in async mode - the application fails to start against PostgreSQL with
@@ -50,6 +51,7 @@ from app.core.observability.metrics import (
 from app.core.observability.tracing import shutdown_observability
 from app.core.redis import close_redis, init_redis
 from app.core.tenancy.errors import TenancyError
+from app.services.onboarding.gate_validator import RawSecretRejectedError
 from app.services.registration_pipeline_service import RegistrationPipelineError
 
 # Configure structured logging
@@ -257,6 +259,20 @@ async def registration_pipeline_error_handler(request: Request, exc: Registratio
     )
 
 
+@app.exception_handler(RawSecretRejectedError)
+async def raw_secret_rejected_handler(request: Request, exc: RawSecretRejectedError):
+    """Raw credentials are refused without echoing the supplied value."""
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        content={
+            "success": False,
+            "error_code": RawSecretRejectedError.code,
+            "message": str(exc),
+            "trace_id": request_trace_id.get(),
+        },
+    )
+
+
 # Global Exception Handler
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
@@ -268,6 +284,28 @@ async def global_exception_handler(request: Request, exc: Exception):
             "success": False,
             "error_code": "INTERNAL_SERVER_ERROR",
             "message": "An unexpected error occurred. Please try again later.",
+            "trace_id": request_trace_id.get(),
+        },
+    )
+
+
+@app.exception_handler(IntegrityError)
+async def integrity_error_handler(request: Request, exc: IntegrityError):
+    """Constraint violations as a readable 409.
+
+    Registered for the concrete class (not ``Exception``) so it runs inside
+    the CORS middleware. The catch-all handler above sits on the outermost
+    ServerErrorMiddleware, whose responses never get CORS headers stamped —
+    browsers then report a network failure instead of the real error
+    (staging draft-save incident, 2026-12-11).
+    """
+    logger.warning("Integrity conflict: %s", exc)
+    return JSONResponse(
+        status_code=status.HTTP_409_CONFLICT,
+        content={
+            "success": False,
+            "error_code": "CONFLICT",
+            "message": "This change conflicts with existing records (duplicate or referenced data). Please review the details and retry.",
             "trace_id": request_trace_id.get(),
         },
     )
@@ -499,9 +537,25 @@ async def tenant_context_middleware(request: Request, call_next):
         clear_tenant_context()
 
 
+def _platform_read_is_sensitive(path: str) -> bool:
+    """Only genuinely sensitive platform reads earn an audit row.
+
+    The console polls list/dashboard/support endpoints constantly; logging
+    every GET floods the audit trail with PLATFORM_READ noise and pushes
+    real operator actions out of exports. What matters forensically is who
+    read the audit trail itself and who opened a single tenant's detail —
+    those stay recorded. Mutations are already audited explicitly by the
+    services (PLATFORM_AUDIT_REQUIRED), so nothing else needs this net.
+    """
+    if "/audit" in path:
+        return True
+    prefix = "/api/v1/platform/institutions/"
+    return path.startswith(prefix) and path.count("/") == prefix.count("/") + 1
+
+
 @app.middleware("http")
 async def platform_read_audit(request: Request, call_next):
-    """Record platform console reads; mutation audits already cover writes."""
+    """Record sensitive platform console reads; mutations audit themselves."""
     response = await call_next(request)
     path = request.url.path
     actor = getattr(request.state, "user_id", None)
@@ -510,6 +564,7 @@ async def platform_read_audit(request: Request, call_next):
         and path.startswith("/api/v1/platform/")
         and request.method in {"GET", "HEAD"}
         and response.status_code < 400
+        and _platform_read_is_sensitive(path)
     ):
         try:
             from app.core.database import get_session_factory
@@ -547,6 +602,7 @@ app.add_middleware(
         "X-Reader-Secret",
         "X-Org-Unit",
         "X-Impersonation-Session",
+        "X-IA-Session",
     ],
 )
 
@@ -599,6 +655,7 @@ from app.modules.admin_reports.exam_sessions_router import (
 )
 from app.modules.admin_reports.holidays_router import router as holidays_router
 from app.modules.admin_reports.router import router as admin_reports_router
+from app.modules.admissions.router import public_router as admissions_public_router
 from app.modules.admissions.router import router as admissions_router
 from app.modules.allocation.router import router as v2_allocation_router
 from app.modules.artifacts.router import router as artifacts_router
@@ -622,6 +679,7 @@ from app.modules.id_cards.router import router as id_cards_router
 from app.modules.idcard_access import platform_router as idcard_access_platform_router
 from app.modules.idcard_access import tenant_router as idcard_access_tenant_router
 from app.modules.idcard_platform.router import router as idcard_platform_router
+from app.modules.institution_settings.router import router as institution_settings_router
 from app.modules.integrations.router import (
     public_router as public_api_router,
 )
@@ -634,7 +692,6 @@ from app.modules.leaves.student_router import router as student_leaves_router
 from app.modules.me.router import router as me_router
 from app.modules.media_push.router import router as v2_media_push_router
 from app.modules.messaging.router import router as messaging_router
-from app.modules.planning.router import router as planning_grids_router
 from app.modules.platform.router import router as platform_router
 from app.modules.principal.router import router as principal_router
 from app.modules.progression.router import router as progression_router
@@ -1109,6 +1166,9 @@ app.include_router(
     v2_settings_router, prefix="/api", tags=["V2 Admin: Settings"], dependencies=_G_ADMIN
 )
 app.include_router(
+    institution_settings_router, tags=["Institution settings"], dependencies=_G_ADMIN
+)
+app.include_router(
     v2_students_router, prefix="/api", tags=["V2 Admin: Students"], dependencies=_G_ADMIN
 )
 app.include_router(
@@ -1146,6 +1206,9 @@ app.include_router(
 app.include_router(
     admissions_router, dependencies=[*_G_ADMISSIONS, Depends(_gated_no_impersonation())]
 )
+# Public admissions portal: intentionally NO auth/module gates (unauthenticated
+# by design, rate-limited in the handlers, tenant resolved by slug).
+app.include_router(admissions_public_router)
 app.include_router(fees_router, dependencies=[*_G_FEES, Depends(_gated_no_impersonation())])
 app.include_router(exit_router, dependencies=_G_CORE)
 app.include_router(exams_router, dependencies=_G_EXAMS)
@@ -1220,9 +1283,6 @@ app.include_router(
 )
 app.include_router(
     calendar_actions_router, tags=["Admin: Calendar Actions"], dependencies=_G_ADMIN
-)
-app.include_router(
-    planning_grids_router, tags=["Admin: Planning Grids"], dependencies=_G_ADMIN
 )
 
 # Artifact engine — module gating is per-kind inside ArtifactService, not here.
@@ -1321,6 +1381,11 @@ async def update_slot_definitions(
             raise HTTPException(
                 status_code=400, detail=f"Slot at index {i} has invalid time format. Use HH:MM"
             )
+        if slot.get("slot_type", "regular") not in ("regular", "lab", "break"):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Slot at index {i} has invalid slot_type; use regular, lab or break",
+            )
 
     updated_ids = await SlotDefinitionService.save_definitions(institution_id, new_slots)
     return {"message": "Slot definitions saved", "updated_slot_ids": updated_ids}
@@ -1349,6 +1414,10 @@ async def create_slot_definition(
             raise ValueError
     except (ValueError, AttributeError):
         raise HTTPException(status_code=400, detail="Invalid time format. Use HH:MM")
+    if body.get("slot_type", "regular") not in ("regular", "lab", "break"):
+        raise HTTPException(
+            status_code=400, detail="Invalid slot_type; use regular, lab or break"
+        )
 
     # Add to existing definitions
     existing = await SlotDefinitionService.get_definitions(institution_id)

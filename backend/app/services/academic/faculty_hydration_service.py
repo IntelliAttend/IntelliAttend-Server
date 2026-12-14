@@ -115,7 +115,7 @@ class FacultyHydrationService:
 
     @staticmethod
     async def _get_profile(faculty_id: str) -> dict[str, Any]:
-        async with session_maker() as session:
+        async with session_maker()() as session:
             stmt = (
                 scope_select(select(User, FacultyProfile, Department), User)
                 .outerjoin(FacultyProfile, User.id == FacultyProfile.user_id)
@@ -144,7 +144,7 @@ class FacultyHydrationService:
 
     @staticmethod
     async def _get_cohorts(faculty_id: str) -> list[dict[str, Any]]:
-        async with session_maker() as session:
+        async with session_maker()() as session:
             stmt = (
                 scope_select(
                     select(
@@ -198,7 +198,7 @@ class FacultyHydrationService:
         if slot_definitions:
             break_slots = [s for s in slot_definitions.get("slots", []) if s.get("is_break")]
 
-        async with session_maker() as session:
+        async with session_maker()() as session:
             stmt = (
                 scope_select(
                     select(
@@ -311,7 +311,7 @@ class FacultyHydrationService:
             return {}
 
         rosters: dict[str, list[dict[str, Any]]] = {}
-        async with session_maker() as session:
+        async with session_maker()() as session:
             pairs = [(c["section_id"], c["course_code"]) for c in cohorts]
             cohort_keys = [f"{s}_{c}" for s, c in pairs]
 
@@ -372,7 +372,7 @@ class FacultyHydrationService:
         from app.models.syllabus import SyllabusUnit, TopicCompletion
 
         topics_map: dict[str, list[dict[str, Any]]] = {}
-        async with session_maker() as session:
+        async with session_maker()() as session:
             course_codes = list({c["course_code"] for c in cohorts})
             if not course_codes:
                 return {}
@@ -454,7 +454,7 @@ class FacultyHydrationService:
         from app.models.attendance_session import AttendanceSummary
 
         stats_map: dict[str, dict[str, Any]] = {}
-        async with session_maker() as session:
+        async with session_maker()() as session:
             for roster_key, students in rosters.items():
                 if not students:
                     continue

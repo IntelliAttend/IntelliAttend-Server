@@ -37,10 +37,17 @@ from app.core.workflow import (
     WorkflowError,
     WorkflowNotFoundError,
 )
+from app.services.roll_number_service import (
+    RollSectionNotFoundError,
+)
+from app.services.roll_number_service import (
+    suggest as _suggest_roll,
+)
 from app.services.system.document_series_service import (
     DocumentSeriesError,
     DocumentSeriesService,
     SeriesInactiveError,
+    SeriesLockedError,
     SeriesNotFoundError,
 )
 
@@ -63,6 +70,7 @@ class WorkflowActRequest(BaseModel):
     action: str = Field(..., min_length=2, max_length=40)
     comment: str | None = Field(None, max_length=2000)
     context_patch: dict | None = None
+    fee_structure_id: str | None = Field(None, max_length=60)
 
 
 class SeriesRequest(BaseModel):
@@ -72,6 +80,15 @@ class SeriesRequest(BaseModel):
     prefix: str = Field("", max_length=20)
     suffix: str = Field("", max_length=20)
     padding: int = Field(6, ge=1, le=12)
+
+
+class SeriesConfigureRequest(BaseModel):
+    scope_chain: str = Field("default", max_length=120)
+    fiscal_key: str = Field("", max_length=20)
+    prefix: str | None = Field(None, max_length=20)
+    suffix: str | None = Field(None, max_length=20)
+    padding: int | None = Field(None, ge=1, le=12)
+    next_value: int | None = Field(None, ge=1)
 
 
 class NumberRequest(BaseModel):
@@ -148,6 +165,7 @@ async def act_on_workflow(
             actor_capabilities=ctx.permissions,
             comment=body.comment,
             context_patch=body.context_patch,
+            fee_structure_id=body.fee_structure_id,
         )
     except WorkflowNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
@@ -318,3 +336,54 @@ async def read_series(
                 status_code=status.HTTP_404_NOT_FOUND, detail="No such series"
             )
         return state
+
+
+@documents_router.post("/series/{series_key}/configure")
+async def configure_series(
+    series_key: str,
+    body: SeriesConfigureRequest,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.WORKFLOW_ADMIN])),
+):
+    """Administer a numbering series: format + starting number.
+
+    Format locks once the series has issued a number; the next number may
+    only be raised (legacy-register continuation). See
+    DocumentSeriesService.configure_series for the guarded rules.
+    """
+    factory = get_session_factory()
+    async with factory() as session:
+        try:
+            state = await DocumentSeriesService.configure_series(
+                session,
+                series_key=series_key,
+                scope_chain=body.scope_chain,
+                fiscal_key=body.fiscal_key,
+                prefix=body.prefix,
+                suffix=body.suffix,
+                padding=body.padding,
+                next_value=body.next_value,
+            )
+        except SeriesLockedError as exc:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+        except DocumentSeriesError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        await session.commit()
+        return state
+
+
+@documents_router.get("/roll/suggest")
+async def suggest_roll(
+    section_id: str = Query(..., min_length=1, max_length=50),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.WORKFLOW_VIEW])),
+):
+    """Propose the next roll number for a section — read-only, human confirms.
+
+    The section id is resolved tenant-scoped in the service; a section from
+    another institution is indistinguishable from a missing one here.
+    """
+    factory = get_session_factory()
+    async with factory() as session:
+        try:
+            return await _suggest_roll(session, section_id)
+        except RollSectionNotFoundError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc

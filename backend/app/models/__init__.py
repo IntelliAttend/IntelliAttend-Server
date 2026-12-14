@@ -11,6 +11,7 @@ from app.models.attendance_session import (
 )
 from app.models.authority_document import AuthorityDocument
 from app.models.base import Base
+from app.models.board_command import BoardCommand
 from app.models.board_config import BoardConfig
 from app.models.board_drift_log import BoardDriftLog
 from app.models.board_heartbeat import BoardHeartbeat
@@ -23,7 +24,15 @@ from app.models.checklist import (
     ChecklistItem,
     ChecklistTemplate,
 )
-from app.models.department import Course, Department, Device, Program, Room, Section
+from app.models.department import (
+    Course,
+    CourseOffering,
+    Department,
+    Device,
+    Program,
+    Room,
+    Section,
+)
 from app.models.device_token import DeviceToken
 from app.models.discipline import (
     DisciplineCategory,
@@ -79,6 +88,7 @@ from app.models.idcard_platform import (
     IdcardWorkflowPreset,
 )
 from app.models.idcard_user_access import IdcardInstitutionAdmin, IdcardUserCapability
+from app.models.firmware_release import FirmwareRelease
 from app.models.idempotency import IdempotencyKey
 from app.models.institution import Institution
 from app.models.institution_client import InstitutionClient
@@ -116,6 +126,7 @@ from app.models.notification_preference import NotificationPreference
 from app.models.office_use import StudentOfficeFlag, StudentOfficeUse
 from app.models.org_structure import RoleBundle, ScopeAssignment, ScopeNode
 from app.models.period_grid import Period, PeriodGrid, TimePattern
+from app.models.phone_otp import PhoneOtpChallenge
 from app.models.plan_definition import PlanDefinition
 from app.models.platform_admin import PlatformAdmin
 from app.models.platform_audit import PlatformAuditEvent
@@ -159,6 +170,8 @@ from app.models.syllabus import (
 )
 from app.models.tenant_api_token import TenantApiToken
 from app.models.tenant_audit import TenantAuditEvent
+from app.models.tenant_handover import TenantHandover
+from app.models.tenant_onboarding_record import TenantOnboardingRecord
 from app.models.tenant_setup_draft import TenantSetupDraft
 from app.models.timetable_version import TimetableEntry, TimetableEntryOverride, TimetableVersion
 from app.models.transport import BusBoarding, BusDevice, BusPosition, BusTrip
@@ -215,6 +228,7 @@ __all__ = [
     "FeeStructure",
     "FeeStructureLine",
     "Admission",
+    "PhoneOtpChallenge",
     "AdmissionContact",
     "StudentAddress",
     "StudentAdditionalInfo",
@@ -259,6 +273,8 @@ __all__ = [
     "ScopeAssignment",
     "ModuleSeat",
     "TenantAuditEvent",
+    "TenantHandover",
+    "TenantOnboardingRecord",
     "TenantSetupDraft",
     "ScopeNode",
     "PlanDefinition",

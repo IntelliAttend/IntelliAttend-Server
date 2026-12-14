@@ -42,7 +42,13 @@ from app.core.tenancy.repository import scope_select
 
 logger = logging.getLogger(__name__)
 
-security_scheme = HTTPBearer()
+# auto_error=False: the admin SPA authenticates with the httpOnly
+# `ia_session` cookie (set by POST /auth/session) and only falls back to a
+# Bearer header when it has one in memory. Mobile/API clients keep using
+# Bearer exactly as before.
+security_scheme = HTTPBearer(auto_error=False)
+
+SESSION_COOKIE = "ia_session"
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -306,9 +312,27 @@ def authorize(
 
     async def dependency(
         request: Request,
-        credentials: HTTPAuthorizationCredentials = Security(security_scheme),
+        credentials: HTTPAuthorizationCredentials | None = Security(security_scheme),
     ) -> AuthContext:
-        token = credentials.credentials
+        token = credentials.credentials if credentials else ""
+        via_cookie = False
+        if not token:
+            token = request.cookies.get(SESSION_COOKIE, "")
+            via_cookie = bool(token)
+        if not token:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Not authenticated",
+            )
+        if via_cookie and request.method not in ("GET", "HEAD", "OPTIONS"):
+            # CSRF guard for cookie auth: a cross-site simple request cannot
+            # set custom headers, so requiring one proves same-origin intent.
+            # The SPA's apiClient sends X-IA-Session on every request.
+            if request.headers.get("x-ia-session") != "1":
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail={"error_code": "CSRF_HEADER_REQUIRED"},
+                )
 
         # API tokens are actors too: a scoped, revocable identity issued by the
         # super admin for integrations. They never touch Firebase.
@@ -372,9 +396,13 @@ def authorize(
             # dev fallback exists precisely because the local placeholder
             # service account cannot issue the claim (or an MFA claim), so it
             # must not be held to the production MFA requirement.
+            # The enroll endpoint itself must stay reachable, or a
+            # non-enrolled operator can never enroll (deadlock).
+            is_enroll_path = request.url.path == "/api/v1/platform/me/mfa/enroll"
             if (
                 from_claim
                 and settings.PLATFORM_REQUIRE_MFA
+                and not is_enroll_path
                 and not bool(getattr(operator, "mfa_enrolled", False))
             ):
                 raise HTTPException(

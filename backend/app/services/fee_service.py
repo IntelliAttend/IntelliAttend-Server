@@ -23,11 +23,12 @@ import logging
 from datetime import UTC, date, datetime
 from typing import Any
 
-from sqlalchemy import case, func, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_session_factory
 from app.core.outbox import Outbox
+from app.core.settings import get_setting
 from app.core.tenancy.audit import record_tenant_audit
 from app.core.tenancy.repository import guard_fetch_or_none, scope_select, stamp_instance
 from app.core.workflow import WorkflowEngine
@@ -48,6 +49,8 @@ from app.services.system.document_series_service import DocumentSeriesService
 logger = logging.getLogger(__name__)
 
 RECEIPT_SERIES = "fee_receipt"
+CREDIT_KINDS = frozenset({"credit", "waiver", "concession"})
+DEBIT_KINDS = frozenset({"debit", "advance"})
 REFUND_WORKFLOW = "fee.refund"
 
 
@@ -181,11 +184,101 @@ class FeeService:
         return {"id": head.id, "code": head.code, "name": head.name, "firm": firm_code}
 
     @staticmethod
+    async def update_firm(
+        *, code: str, name: str | None, description: str | None,
+        session: AsyncSession | None = None,
+    ) -> dict[str, Any]:
+        async def _run(s: AsyncSession) -> dict[str, Any]:
+            firm = (
+                await s.execute(scope_select(select(FeeFirm).where(FeeFirm.code == code), FeeFirm))
+            ).scalar_one_or_none()
+            if firm is None:
+                raise FeeNotFoundError(f"No fee firm {code!r}")
+            if name is not None and name.strip():
+                firm.name = name.strip()
+            if description is not None:
+                firm.description = description
+            await s.flush()
+            return {"id": firm.id, "code": firm.code, "name": firm.name, "is_active": firm.is_active}
+
+        if session is not None:
+            return await _run(session)
+        factory = get_session_factory()
+        async with factory() as own:
+            out = await _run(own)
+            await own.commit()
+            return out
+
+    @staticmethod
+    async def deactivate_head(*, code: str, session: AsyncSession | None = None) -> dict[str, Any]:
+        from app.models.fee import FeeStructureLine
+
+        async def _run(s: AsyncSession) -> dict[str, Any]:
+            head = (
+                await s.execute(scope_select(select(FeeHead).where(FeeHead.code == code), FeeHead))
+            ).scalar_one_or_none()
+            if head is None:
+                raise FeeNotFoundError(f"No fee head {code!r}")
+            # Soft-deactivate only. An active structure line still references
+            # the head, so it must not silently vanish from agreed amounts.
+            in_use = (
+                await s.execute(
+                    scope_select(
+                        select(FeeStructureLine.id).where(FeeStructureLine.head_id == head.id),
+                        FeeStructureLine,
+                    ).limit(1)
+                )
+            ).scalar_one_or_none()
+            if in_use is not None:
+                raise FeeStateError("Fee head is referenced by a fee structure; revise the structure first")
+            head.is_active = False
+            await s.flush()
+            return {"id": head.id, "code": head.code, "is_active": head.is_active}
+
+        if session is not None:
+            return await _run(session)
+        factory = get_session_factory()
+        async with factory() as own:
+            out = await _run(own)
+            await own.commit()
+            return out
+
+    @staticmethod
+    async def deactivate_firm(*, code: str, session: AsyncSession | None = None) -> dict[str, Any]:
+        async def _run(s: AsyncSession) -> dict[str, Any]:
+            firm = (
+                await s.execute(scope_select(select(FeeFirm).where(FeeFirm.code == code), FeeFirm))
+            ).scalar_one_or_none()
+            if firm is None:
+                raise FeeNotFoundError(f"No fee firm {code!r}")
+            active_heads = (
+                await s.execute(
+                    scope_select(
+                        select(FeeHead.id).where(FeeHead.firm_id == firm.id, FeeHead.is_active.is_(True)),
+                        FeeHead,
+                    ).limit(1)
+                )
+            ).scalar_one_or_none()
+            if active_heads is not None:
+                raise FeeStateError("Fee firm still has active heads; deactivate them first")
+            firm.is_active = False
+            await s.flush()
+            return {"id": firm.id, "code": firm.code, "is_active": firm.is_active}
+
+        if session is not None:
+            return await _run(session)
+        factory = get_session_factory()
+        async with factory() as own:
+            out = await _run(own)
+            await own.commit()
+            return out
+
+    @staticmethod
     async def list_structures(
         session: AsyncSession,
     ) -> list[dict[str, Any]]:
-        """Every fee structure, with its total."""
-        from app.models.fee import FeeStructureLine
+        """Every fee structure, with its total and version metadata."""
+        from app.models.fee import FeeHead, FeeStructureLine
 
         structures = list(
             (
@@ -199,6 +292,16 @@ class FeeService:
             .scalars()
             .all()
         )
+        heads = list(
+            (
+                await session.execute(
+                    scope_select(select(FeeHead), FeeHead)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        head_names = {h.id: h.name for h in heads}
         out: list[dict[str, Any]] = []
         for structure in structures:
             lines = list(
@@ -222,35 +325,50 @@ class FeeService:
                     "name": structure.name,
                     "programme_id": structure.programme_id,
                     "campus_id": structure.campus_id,
+                    "service": structure.service,
                     "academic_year": structure.academic_year,
+                    "version": getattr(structure, "version", None),
+                    "effective_from": (
+                        structure.effective_from.isoformat() if getattr(structure, "effective_from", None) else None
+                    ),
+                    "effective_to": (
+                        structure.effective_to.isoformat() if getattr(structure, "effective_to", None) else None
+                    ),
+                    "superseded_by_id": getattr(structure, "superseded_by_id", None),
+                    "currency_code": (
+                        lines[0].currency_code if lines and getattr(lines[0], "currency_code", None) else "INR"
+                    ),
                     "total": _round(sum(float(line.amount or 0) for line in lines)),
+                    "subtotal": _round(
+                        sum(float(line.amount or 0) for line in lines if float(line.amount or 0) > 0)
+                    ),
+                    "discount_total": _round(
+                        sum(float(line.amount or 0) for line in lines if float(line.amount or 0) < 0)
+                    ),
                     "line_count": len(lines),
+                    "lines": [
+                        {
+                            "head_id": line.head_id,
+                            "head_name": head_names.get(line.head_id),
+                            "amount": _round(float(line.amount or 0)),
+                        }
+                        for line in lines
+                    ],
                 }
             )
         return out
 
     @staticmethod
     async def list_catalogue(
-        session: AsyncSession,
+        session: AsyncSession, *, include_inactive: bool = False,
     ) -> dict[str, list[dict[str, Any]]]:
-        firms = list(
-            (
-                await session.execute(
-                    scope_select(select(FeeFirm).where(FeeFirm.is_active.is_(True)), FeeFirm)
-                )
-            )
-            .scalars()
-            .all()
-        )
-        heads = list(
-            (
-                await session.execute(
-                    scope_select(select(FeeHead).where(FeeHead.is_active.is_(True)), FeeHead)
-                )
-            )
-            .scalars()
-            .all()
-        )
+        firm_stmt = scope_select(select(FeeFirm), FeeFirm)
+        head_stmt = scope_select(select(FeeHead), FeeHead)
+        if not include_inactive:
+            firm_stmt = firm_stmt.where(FeeFirm.is_active.is_(True))
+            head_stmt = head_stmt.where(FeeHead.is_active.is_(True))
+        firms = list((await session.execute(firm_stmt)).scalars().all())
+        heads = list((await session.execute(head_stmt)).scalars().all())
         by_firm: dict[str, list[dict[str, Any]]] = {}
         for h in heads:
             by_firm.setdefault(h.firm_id, []).append(
@@ -260,6 +378,7 @@ class FeeService:
                     "name": h.name,
                     "recurrence": h.recurrence,
                     "is_mandatory": h.is_mandatory,
+                    "is_active": h.is_active,
                 }
             )
         return {
@@ -269,6 +388,7 @@ class FeeService:
                     "code": f.code,
                     "name": f.name,
                     "description": f.description,
+                    "is_active": f.is_active,
                     "heads": by_firm.get(f.id, []),
                 }
                 for f in firms
@@ -421,6 +541,7 @@ class FeeService:
         lines: list[dict[str, Any]],
         programme_id: str | None = None,
         campus_id: str | None = None,
+        service: str | None = None,
         academic_year: str | None = None,
         session: AsyncSession | None = None,
     ) -> dict[str, Any]:
@@ -433,6 +554,7 @@ class FeeService:
                 lines=lines,
                 programme_id=programme_id,
                 campus_id=campus_id,
+                service=service,
                 academic_year=academic_year,
             )
         factory = get_session_factory()
@@ -444,6 +566,7 @@ class FeeService:
                 lines=lines,
                 programme_id=programme_id,
                 campus_id=campus_id,
+                service=service,
                 academic_year=academic_year,
             )
             await own.commit()
@@ -458,6 +581,7 @@ class FeeService:
         lines: list[dict[str, Any]],
         programme_id: str | None,
         campus_id: str | None,
+        service: str | None,
         academic_year: str | None,
     ) -> dict[str, Any]:
         if not lines:
@@ -469,12 +593,20 @@ class FeeService:
         ).scalar_one_or_none()
         if existing is not None:
             raise FeeStateError(f"A fee structure with code {code!r} already exists")
+        if service:
+            enabled = await get_setting("admission_services", session=session) or []
+            if service not in enabled:
+                raise FeeError(
+                    f"Service {service!r} is not enabled by this institution. "
+                    f"Enabled services: {', '.join(enabled) or 'none'}"
+                )
 
         structure = FeeStructure(
             code=code,
             name=name,
             programme_id=programme_id,
             campus_id=campus_id,
+            service=service,
             academic_year=academic_year,
             is_active=True,
         )
@@ -497,6 +629,12 @@ class FeeService:
             stamp_instance(line)
             session.add(line)
             total += amount
+
+        if total < 0:
+            raise FeeError(
+                "Fee structure total cannot be negative; discount lines "
+                "must not exceed the charges"
+            )
 
         await session.flush()
         return {
@@ -561,7 +699,10 @@ class FeeService:
             await session.execute(
                 scope_select(
                     select(FeeStructure).where(
-                        FeeStructure.code == structure_code,
+                        or_(
+                            FeeStructure.code == structure_code,
+                            FeeStructure.id == structure_code,
+                        ),
                         FeeStructure.is_active.is_(True),
                     ),
                     FeeStructure,
@@ -668,6 +809,35 @@ class FeeService:
             "agreed_total": agreement.agreed_total,
             "lines": len(template_lines),
         }
+
+    @staticmethod
+    async def _allocate_receipt_no(
+        session: AsyncSession, *, scope: str, prefix: str
+    ) -> str:
+        """Issue a receipt number that is free in this institution.
+
+        The series may be per-campus, but the receipt number is unique per
+        tenant. Skip a value already issued under a different scope instead
+        of failing the unique constraint.
+        """
+        for _ in range(50):
+            candidate = await DocumentSeriesService.next_number(
+                series_key=RECEIPT_SERIES,
+                scope_chain=scope,
+                prefix=prefix,
+                session=session,
+            )
+            existing = (
+                await session.execute(
+                    scope_select(
+                        select(FeeReceipt.id).where(FeeReceipt.number == candidate),
+                        FeeReceipt,
+                    )
+                )
+            ).scalars().first()
+            if existing is None:
+                return candidate
+        raise FeeError("Could not allocate a unique receipt number. Please retry.")
 
     # ------------------------------------------------------------------
     # collection
@@ -803,11 +973,8 @@ class FeeService:
         )
         prefix = str(await get_setting("receipt_number_prefix", session=session) or "RCPT")
 
-        number = await DocumentSeriesService.next_number(
-            series_key=RECEIPT_SERIES,
-            scope_chain=scope,
-            prefix=prefix,
-            session=session,
+        number = await FeeService._allocate_receipt_no(
+            session, scope=scope, prefix=prefix
         )
 
         receipt = FeeReceipt(
@@ -954,8 +1121,8 @@ class FeeService:
         session: AsyncSession | None = None,
     ) -> dict[str, Any]:
         """Record a waiver or other non-payment correction."""
-        if kind not in ("credit", "debit"):
-            raise FeeError("Adjustment kind must be 'credit' or 'debit'")
+        if kind not in ("credit", "debit", "waiver", "concession", "advance"):
+            raise FeeError("Adjustment kind must be credit/debit/waiver/concession/advance")
         if session is not None:
             return await FeeService._adjust_in(
                 session,
@@ -1416,7 +1583,7 @@ class FeeService:
         unallocated_credit = 0.0
         unallocated_debit = 0.0
         for adj in adjustments:
-            if adj.kind == "credit":
+            if adj.kind in CREDIT_KINDS:
                 if adj.head_id:
                     credit_by_head[adj.head_id] = _round(
                         credit_by_head.get(adj.head_id, 0) + float(adj.amount or 0)
@@ -1473,8 +1640,8 @@ class FeeService:
 
         total_agreed = _round(sum(agreed_by_head.values()))
         total_paid = _round(sum(float(r.amount or 0) for r in receipts))
-        total_credit = _round(sum(float(a.amount or 0) for a in adjustments if a.kind == "credit"))
-        total_debit = _round(sum(float(a.amount or 0) for a in adjustments if a.kind == "debit"))
+        total_credit = _round(sum(float(a.amount or 0) for a in adjustments if a.kind in CREDIT_KINDS))
+        total_debit = _round(sum(float(a.amount or 0) for a in adjustments if a.kind in DEBIT_KINDS))
         total_refunded = _round(sum(float(rf.amount or 0) for rf in paid_refunds))
         total_due = _round(total_agreed - total_paid - total_credit + total_debit + total_refunded)
 
@@ -1487,6 +1654,7 @@ class FeeService:
                     "academic_year": a.academic_year,
                     "agreed_total": a.agreed_total,
                     "agreed_at": a.agreed_at.isoformat() if a.agreed_at else None,
+                    "currency_code": a.currency_code,
                 }
                 for a in agreements
             ],
@@ -1576,6 +1744,7 @@ class FeeService:
                 "sequence": r.sequence,
                 "due_date": r.due_date.isoformat() if r.due_date else None,
                 "amount": r.amount,
+                "currency_code": r.currency_code,
             }
             for r in rows
         ]
@@ -1597,6 +1766,7 @@ class FeeService:
             "id": r.id, "number": r.number, "student_id": r.student_id, "amount": r.amount,
             "mode": r.mode, "reference": r.reference, "received_at": r.received_at.isoformat() if r.received_at else None,
             "period_label": r.period_label, "academic_year": r.academic_year, "remarks": r.remarks, "cancelled_at": r.cancelled_at.isoformat() if r.cancelled_at else None,
+            "currency_code": r.currency_code,
         } for r in rows]
 
     @staticmethod
@@ -1611,6 +1781,7 @@ class FeeService:
             "receipt_id": r.receipt_id, "workflow_instance_id": r.workflow_instance_id,
             "requested_at": r.requested_at.isoformat() if r.requested_at else None,
             "paid_at": r.paid_at.isoformat() if r.paid_at else None,
+            "currency_code": r.currency_code,
         } for r in rows]
 
     @staticmethod
@@ -1634,6 +1805,7 @@ class FeeService:
             "status": FeeService._adjustment_status(r),
             "approved_by": r.approved_by, "approved_at": r.approved_at.isoformat() if r.approved_at else None,
             "created_at": r.created_at.isoformat() if r.created_at else None, "academic_year": r.academic_year,
+            "currency_code": r.currency_code,
         } for r in rows]
 
     @staticmethod
@@ -1679,6 +1851,7 @@ class FeeService:
             "period_label": r.period_label, "academic_year": r.academic_year, "remarks": r.remarks,
             "cancelled_at": r.cancelled_at.isoformat() if r.cancelled_at else None,
             "head_id": r.head_id, "agreement_id": r.agreement_id, "received_from": r.received_from,
+            "currency_code": r.currency_code,
             "print_url": f"/api/v1/fees/receipts/{r.id}/print",
         }
 
@@ -1879,8 +2052,8 @@ class FeeService:
                     select(
                         FeeAdjustment.student_id,
                         FeeAdjustment.academic_year,
-                        func.coalesce(func.sum(case((FeeAdjustment.kind == "credit", FeeAdjustment.amount), else_=0)), 0),
-                        func.coalesce(func.sum(case((FeeAdjustment.kind == "debit", FeeAdjustment.amount), else_=0)), 0),
+                        func.coalesce(func.sum(case((FeeAdjustment.kind.in_(tuple(CREDIT_KINDS)), FeeAdjustment.amount), else_=0)), 0),
+                        func.coalesce(func.sum(case((FeeAdjustment.kind.in_(tuple(DEBIT_KINDS)), FeeAdjustment.amount), else_=0)), 0),
                     )
                     .where(FeeAdjustment.student_id.in_(student_ids))
                     .group_by(FeeAdjustment.student_id, FeeAdjustment.academic_year),
@@ -1958,7 +2131,7 @@ class FeeService:
         for sid in student_ids:
             try:
                 res = await FeeService.apply_structure(session, student_id=sid, structure_code=structure_code, academic_year=academic_year)
-                applied.append({"student_id": sid, "agreement_id": res.get("agreement_id")})
+                applied.append({"student_id": sid, "agreement_id": res.get("agreement_id") or res.get("id")})
             except Exception as e:
                 skipped.append({"student_id": sid, "error": str(e)})
         return {"applied": len(applied), "skipped": len(skipped), "items": applied[:50], "errors": skipped[:50]}

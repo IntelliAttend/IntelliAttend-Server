@@ -406,13 +406,69 @@ class AdmissionCreate(BaseModel):
 
     # placement
     programme_id: str | None = Field(None, max_length=20)
-    campus_id: str | None = Field(None, max_length=20)
+    # Campuses use composite ids ("<institution>:<code>", up to the
+    # String(50) column) — the old 20-char cap rejected real campus ids.
+    campus_id: str | None = Field(None, max_length=50)
     section_id: str | None = Field(None, max_length=50)
+    class_level: str | None = Field(None, max_length=60, description="Institution-defined class level from the program's class_levels")
     batch_year: int | None = None
     academic_year: str | None = Field(None, max_length=7, description="YYYY-YY")
     batch_id: int | None = Field(None, description="admission_batches.id")
     admission_type: str | None = Field(None, max_length=30)
+    quota: str | None = Field(None, max_length=30, description="Institution-configured reservation/category basis")
+    term_id: str | None = Field(None, max_length=40, description="academic_terms.id for the intended term")
+    fee_structure_id: str | None = Field(
+        None, max_length=40, description="Preferred fee structure chosen in the wizard; agreement still happens via agree_fee."
+    )
     attachment_ids: list[str] = Field(default_factory=list)
+
+
+class PublicAdmissionApply(BaseModel):
+    """Unauthenticated online application (public portal)."""
+
+    student_name: str = Field(..., min_length=1, max_length=150)
+    dob: date | None = None
+    gender: str | None = Field(None, max_length=10)
+    address: str | None = None
+    city: str | None = Field(None, max_length=80)
+    state_name: str | None = Field(None, max_length=80)
+    pincode: str | None = Field(None, max_length=12)
+    previous_school: str | None = Field(None, max_length=200)
+    previous_class: str | None = Field(None, max_length=60)
+    previous_percentage: float | None = None
+    guardian_name: str | None = Field(None, max_length=150)
+    guardian_relation: str | None = Field(None, max_length=30)
+    guardian_phone: str | None = Field(None, max_length=20)
+    guardian_email: str | None = Field(None, max_length=255)
+    programme_id: str | None = Field(None, max_length=20)
+    section_id: str | None = Field(None, max_length=50)
+    class_level: str | None = Field(None, max_length=60)
+    academic_year: str | None = Field(None, max_length=7)
+    admission_type: str | None = Field(None, max_length=30)
+    quota: str | None = Field(None, max_length=30)
+    term_id: str | None = Field(None, max_length=40)
+    category: str | None = Field(None, max_length=20, description="Admission service enabled by the institution")
+    campus_id: str | None = Field(None, max_length=50)
+    remarks: str | None = None
+
+
+class DocumentVerifyRequest(BaseModel):
+    verified: bool
+
+
+class AttestRequest(BaseModel):
+    """Mark an onboarding tab as attested-none (truthfully empty)."""
+
+    tab: str = Field(..., min_length=3, max_length=30, description="medical | siblings | notes | family_photos")
+
+
+class GuardianOtpSendRequest(BaseModel):
+    phone: str = Field(..., min_length=7, max_length=20)
+
+
+class GuardianOtpVerifyRequest(BaseModel):
+    phone: str = Field(..., min_length=7, max_length=20)
+    code: str = Field(..., min_length=4, max_length=10)
 
 
 class AdmissionAct(BaseModel):
@@ -467,6 +523,7 @@ class AdmissionOut(BaseModel):
     programme_id: str | None = None
     campus_id: str | None = None
     section_id: str | None = None
+    class_level: str | None = None
     roll_number: str | None = None
     fee_structure_id: str | None = None
     student_id: str | None = None

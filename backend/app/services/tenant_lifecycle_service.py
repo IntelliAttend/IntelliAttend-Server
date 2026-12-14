@@ -572,6 +572,17 @@ async def set_archetype(
         raise LifecycleServiceError(
             f"{archetype!r} is not an archetype. Known: {', '.join(ARCHETYPES)}."
         )
+    from app.core.institution_identity import (
+        IdentityMismatchError,
+        assert_identity_agreement,
+    )
+
+    try:
+        await assert_identity_agreement(
+            session, institution_id, archetype=archetype
+        )
+    except IdentityMismatchError as exc:
+        raise LifecycleServiceError(str(exc)) from exc
     await _load(session, institution_id)
 
     # The platform operator is not the tenant, but this write IS tenant

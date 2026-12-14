@@ -34,8 +34,12 @@ class Artifact(Base):
     size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     security_status: Mapped[str] = mapped_column(String(32), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_utcnow)
+    expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utcnow
+    )
 
     __table_args__ = (
         Index("ix_artifacts_entity", "institution_id", "entity_type", "entity_id"),

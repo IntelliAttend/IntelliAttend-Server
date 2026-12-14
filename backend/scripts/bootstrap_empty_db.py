@@ -61,6 +61,24 @@ def main() -> None:
                     print(f"{db_name} already bootstrapped; skipping")
                     return
             cur.execute(SNAPSHOT.read_text(encoding="utf-8"))
+            # The stamped snapshot skips migration 0066, which is where the
+            # blanket runtime grants normally happen. Apply them here when the
+            # app role exists so a fresh local stack is usable without manual SQL.
+            cur.execute("SELECT 1 FROM pg_roles WHERE rolname = 'intelliattend_app'")
+            if cur.fetchone() is not None:
+                cur.execute("GRANT USAGE ON SCHEMA public TO intelliattend_app")
+                cur.execute(
+                    "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public "
+                    "TO intelliattend_app"
+                )
+                cur.execute(
+                    "GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO intelliattend_app"
+                )
+                cur.execute(
+                    "ALTER DEFAULT PRIVILEGES IN SCHEMA public "
+                    "GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO intelliattend_app"
+                )
+                print("granted intelliattend_app privileges")
     print(f"schema snapshot loaded into {db_name}")
 
     env = dict(os.environ)
@@ -75,6 +93,16 @@ def main() -> None:
             cwd=BACKEND, env=env, check=True,
         )
     print("alembic at head")
+    # Stamping at head means data migrations never replay on a fresh database.
+    # Workflow definitions/transitions are required reference data (admission
+    # creation starts an `admission.approval` instance), not demo seed, so
+    # provision them explicitly. Idempotent — also covered for upgraded
+    # databases by migration j3d4e5f6a7b8.
+    subprocess.run(
+        [sys.executable, "-m", "scripts.seed_workflows"],
+        cwd=BACKEND, env=env, check=True,
+    )
+    print("workflow definitions seeded")
 
 
 if __name__ == "__main__":

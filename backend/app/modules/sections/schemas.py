@@ -2,14 +2,21 @@ from pydantic import BaseModel, Field
 
 
 class CreateSectionRequest(BaseModel):
+    term_id: str | None = None
+    batch_id: int | None = None
     name: str = Field(..., min_length=1, max_length=100)
+    # Institution-defined class level, never an intake batch year.
+    class_level: str | None = Field(None, max_length=60)
     program_id: str | None = None
     academic_year: str = Field(..., min_length=4, max_length=9)
     semester: str = Field(..., min_length=1, max_length=20)
 
 
 class UpdateSectionRequest(BaseModel):
+    term_id: str | None = None
+    batch_id: int | None = None
     name: str | None = Field(None, min_length=1, max_length=100)
+    class_level: str | None = Field(None, max_length=60)
     program_id: str | None = None
     academic_year: str | None = Field(None, min_length=4, max_length=9)
     semester: str | None = Field(None, min_length=1, max_length=20)
@@ -18,7 +25,10 @@ class UpdateSectionRequest(BaseModel):
 class SectionResponse(BaseModel):
     id: str
     name: str
+    class_level: str | None = None
     program_id: str | None = None
+    term_id: str | None = None
+    batch_id: int | None = None
     academic_year: str
     semester: str
     student_count: int = 0

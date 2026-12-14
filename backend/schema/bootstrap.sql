@@ -106,31 +106,37 @@ BEGIN
         TRUNCATE attendance_summary;
         INSERT INTO attendance_summary
             (student_id, course_code, section_id, total_sessions, attended_sessions,
-             attendance_percentage, academic_year, semester)
+             attendance_percentage, academic_year, semester, institution_id)
         SELECT
             r.student_id, s.course_code, s.section_id,
             COUNT(*) AS total_sessions,
             COUNT(*) FILTER (WHERE r.status = 'present') AS attended_sessions,
             ROUND(100.0 * COUNT(*) FILTER (WHERE r.status = 'present') / NULLIF(COUNT(*), 0), 2),
-            '2025-2026', 'Fall'
+            COALESCE(s.academic_year, '2026-27'),
+            COALESCE(s.semester, 'I-Sem'),
+            s.institution_id
         FROM attendance_records r
         JOIN attendance_sessions s ON s.id = r.session_id
-        GROUP BY r.student_id, s.course_code, s.section_id;
+        GROUP BY r.student_id, s.course_code, s.section_id,
+                 s.academic_year, s.semester, s.institution_id;
     ELSE
         -- Single student refresh
         DELETE FROM attendance_summary WHERE student_id = p_student_id;
         INSERT INTO attendance_summary
             (student_id, course_code, section_id, total_sessions, attended_sessions,
-             attendance_percentage, academic_year, semester)
+             attendance_percentage, academic_year, semester, institution_id)
         SELECT
             r.student_id, s.course_code, s.section_id,
             COUNT(*), COUNT(*) FILTER (WHERE r.status = 'present'),
             ROUND(100.0 * COUNT(*) FILTER (WHERE r.status = 'present') / NULLIF(COUNT(*), 0), 2),
-            '2025-2026', 'Fall'
+            COALESCE(s.academic_year, '2026-27'),
+            COALESCE(s.semester, 'I-Sem'),
+            s.institution_id
         FROM attendance_records r
         JOIN attendance_sessions s ON s.id = r.session_id
         WHERE r.student_id = p_student_id
-        GROUP BY r.student_id, s.course_code, s.section_id;
+        GROUP BY r.student_id, s.course_code, s.section_id,
+                 s.academic_year, s.semester, s.institution_id;
     END IF;
 END;
 $$;
@@ -304,7 +310,8 @@ CREATE TABLE public.sections (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     institution_id character varying(20) NOT NULL,
     term_id character varying(64),
-    batch_id integer
+    batch_id integer,
+    capacity integer
 );
 
 ALTER TABLE ONLY public.sections FORCE ROW LEVEL SECURITY;
@@ -1079,7 +1086,7 @@ ALTER SEQUENCE public.authority_documents_id_seq OWNED BY public.authority_docum
 CREATE TABLE public.board_configs (
     id integer NOT NULL,
     board_id character varying(128),
-    institution_id character varying(20) NOT NULL,
+    institution_id character varying(20),
     config_version integer DEFAULT 1 NOT NULL,
     flags json,
     ui_overrides json,
@@ -3982,7 +3989,9 @@ CREATE TABLE public.student_documents (
     signature_thumb_taken boolean DEFAULT false NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    deleted_at timestamp with time zone
+    deleted_at timestamp with time zone,
+    verified_at timestamp with time zone,
+    verified_by character varying(128)
 );
 
 ALTER TABLE ONLY public.student_documents FORCE ROW LEVEL SECURITY;
@@ -15665,6 +15674,445 @@ ALTER TABLE public.whatsapp_group_mappings ENABLE ROW LEVEL SECURITY;
 --
 
 ALTER TABLE public.workflow_instances ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: timetable_versions; Type: TABLE; Schema: public; Owner: -
+--
+-- Kept in sync with Alembic revision b7e3f1a94c20. Guarded so this snapshot
+-- can be applied to an already-partially-upgraded database.
+--
+
+CREATE TABLE IF NOT EXISTS public.timetable_versions (
+    id character varying(64) NOT NULL,
+    institution_id character varying(20) NOT NULL,
+    section_id character varying(50) NOT NULL,
+    term_id character varying(64),
+    grid_id character varying(64),
+    status character varying(20) DEFAULT 'draft'::character varying NOT NULL,
+    version_no integer DEFAULT 1 NOT NULL,
+    effective_from date,
+    source_version_id character varying(64),
+    created_by character varying(128),
+    published_by character varying(128),
+    published_at timestamp with time zone,
+    notes text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT pk_timetable_versions PRIMARY KEY (id),
+    CONSTRAINT uq_timetable_versions_section_term_version UNIQUE (section_id, term_id, version_no),
+    CONSTRAINT ck_timetable_versions_status CHECK (status IN ('draft', 'published', 'retired')),
+    CONSTRAINT fk_timetable_versions_institution FOREIGN KEY (institution_id) REFERENCES public.institutions (id) ON DELETE CASCADE,
+    CONSTRAINT fk_timetable_versions_section FOREIGN KEY (section_id) REFERENCES public.sections (id) ON DELETE CASCADE,
+    CONSTRAINT fk_timetable_versions_term FOREIGN KEY (term_id) REFERENCES public.academic_terms (id) ON DELETE SET NULL,
+    CONSTRAINT fk_timetable_versions_grid FOREIGN KEY (grid_id) REFERENCES public.period_grids (id) ON DELETE SET NULL,
+    CONSTRAINT fk_timetable_versions_source FOREIGN KEY (source_version_id) REFERENCES public.timetable_versions (id) ON DELETE SET NULL,
+    CONSTRAINT fk_timetable_versions_created_by FOREIGN KEY (created_by) REFERENCES public.users (id) ON DELETE SET NULL,
+    CONSTRAINT fk_timetable_versions_published_by FOREIGN KEY (published_by) REFERENCES public.users (id) ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS ix_timetable_versions_section ON public.timetable_versions (section_id, status);
+CREATE INDEX IF NOT EXISTS ix_timetable_versions_institution ON public.timetable_versions (institution_id);
+
+ALTER TABLE public.timetable_versions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.timetable_versions FORCE ROW LEVEL SECURITY;
+
+DO $policy$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_policy
+        WHERE polrelid = 'public.timetable_versions'::regclass AND polname = 'tenant_isolation'
+    ) THEN
+        CREATE POLICY tenant_isolation ON public.timetable_versions USING (
+            (current_setting('app.current_platform', true) = 'true')
+            OR (institution_id::text = current_setting('app.current_institution_id', true))
+        );
+    END IF;
+END
+$policy$;
+
+DO $grant$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'intelliattend_app') THEN
+        GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.timetable_versions TO intelliattend_app;
+    END IF;
+END
+$grant$;
+
+ALTER TABLE public.calendar_declarations
+    ADD COLUMN IF NOT EXISTS timetable_version_id character varying(64);
+CREATE INDEX IF NOT EXISTS ix_calendar_declarations_timetable_version
+    ON public.calendar_declarations (timetable_version_id);
+
+DO $fk$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'fk_calendar_declarations_timetable_version'
+    ) THEN
+        ALTER TABLE public.calendar_declarations
+            ADD CONSTRAINT fk_calendar_declarations_timetable_version
+            FOREIGN KEY (timetable_version_id)
+            REFERENCES public.timetable_versions (id) ON DELETE SET NULL;
+    END IF;
+END
+$fk$;
+
+
+-- Five-Gate Onboarding: append-only gate records and one-time handover records
+-- (revision c4d8e9f1a2b3). Scoped to the two new tables and their guardrails.
+
+-- Name: prevent_onboarding_mutation(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.prevent_onboarding_mutation() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    RAISE EXCEPTION 'ONBOARDING_ROW_IMMUTABLE'
+        USING ERRCODE = 'integrity_constraint_violation';
+END;
+$$;
+
+CREATE TABLE IF NOT EXISTS public.tenant_onboarding_records (
+    id character varying(40) NOT NULL,
+    institution_id character varying(20) NOT NULL,
+    version integer DEFAULT 1 NOT NULL,
+    supersedes_id character varying(40),
+    payload_json jsonb NOT NULL,
+    payload_sha256 character varying(64) NOT NULL,
+    attestation_json jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT ck_tenant_onboarding_record_version CHECK (version >= 1),
+    CONSTRAINT ck_tenant_onboarding_record_sha256 CHECK (length(payload_sha256) = 64),
+    CONSTRAINT uq_tenant_onboarding_record_institution_version UNIQUE (institution_id, version),
+    CONSTRAINT pk_tenant_onboarding_records PRIMARY KEY (id),
+    CONSTRAINT fk_tenant_onboarding_record_institution FOREIGN KEY (institution_id)
+        REFERENCES public.institutions (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_tenant_onboarding_record_supersedes FOREIGN KEY (supersedes_id)
+        REFERENCES public.tenant_onboarding_records (id) ON DELETE RESTRICT
+);
+
+CREATE INDEX IF NOT EXISTS ix_tenant_onboarding_record_institution
+    ON public.tenant_onboarding_records USING btree (institution_id);
+CREATE INDEX IF NOT EXISTS ix_tenant_onboarding_record_supersedes
+    ON public.tenant_onboarding_records USING btree (supersedes_id);
+
+ALTER TABLE public.tenant_onboarding_records ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.tenant_onboarding_records FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE IF NOT EXISTS public.tenant_handovers (
+    id character varying(40) NOT NULL,
+    institution_id character varying(20) NOT NULL,
+    operator_user_id character varying(128) NOT NULL,
+    firebase_uid character varying(128) NOT NULL,
+    operator_email character varying(255) NOT NULL,
+    onboarding_record_id character varying(40) NOT NULL,
+    payload_sha256_ref character varying(64) NOT NULL,
+    handed_over_by character varying(128) NOT NULL,
+    delivered_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT ck_tenant_handover_sha256 CHECK (length(payload_sha256_ref) = 64),
+    CONSTRAINT uq_tenant_handover_institution UNIQUE (institution_id),
+    CONSTRAINT pk_tenant_handovers PRIMARY KEY (id),
+    CONSTRAINT fk_tenant_handover_institution FOREIGN KEY (institution_id)
+        REFERENCES public.institutions (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_tenant_handover_onboarding_record FOREIGN KEY (onboarding_record_id)
+        REFERENCES public.tenant_onboarding_records (id) ON DELETE RESTRICT
+);
+
+CREATE INDEX IF NOT EXISTS ix_tenant_handover_onboarding_record
+    ON public.tenant_handovers USING btree (onboarding_record_id);
+
+ALTER TABLE public.tenant_handovers ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.tenant_handovers FORCE ROW LEVEL SECURITY;
+
+DO $policy$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_policy
+        WHERE polrelid = 'public.tenant_onboarding_records'::regclass
+          AND polname = 'tenant_isolation'
+    ) THEN
+        CREATE POLICY tenant_isolation ON public.tenant_onboarding_records
+            FOR SELECT USING (
+                (current_setting('app.current_platform', true) = 'true')
+                OR (institution_id::text = current_setting('app.current_institution_id', true))
+            );
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_policy
+        WHERE polrelid = 'public.tenant_onboarding_records'::regclass
+          AND polname = 'platform_admin_insert'
+    ) THEN
+        CREATE POLICY platform_admin_insert ON public.tenant_onboarding_records
+            FOR INSERT WITH CHECK (current_setting('app.current_platform', true) = 'true');
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_policy
+        WHERE polrelid = 'public.tenant_handovers'::regclass
+          AND polname = 'tenant_isolation'
+    ) THEN
+        CREATE POLICY tenant_isolation ON public.tenant_handovers
+            FOR SELECT USING (
+                (current_setting('app.current_platform', true) = 'true')
+                OR (institution_id::text = current_setting('app.current_institution_id', true))
+            );
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_policy
+        WHERE polrelid = 'public.tenant_handovers'::regclass
+          AND polname = 'platform_admin_insert'
+    ) THEN
+        CREATE POLICY platform_admin_insert ON public.tenant_handovers
+            FOR INSERT WITH CHECK (current_setting('app.current_platform', true) = 'true');
+    END IF;
+END
+$policy$;
+
+DO $trg$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_trigger
+        WHERE tgrelid = 'public.tenant_onboarding_records'::regclass
+          AND tgname = 'trg_tenant_onboarding_record_immutable'
+    ) THEN
+        CREATE TRIGGER trg_tenant_onboarding_record_immutable
+            BEFORE UPDATE OR DELETE ON public.tenant_onboarding_records
+            FOR EACH ROW EXECUTE FUNCTION public.prevent_onboarding_mutation();
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_trigger
+        WHERE tgrelid = 'public.tenant_handovers'::regclass
+          AND tgname = 'trg_tenant_handover_immutable'
+    ) THEN
+        CREATE TRIGGER trg_tenant_handover_immutable
+            BEFORE UPDATE OR DELETE ON public.tenant_handovers
+            FOR EACH ROW EXECUTE FUNCTION public.prevent_onboarding_mutation();
+    END IF;
+END
+$trg$;
+
+DO $grant$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'intelliattend_app') THEN
+        GRANT SELECT, INSERT ON TABLE public.tenant_onboarding_records TO intelliattend_app;
+        GRANT SELECT, INSERT ON TABLE public.tenant_handovers TO intelliattend_app;
+        REVOKE UPDATE, DELETE ON TABLE public.tenant_onboarding_records FROM intelliattend_app;
+        REVOKE UPDATE, DELETE ON TABLE public.tenant_handovers FROM intelliattend_app;
+    END IF;
+END
+$grant$;
+
+
+-- Artifact ledger and usage counters (migration 0092 parity: TIMESTAMPTZ,
+-- indexes, RLS policy and guarded grants).
+
+CREATE TABLE IF NOT EXISTS public.artifacts (
+    id character varying(36) NOT NULL,
+    institution_id character varying(20) NOT NULL,
+    owner_id character varying(128) NOT NULL,
+    entity_type character varying(48) NOT NULL,
+    entity_id character varying(36),
+    kind character varying(48) NOT NULL,
+    storage_path character varying(1024) NOT NULL,
+    sha256 character varying(64) NOT NULL,
+    mime character varying(128) NOT NULL,
+    size_bytes bigint DEFAULT 0 NOT NULL,
+    security_status character varying(32) NOT NULL,
+    is_active boolean DEFAULT true NOT NULL,
+    expires_at timestamp with time zone,
+    created_at timestamp with time zone NOT NULL,
+    CONSTRAINT artifacts_pkey PRIMARY KEY (id),
+    CONSTRAINT artifacts_storage_path_key UNIQUE (storage_path),
+    CONSTRAINT artifacts_institution_id_fkey FOREIGN KEY (institution_id)
+        REFERENCES public.institutions (id)
+);
+
+CREATE INDEX IF NOT EXISTS ix_artifacts_entity
+    ON public.artifacts USING btree (institution_id, entity_type, entity_id);
+CREATE INDEX IF NOT EXISTS ix_artifacts_kind
+    ON public.artifacts USING btree (institution_id, kind);
+CREATE INDEX IF NOT EXISTS ix_artifacts_sha256
+    ON public.artifacts USING btree (sha256);
+CREATE INDEX IF NOT EXISTS ix_artifacts_institution_id
+    ON public.artifacts USING btree (institution_id);
+CREATE INDEX IF NOT EXISTS ix_artifacts_owner_id
+    ON public.artifacts USING btree (owner_id);
+
+CREATE TABLE IF NOT EXISTS public.artifact_usage (
+    institution_id character varying(20) NOT NULL,
+    user_id character varying(128) NOT NULL,
+    kind character varying(48) NOT NULL,
+    bytes bigint DEFAULT 0 NOT NULL,
+    count integer DEFAULT 0 NOT NULL,
+    CONSTRAINT artifact_usage_pkey PRIMARY KEY (institution_id, user_id, kind),
+    CONSTRAINT artifact_usage_institution_id_fkey FOREIGN KEY (institution_id)
+        REFERENCES public.institutions (id)
+);
+
+ALTER TABLE ONLY public.artifacts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ONLY public.artifacts FORCE ROW LEVEL SECURITY;
+ALTER TABLE ONLY public.artifact_usage ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ONLY public.artifact_usage FORCE ROW LEVEL SECURITY;
+
+DO $policy$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_policy
+        WHERE polrelid = 'public.artifacts'::regclass AND polname = 'tenant_isolation'
+    ) THEN
+        CREATE POLICY tenant_isolation ON public.artifacts FOR ALL USING (
+            (current_setting('app.current_platform', true) = 'true')
+            OR (institution_id::text = current_setting('app.current_institution_id', true))
+        );
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_policy
+        WHERE polrelid = 'public.artifact_usage'::regclass AND polname = 'tenant_isolation'
+    ) THEN
+        CREATE POLICY tenant_isolation ON public.artifact_usage FOR ALL USING (
+            (current_setting('app.current_platform', true) = 'true')
+            OR (institution_id::text = current_setting('app.current_institution_id', true))
+        );
+    END IF;
+END
+$policy$;
+
+DO $grant$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'intelliattend_app') THEN
+        GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.artifacts TO intelliattend_app;
+        GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.artifact_usage TO intelliattend_app;
+    END IF;
+END
+$grant$;
+
+
+-- Persisted SmartBoard device commands (migration f8b9c0d1e2f3 parity:
+-- indexes, FORCE RLS, tenant_isolation policy and guarded grants).
+
+CREATE TABLE IF NOT EXISTS public.board_commands (
+    id character varying(36) NOT NULL,
+    institution_id character varying(20) NOT NULL,
+    board_profile_id bigint NOT NULL,
+    board_id character varying(128) NOT NULL,
+    command character varying(32) NOT NULL,
+    delay_seconds integer DEFAULT 60 NOT NULL,
+    reason text DEFAULT ''::text NOT NULL,
+    status character varying(20) DEFAULT 'pending'::character varying NOT NULL,
+    issued_by character varying(128) DEFAULT ''::character varying NOT NULL,
+    delivered_at timestamp with time zone,
+    ack_at timestamp with time zone,
+    created_at timestamp with time zone NOT NULL,
+    updated_at timestamp with time zone NOT NULL,
+    CONSTRAINT board_commands_pkey PRIMARY KEY (id),
+    CONSTRAINT board_commands_institution_id_fkey FOREIGN KEY (institution_id)
+        REFERENCES public.institutions (id) ON DELETE CASCADE,
+    CONSTRAINT board_commands_board_profile_id_fkey FOREIGN KEY (board_profile_id)
+        REFERENCES public.board_profiles (id) ON DELETE CASCADE,
+    CONSTRAINT ck_board_commands_command CHECK (
+        (command)::text = ANY (ARRAY[
+            'restart'::character varying, 'shutdown'::character varying,
+            'cancel_shutdown'::character varying]::text[])
+    ),
+    CONSTRAINT ck_board_commands_status CHECK (
+        (status)::text = ANY (ARRAY[
+            'pending'::character varying, 'delivered'::character varying,
+            'acknowledged'::character varying, 'failed'::character varying]::text[])
+    )
+);
+
+CREATE INDEX IF NOT EXISTS ix_board_commands_board_status
+    ON public.board_commands USING btree (board_id, status);
+CREATE INDEX IF NOT EXISTS ix_board_commands_institution_created
+    ON public.board_commands USING btree (institution_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS ix_board_commands_profile_created
+    ON public.board_commands USING btree (board_profile_id, created_at DESC);
+
+ALTER TABLE ONLY public.board_commands ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ONLY public.board_commands FORCE ROW LEVEL SECURITY;
+
+DO $policy$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_policy
+        WHERE polrelid = 'public.board_commands'::regclass AND polname = 'tenant_isolation'
+    ) THEN
+        CREATE POLICY tenant_isolation ON public.board_commands FOR ALL USING (
+            (current_setting('app.current_platform', true) = 'true')
+            OR (institution_id::text = current_setting('app.current_institution_id', true))
+        );
+    END IF;
+END
+$policy$;
+
+DO $grant$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'intelliattend_app') THEN
+        GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.board_commands TO intelliattend_app;
+    END IF;
+END
+$grant$;
+
+
+-- Firmware release control records (migration f9c0d1e2f3a4 parity:
+-- platform-only RLS, guarded grants).
+
+CREATE TABLE IF NOT EXISTS public.firmware_releases (
+    id character varying(36) NOT NULL,
+    version character varying(32) NOT NULL,
+    flutter_version character varying(32) DEFAULT ''::character varying NOT NULL,
+    filename character varying(255) NOT NULL,
+    sha256 character varying(64) NOT NULL,
+    release_notes text DEFAULT ''::text NOT NULL,
+    force boolean DEFAULT true NOT NULL,
+    rollout_percentage integer DEFAULT 0 NOT NULL,
+    status character varying(20) DEFAULT 'staged'::character varying NOT NULL,
+    created_by character varying(128) DEFAULT ''::character varying NOT NULL,
+    activated_at timestamp with time zone,
+    created_at timestamp with time zone NOT NULL,
+    updated_at timestamp with time zone NOT NULL,
+    CONSTRAINT firmware_releases_pkey PRIMARY KEY (id),
+    CONSTRAINT firmware_releases_version_key UNIQUE (version),
+    CONSTRAINT ck_firmware_releases_status CHECK (
+        (status)::text = ANY (ARRAY[
+            'staged'::character varying, 'active'::character varying,
+            'superseded'::character varying, 'rolled_back'::character varying]::text[])
+    ),
+    CONSTRAINT ck_firmware_releases_rollout CHECK (
+        rollout_percentage >= 0 AND rollout_percentage <= 100
+    )
+);
+
+CREATE INDEX IF NOT EXISTS ix_firmware_releases_status_created
+    ON public.firmware_releases USING btree (status, created_at DESC);
+
+ALTER TABLE ONLY public.firmware_releases ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ONLY public.firmware_releases FORCE ROW LEVEL SECURITY;
+
+DO $policy$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_policy
+        WHERE polrelid = 'public.firmware_releases'::regclass AND polname = 'platform_only'
+    ) THEN
+        CREATE POLICY platform_only ON public.firmware_releases FOR ALL USING (
+            current_setting('app.current_platform', true) = 'true'
+        );
+    END IF;
+END
+$policy$;
+
+DO $grant$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'intelliattend_app') THEN
+        GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.firmware_releases TO intelliattend_app;
+    END IF;
+END
+$grant$;
 
 --
 -- PostgreSQL database dump complete

@@ -785,6 +785,61 @@ async def test_setup_publish_writes_authoritative_tables(db_session):
     assert cap is not None and cap.allowed is False
 
 
+async def test_setup_publish_disables_existing_modules_in_sync(db_session):
+    """Regression: publishing a draft whose module list omits pre-existing
+    enabled modules must disable them with access_mode synced, not flip
+    enabled alone (ck_institution_modules_enabled_sync 500 on staging)."""
+    from app.models.institution_module import InstitutionModule
+    from app.modules.platform import setup_service as setup
+
+    inst = await _institution(db_session, "publish-disable-tenant")
+    for code in ("admin_console", "attendance_core"):
+        db_session.add(InstitutionModule(
+            institution_id=inst, module_code=code, enabled=True,
+            access_mode="active", plan_code="campus_core",
+        ))
+    await db_session.flush()
+
+    saved = await setup.save_draft(
+        db_session, institution_id=inst, mode="subscription",
+        config={"modules": []},
+        actor_id="operator", actor_email=None,
+    )
+    out = await setup.publish(
+        db_session, draft_id=saved["draft_id"], reason="test",
+        actor_id="operator", actor_email=None,
+    )
+    assert out["published"] is True
+    rows = (await db_session.execute(
+        select(InstitutionModule).where(InstitutionModule.institution_id == inst)
+    )).scalars().all()
+    assert rows
+    for row in rows:
+        assert row.enabled is False
+        assert row.access_mode == "disabled"
+        assert row.disabled_at is not None
+
+
+async def test_audit_csv_export_carries_full_trail(db_session):
+    """Exports must not inherit the screen's 500-row cap (audit G-22)."""
+    from app.modules.platform import service
+
+    await _institution(db_session, "export-tenant")
+    for action, tenant in (("TENANT_CREATED", "export-tenant"), ("PLATFORM_MFA_ENROLLED", None)):
+        await service.record_audit(
+            db_session, actor_id="operator", actor_email="op@x.edu",
+            institution_id=tenant, action=action, detail={"k": "v"},
+        )
+    await db_session.flush()
+
+    full = await service.export_audit_csv(db_session)
+    assert "TENANT_CREATED" in full and "PLATFORM_MFA_ENROLLED" in full
+    assert full.splitlines()[0] == "id,created_at,action,actor,institution_id,detail"
+
+    scoped = await service.export_audit_csv(db_session, institution_id="export-tenant")
+    assert "TENANT_CREATED" in scoped and "PLATFORM_MFA_ENROLLED" not in scoped
+
+
 async def test_operator_revoke_invalidates_tokens(db_session):
     from app.modules.platform import setup_service as setup
 
@@ -804,6 +859,10 @@ def test_setup_routes_are_mounted():
     for path in (
         "/api/v1/platform/setup/drafts", "/api/v1/platform/setup/preview",
         "/api/v1/platform/setup/publish", "/api/v1/platform/setup/operators",
+        "/api/v1/platform/setup/gates/validate",
+        "/api/v1/platform/setup/onboarding/publish",
+        "/api/v1/platform/setup/assets",
+        "/api/v1/platform/setup/handover",
     ):
         assert path in router
 
@@ -1075,6 +1134,22 @@ def test_groups_and_tokens_routes_are_mounted():
         assert fragment in router
 
 
+def test_mfa_enroll_path_is_exempt_from_mfa_gate():
+    base = Path(__file__).resolve().parents[2]
+    auth = (base / "app" / "core" / "authorization.py").read_text(encoding="utf-8")
+    assert '"/api/v1/platform/me/mfa/enroll"' in auth
+    assert "is_enroll_path" in auth
+
+
+def test_mfa_enroll_writes_platform_audit():
+    base = Path(__file__).resolve().parents[2]
+    router = (base / "app" / "modules" / "platform" / "router.py").read_text(encoding="utf-8")
+    start = router.index('"/api/v1/platform/me/mfa/enroll"')
+    handler = router[start:start + 1500]
+    assert "PLATFORM_MFA_ENROLLED" in handler
+    assert "record_audit" in handler
+
+
 def test_production_hardening_flags_exist():
     base = Path(__file__).resolve().parents[2]
     config = (base / "app" / "core" / "config.py").read_text(encoding="utf-8")
@@ -1083,6 +1158,23 @@ def test_production_hardening_flags_exist():
     assert "PLATFORM_REQUIRE_MFA" in config
     assert "MFA_REQUIRED" in auth
     assert "PLATFORM_READ" in main_py
+    # Read-audit must stay restricted to sensitive paths (audit trail reads
+    # and single-tenant detail), never the polled list/dashboard endpoints.
+    assert "_platform_read_is_sensitive" in main_py
+
+
+def test_http_only_cookie_session_wiring():
+    """Cookie auth must exist, be httpOnly, and be CSRF-guarded."""
+    base = Path(__file__).resolve().parents[2]
+    authz = (base / "app" / "core" / "authorization.py").read_text(encoding="utf-8")
+    auth = (base / "app" / "api" / "v1" / "auth.py").read_text(encoding="utf-8")
+    main_py = (base / "main.py").read_text(encoding="utf-8")
+    assert 'SESSION_COOKIE = "ia_session"' in authz
+    assert "auto_error=False" in authz
+    assert "CSRF_HEADER_REQUIRED" in authz
+    assert "httponly=True" in auth
+    assert '"/session"' in auth
+    assert "X-IA-Session" in main_py
 
 
 async def test_host_resolution_rejects_unregistered_domain(db_session, monkeypatch):

@@ -8,6 +8,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from app.core.config import settings
+from app.services.onboarding.gate_validator import OnboardingGatesPayload
 
 
 class DashboardResponse(BaseModel):
@@ -48,6 +49,33 @@ class CreateInstitutionRequest(BaseModel):
     timezone: str = settings.TIMEZONE
     plan: str = "campus_core"
     reason: str = _REASON
+
+
+class AssignBoardRoomRequest(BaseModel):
+    room_id: str | None = None  # null unassigns the board
+
+
+class SetBoardStatusRequest(BaseModel):
+    status: str = Field(pattern=r"^(active|deactivated)$")
+
+
+class IssueBoardCommandRequest(BaseModel):
+    command: str = Field(pattern=r"^(restart|shutdown|cancel_shutdown)$")
+    delay_seconds: int = 60
+    reason: str = ""
+
+
+class FirmwareRolloutRequest(BaseModel):
+    rollout_percentage: int = Field(ge=0, le=100)
+
+
+class AutomationEnabledRequest(BaseModel):
+    enabled: bool
+
+
+class AutomationTestRequest(BaseModel):
+    kind: str = Field(pattern=r"^(calendar_action|media_push)$")
+    item_id: str
 
 
 class SetModuleRequest(BaseModel):
@@ -215,6 +243,31 @@ class ProvisionOperatorRequest(BaseModel):
     name: str
     email: str | None = None
     responsibilities: list[dict[str, Any]] = []
+
+
+class ValidateGatesRequest(BaseModel):
+    gates: OnboardingGatesPayload
+    archetype: str
+    state: str
+    mode: str = "new"
+    prior_locked_sha256: str | None = None
+
+
+class PublishOnboardingRequest(BaseModel):
+    institution_id: str
+    gates: OnboardingGatesPayload
+    archetype: str
+    state: str
+    mode: str = "new"
+    prior_locked_sha256: str | None = None
+    reason: str
+
+
+class HandoverRequest(BaseModel):
+    institution_id: str
+    operator_name: str
+    operator_email: str | None = None
+    reason: str | None = None
 
 
 class OperatorActionRequest(BaseModel):

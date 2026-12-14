@@ -31,6 +31,7 @@ wants the raw integer as well.
 from __future__ import annotations
 
 import logging
+import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -56,8 +57,79 @@ class SeriesInactiveError(DocumentSeriesError):
     """The series exists but is switched off."""
 
 
-def render(prefix: str, value: int, padding: int, suffix: str) -> str:
-    return f"{prefix}{str(value).zfill(padding)}{suffix}"
+class SeriesLockedError(DocumentSeriesError):
+    """The series format is sealed because numbers have been issued."""
+
+
+# School-facing numbers are reported to UDISE+ SDMS, whose Admission Number
+# field allows at most 25 chars of [A-Za-z0-9/-]. Enforced at configure time
+# so an admin can never mint a number the government upload would reject.
+_SCHOOL_NUMBER_SERIES = {"application", "admission"}
+_FORMAT_TOKEN_RE = re.compile(r"\{([A-Z]+)\}")
+_ALLOWED_FORMAT_TOKENS = {"FY", "YYYY", "YY", "CAMPUS"}
+
+
+def _expand_tokens(text: str, *, fiscal_key: str, scope_chain: str) -> str:
+    """Expand {FY}/{YYYY}/{YY}/{CAMPUS} tokens in a format part."""
+    campus = scope_chain.split(":", 1)[1] if scope_chain.startswith("campus:") else ""
+    year4 = fiscal_key[:4] if fiscal_key[:4].isdigit() else ""
+    return (
+        text.replace("{FY}", fiscal_key)
+        .replace("{YYYY}", year4)
+        .replace("{YY}", year4[2:] if len(year4) == 4 else "")
+        .replace("{CAMPUS}", campus)
+    )
+
+
+def render(
+    prefix: str,
+    value: int,
+    padding: int,
+    suffix: str,
+    *,
+    fiscal_key: str = "",
+    scope_chain: str = "",
+) -> str:
+    return (
+        f"{_expand_tokens(prefix, fiscal_key=fiscal_key, scope_chain=scope_chain)}"
+        f"{str(value).zfill(padding)}"
+        f"{_expand_tokens(suffix, fiscal_key=fiscal_key, scope_chain=scope_chain)}"
+    )
+
+
+def _validate_series_format(
+    series_key: str,
+    prefix: str,
+    suffix: str,
+    padding: int,
+    *,
+    fiscal_key: str,
+    scope_chain: str,
+    value: int,
+) -> None:
+    if not 1 <= padding <= 12:
+        raise DocumentSeriesError("Padding must be between 1 and 12")
+    for part in (prefix, suffix):
+        for token in _FORMAT_TOKEN_RE.findall(part):
+            if token not in _ALLOWED_FORMAT_TOKENS:
+                raise DocumentSeriesError(
+                    f"Unknown numbering token {{{token}}}; allowed tokens: CAMPUS, FY, YY, YYYY"
+                )
+    if series_key in _SCHOOL_NUMBER_SERIES:
+        sample = render(
+            prefix, value, padding, suffix,
+            fiscal_key=fiscal_key, scope_chain=scope_chain,
+        )
+        if len(sample) > 25:
+            raise DocumentSeriesError(
+                f"Rendered number {sample!r} exceeds 25 characters "
+                "(UDISE+ admission/application number limit)"
+            )
+        if not re.fullmatch(r"[A-Za-z0-9/-]*", sample):
+            raise DocumentSeriesError(
+                "School numbers may contain only letters, digits, '/' and '-' "
+                "(UDISE+ admission number format)"
+            )
 
 
 class DocumentSeriesService:
@@ -227,6 +299,18 @@ class DocumentSeriesService:
         if not row.is_active:
             raise SeriesInactiveError(f"Series {series_key!r} is inactive.")
 
+        # Format sealing: once any number has been issued, the stored format
+        # wins over caller-supplied defaults — issued numbers are permanent
+        # register entries, so the series must never silently reformat.
+        # Before first issue, caller format applies and is stored.
+        if not (row.last_issued_value or 0):
+            if prefix is not None:
+                row.prefix = prefix
+            if suffix is not None:
+                row.suffix = suffix
+            if padding is not None:
+                row.padding = padding
+
         value = row.next_value
         row.next_value = value + 1
         row.last_issued_value = value
@@ -236,10 +320,12 @@ class DocumentSeriesService:
         return {
             "value": value,
             "number": render(
-                prefix if prefix is not None else row.prefix,
+                row.prefix,
                 value,
-                padding if padding is not None else row.padding,
-                suffix if suffix is not None else row.suffix,
+                row.padding,
+                row.suffix,
+                fiscal_key=row.fiscal_key,
+                scope_chain=row.scope_chain,
             ),
             "series_key": row.series_key,
             "scope_chain": row.scope_chain,
@@ -287,6 +373,10 @@ class DocumentSeriesService:
         row = (await session.execute(stmt)).scalar_one_or_none()
         if row is None:
             return None
+        return DocumentSeriesService._state_of(row)
+
+    @staticmethod
+    def _state_of(row: DocumentSeries) -> dict[str, Any]:
         return {
             "series_key": row.series_key,
             "scope_chain": row.scope_chain,
@@ -298,13 +388,108 @@ class DocumentSeriesService:
             "last_issued_value": row.last_issued_value,
             "last_issued_at": row.last_issued_at,
             "is_active": row.is_active,
+            "preview_next": render(
+                row.prefix, row.next_value, row.padding, row.suffix,
+                fiscal_key=row.fiscal_key, scope_chain=row.scope_chain,
+            ),
+            "format_locked": (row.last_issued_value or 0) > 0,
         }
+
+    @staticmethod
+    async def configure_series(
+        session: AsyncSession,
+        *,
+        series_key: str,
+        scope_chain: str = "default",
+        fiscal_key: str = "",
+        prefix: str | None = None,
+        suffix: str | None = None,
+        padding: int | None = None,
+        next_value: int | None = None,
+    ) -> dict[str, Any]:
+        """Administer one series: format + starting number, professionally guarded.
+
+        Rules (the numbering standard schools migrate to):
+        * Format (prefix/suffix/padding) is editable only before the first
+          number is issued; afterwards it is sealed — issued numbers are
+          permanent register entries and stay cited on paper/TCs.
+        * The starting/next number continues an existing register from the
+          previous system (`next_value = last_legacy + 1`). Once issuing,
+          it may only be raised, and never below last issued + 1 — numbers
+          are never reused.
+        * Format tokens {FY} {YYYY} {YY} {CAMPUS} expand at render time.
+        * School-facing series validate against the UDISE+ field limits.
+        """
+        await DocumentSeriesService._ensure_in(
+            session,
+            series_key=series_key,
+            scope_chain=scope_chain,
+            fiscal_key=fiscal_key,
+            prefix=prefix or "",
+            suffix=suffix or "",
+            padding=padding or 6,
+        )
+        stmt = (
+            scope_select(
+                select(DocumentSeries).where(
+                    DocumentSeries.series_key == series_key,
+                    DocumentSeries.scope_chain == scope_chain,
+                    DocumentSeries.fiscal_key == fiscal_key,
+                ),
+                DocumentSeries,
+            )
+            .with_for_update()
+        )
+        row = (await session.execute(stmt)).scalar_one_or_none()
+        if row is None:  # pragma: no cover - _ensure_in just created it
+            raise SeriesNotFoundError(f"No series {series_key!r} to configure")
+
+        issued = row.last_issued_value or 0
+        locked = issued > 0
+        cand_prefix = row.prefix if prefix is None else prefix
+        cand_suffix = row.suffix if suffix is None else suffix
+        cand_padding = row.padding if padding is None else padding
+        cand_next = row.next_value if next_value is None else next_value
+
+        _validate_series_format(
+            series_key, cand_prefix, cand_suffix, cand_padding,
+            fiscal_key=row.fiscal_key, scope_chain=row.scope_chain, value=cand_next,
+        )
+
+        if locked and (
+            cand_prefix != row.prefix or cand_suffix != row.suffix or cand_padding != row.padding
+        ):
+            raise SeriesLockedError(
+                "Numbering format is locked once the series has issued numbers. "
+                "Set the format before first issue; the starting number can still be raised."
+            )
+
+        if next_value is not None:
+            if next_value < 1:
+                raise DocumentSeriesError("Next number must be at least 1")
+            if next_value < issued + 1:
+                raise DocumentSeriesError(
+                    f"Next number cannot go below last issued + 1 ({issued + 1}); "
+                    "issued numbers are never reused"
+                )
+            if locked and next_value < row.next_value:
+                raise DocumentSeriesError(
+                    "Next number can only be raised once the series has issued numbers"
+                )
+
+        row.prefix = cand_prefix
+        row.suffix = cand_suffix
+        row.padding = cand_padding
+        row.next_value = cand_next
+        await session.flush()
+        return DocumentSeriesService._state_of(row)
 
 
 __all__ = [
     "DocumentSeriesError",
     "DocumentSeriesService",
     "SeriesInactiveError",
+    "SeriesLockedError",
     "SeriesNotFoundError",
     "render",
 ]

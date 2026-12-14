@@ -91,6 +91,9 @@ async def apply_fee_structure(session: AsyncSession, event: DomainEventRecord) -
             return
 
         academic_year = getattr(adm, "academic_year", None) if adm is not None else None
+        if not academic_year and adm is not None and getattr(adm, "batch_year", None):
+            start = int(adm.batch_year)
+            academic_year = f"{start}-{str(start + 1)[-2:]}"
         try:
             result = await FeeService.apply_structure(
                 student_id=student_id,

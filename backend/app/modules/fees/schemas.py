@@ -2,12 +2,17 @@
 
 from datetime import date
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class FeeFirmCreate(BaseModel):
     code: str = Field(..., min_length=1, max_length=40)
     name: str = Field(..., min_length=1, max_length=120)
+    description: str | None = None
+
+
+class FeeFirmUpdate(BaseModel):
+    name: str | None = Field(None, min_length=1, max_length=120)
     description: str | None = None
 
 
@@ -21,7 +26,17 @@ class FeeHeadCreate(BaseModel):
 
 class FeeStructureLine(BaseModel):
     head_code: str = Field(..., min_length=1, max_length=40)
-    amount: float = Field(..., ge=0)
+    amount: float = Field(
+        ...,
+        description="Line amount; a negative amount is a discount line",
+    )
+
+
+def _structure_total_non_negative(lines: list[FeeStructureLine]) -> list[FeeStructureLine]:
+    total = sum(line.amount for line in lines)
+    if total < 0:
+        raise ValueError("Fee structure total cannot be negative; discount lines must not exceed the charges")
+    return lines
 
 
 class FeeStructureCreate(BaseModel):
@@ -30,13 +45,27 @@ class FeeStructureCreate(BaseModel):
     lines: list[FeeStructureLine] = Field(..., min_length=1)
     programme_id: str | None = Field(None, max_length=20)
     campus_id: str | None = Field(None, max_length=20)
+    service: str | None = Field(
+        None, max_length=20,
+        description="Admission service this structure belongs to; null = all services",
+    )
     academic_year: str | None = Field(None, max_length=9)
+
+    @field_validator("lines")
+    @classmethod
+    def _lines_total(cls, value: list[FeeStructureLine]) -> list[FeeStructureLine]:
+        return _structure_total_non_negative(value)
 
 
 class FeeStructureReviseRequest(BaseModel):
     lines: list[FeeStructureLine] = Field(..., min_length=1)
     name: str | None = Field(None, max_length=120)
     effective_from: date | None = None
+
+    @field_validator("lines")
+    @classmethod
+    def _lines_total(cls, value: list[FeeStructureLine]) -> list[FeeStructureLine]:
+        return _structure_total_non_negative(value)
 
 
 class FeeApplyRequest(BaseModel):
@@ -63,11 +92,19 @@ class FeeCollectRequest(BaseModel):
 class FeeAdjustRequest(BaseModel):
     student_id: str = Field(..., min_length=1, max_length=128)
     amount: float = Field(..., ge=0)
-    kind: str = Field("credit", description="credit | debit")
+    kind: str = Field("credit", description="credit | debit | waiver | concession | advance")
     head_id: str | None = Field(None, max_length=40)
     agreement_id: str | None = Field(None, max_length=40)
     academic_year: str | None = Field(None, max_length=7, description="YYYY-YY")
     reason: str | None = None
+
+    @field_validator("kind")
+    @classmethod
+    def allowed_kind(cls, value: str) -> str:
+        allowed = {"credit", "debit", "waiver", "concession", "advance"}
+        if value not in allowed:
+            raise ValueError(f"kind must be one of {sorted(allowed)}")
+        return value
 
 
 class FeeRolloverRequest(BaseModel):

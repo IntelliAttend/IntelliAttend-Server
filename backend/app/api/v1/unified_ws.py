@@ -227,29 +227,53 @@ async def unified_websocket(websocket: WebSocket):
             token, clock_skew_seconds=settings.FIREBASE_CLOCK_SKEW_SECONDS
         )
                 uid = decoded.get("uid", "")
-                user_repo = UserRepository()
-                with system_context("ws-auth"):
-                    user_doc = await user_repo.get_user_by_firebase_uid(uid)
-                if user_doc and getattr(user_doc, "institution_id", None):
+                if decoded.get("platform_admin"):
+                    # Platform operators have no `users` row (by design, I5);
+                    # resolve them from platform_admins like authorize() does
+                    # instead of rejecting every super-admin WS connection.
+                    from app.core.tenancy.platform_auth import resolve_platform_admin
+
+                    resolved = await resolve_platform_admin(uid)
+                    if resolved is None:
+                        await websocket.accept()
+                        await websocket.close(code=1008, reason="Platform admin not found")
+                        logger.warning("WS AUTH FAILED: platform admin not found uid=%s", uid)
+                        return
                     set_tenant_context(
                         TenantContext(
-                            tenant_id=user_doc.institution_id,
-                            user_id=getattr(user_doc, "id", "") or uid,
-                            role=getattr(user_doc, "role", "") or "",
+                            tenant_id="",
+                            user_id=uid,
+                            role="super_admin",
+                            status="platform",
                         )
                     )
-                if not user_doc:
-                    await websocket.accept()
-                    await websocket.close(code=1008, reason="User not found")
-                    logger.warning("WS AUTH FAILED: user not found uid=%s", uid)
-                    return
+                    role = "super_admin"
+                    user_id = uid
+                    section_id = ""
+                else:
+                    user_repo = UserRepository()
+                    with system_context("ws-auth"):
+                        user_doc = await user_repo.get_user_by_firebase_uid(uid)
+                    if user_doc and getattr(user_doc, "institution_id", None):
+                        set_tenant_context(
+                            TenantContext(
+                                tenant_id=user_doc.institution_id,
+                                user_id=getattr(user_doc, "id", "") or uid,
+                                role=getattr(user_doc, "role", "") or "",
+                            )
+                        )
+                    if not user_doc:
+                        await websocket.accept()
+                        await websocket.close(code=1008, reason="User not found")
+                        logger.warning("WS AUTH FAILED: user not found uid=%s", uid)
+                        return
 
-                role = user_doc.role or ""
-                user_id = user_doc.id or uid
-                section_id = getattr(user_doc, "section_id", "")
+                    role = user_doc.role or ""
+                    user_id = user_doc.id or uid
+                    section_id = getattr(user_doc, "section_id", "")
 
-                if role == "faculty":
-                    faculty_id = user_doc.id or uid
+                    if role == "faculty":
+                        faculty_id = user_doc.id or uid
 
                 if role == "student" and not section_id:
                     await websocket.accept()
@@ -371,6 +395,13 @@ async def unified_websocket(websocket: WebSocket):
                 logger.info("WS JOINED ROOM: board=%s room=board:%s (fallback)", user_id, user_id)
 
             await _send_board_sync(websocket, query_session_id)
+        else:
+            # Idle board (connected without a class session): still join its
+            # private room so board-targeted events (commands, notifications,
+            # update_available) reach it. Previously such boards joined no
+            # board room at all and every broadcast missed them.
+            manager.join_room(websocket, f"board:{user_id}")
+            logger.info("WS JOINED ROOM: board=%s room=board:%s (idle)", user_id, user_id)
 
     elif role in ("admin", "super_admin"):
         manager.join_global(websocket, "admin_heatmap")

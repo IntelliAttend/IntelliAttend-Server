@@ -15,7 +15,9 @@ class Department(Base):
     )
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     code: Mapped[str] = mapped_column(String(10), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(UTC))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
+    )
 
     institution = relationship("Institution", back_populates="departments")
     programs = relationship("Program", back_populates="department")
@@ -35,7 +37,9 @@ class Program(Base):
     name: Mapped[str] = mapped_column(String(150), nullable=False)
     code: Mapped[str] = mapped_column(String(20), nullable=True)
     duration_years: Mapped[int] = mapped_column(nullable=False, default=4)
-    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(UTC))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
+    )
 
     department = relationship("Department", back_populates="programs")
 
@@ -51,6 +55,12 @@ class Section(Base):
         String(20), ForeignKey("programs.id", ondelete="RESTRICT"), nullable=True
     )
     name: Mapped[str] = mapped_column(String(100), nullable=False)
+    # The institution's own class level (Class 10 / Inter I / 1st Year ...),
+    # chosen from tenant-owned class_levels. Distinct from the intake batch.
+    class_level: Mapped[str | None] = mapped_column(
+        String(60), nullable=True, index=True,
+        comment="Institution-defined class level / year of study, not a batch",
+    )
     # A2 (legacy): academic_year/semester are kept until the offering engine
     # (A8) exists, because enrolment still reads them. They are NOT the
     # authority for "which term is current" — term_id + academic_terms are.
@@ -66,8 +76,14 @@ class Section(Base):
     batch_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("admission_batches.id", ondelete="SET NULL"), nullable=True
     )
-    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(UTC))
-    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(UTC))
+    capacity: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
+    )
 
 
 class Course(Base):
@@ -95,6 +111,47 @@ class Course(Base):
     institution = relationship("Institution", back_populates="courses")
 
 
+class CourseOffering(Base):
+    """A subject as offered to a real programme/class level/term.
+
+    A Course is the subject catalogue entry; an offering says who it is taught
+    to. Without this row a timetable cannot know which subjects belong to a
+    class — a department alone is not an offering.
+    """
+
+    __tablename__ = "course_offerings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    course_code: Mapped[str] = mapped_column(
+        String(20), ForeignKey("courses.code", ondelete="CASCADE"), nullable=False, index=True
+    )
+    program_id: Mapped[str | None] = mapped_column(
+        String(20), ForeignKey("programs.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    class_level: Mapped[str | None] = mapped_column(String(60), nullable=True, index=True)
+    term_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("academic_terms.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    is_active: Mapped[bool] = mapped_column(nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
+    )
+
+    __table_args__ = (
+        Index(
+            "uq_course_offerings_scope",
+            "institution_id", "course_code", "program_id", "class_level", "term_id",
+            unique=True,
+        ),
+    )
+
+
 class Room(Base):
     __tablename__ = "rooms"
 
@@ -114,8 +171,12 @@ class Room(Base):
     geofence_radius: Mapped[int] = mapped_column(nullable=False, default=100)
     capacity: Mapped[int] = mapped_column(nullable=False, default=60)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
-    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(UTC))
-    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(UTC))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
+    )
 
     institution = relationship("Institution", back_populates="rooms")
     boards = relationship("BoardProfile", back_populates="room")

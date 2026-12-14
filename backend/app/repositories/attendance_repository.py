@@ -148,12 +148,20 @@ class AttendanceRepository(BaseRepository[AttendanceRecord]):
         """
         from datetime import datetime, timezone
 
+        from app.core.tenancy.context import get_required_tenant
+
+        # attendance_records.institution_id is NOT NULL in the hardened schema.
+        # Deriving it from the request's tenant keeps the row scoped and avoids
+        # a null-violation that was previously swallowed into failed_count.
+        institution_id = get_required_tenant().tenant_id
+
         async with self.session_factory() as session:
             now = datetime.now(UTC)
 
             stmt = (
                 pg_insert(AttendanceRecord)
                 .values(
+                    institution_id=institution_id,
                     session_id=session_id,
                     student_id=student_id,
                     status=status,
