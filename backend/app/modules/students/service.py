@@ -440,7 +440,18 @@ class StudentService:
         factory = get_session_factory()
         async with factory() as session:
             user = guard_fetch_or_none(await session.get(User, student_id))
-            if not user or user.role != "student":
+            if not user:
+                raise ValueError("STUDENT_NOT_FOUND")
+            # Tenancy-owned scope: a student is a user with a StudentProfile,
+            # regardless of the label the institution gave their role.
+            owns_profile = (
+                await session.execute(
+                    scope_select(select(StudentProfile.id), StudentProfile).where(
+                        StudentProfile.user_id == student_id
+                    )
+                )
+            ).first()
+            if owns_profile is None:
                 raise ValueError("STUDENT_NOT_FOUND")
 
             # Soft delete by marking inactive and recording deleted_at
@@ -476,9 +487,18 @@ class StudentService:
             user = guard_fetch_or_none(await session.get(User, user_id))
             if not user:
                 raise ValueError("USER_NOT_FOUND")
-            # STUDENT-004: this endpoint must never block/unblock a faculty or
-            # admin account by guessing a user id.
-            if user.role != "student":
+            # STUDENT-004: this endpoint is student-scoped by the presence of
+            # a StudentProfile (tenancy-owned), NOT by a hardcoded role string.
+            # Institutions define their own role names, and student/faculty may
+            # be the same person with a custom label.
+            owns_profile = (
+                await session.execute(
+                    scope_select(
+                        select(StudentProfile.id), StudentProfile
+                    ).where(StudentProfile.user_id == user_id)
+                )
+            ).first()
+            if owns_profile is None:
                 raise ValueError("NOT_A_STUDENT")
 
             # The caller's stale view must agree with the stored state.

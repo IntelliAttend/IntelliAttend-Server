@@ -30,6 +30,9 @@ class _Result:
     def scalar_one_or_none(self):
         return self.value
 
+    def first(self):
+        return (self.value,) if self.value else None
+
 
 class _Session:
     def __init__(self, user, profile=None):
