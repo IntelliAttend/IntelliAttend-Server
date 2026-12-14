@@ -72,6 +72,7 @@ sys.modules["firebase_admin._auth_utils"] = _fb._auth_utils
 
 
 import pytest
+import pytest_asyncio
 
 from app.core.observability.tracing import shutdown_observability
 
@@ -110,6 +111,46 @@ def pytest_collection_modifyitems(config, items):
     for item in items:
         if "integration" in item.keywords or "performance" in item.keywords:
             item.add_marker(skip_integration)
+
+
+@pytest_asyncio.fixture
+async def card_db():
+    """Hermetic in-memory database for the id-card / RFID domain tests.
+
+    A StaticPool keeps one connection alive for the whole test so every
+    session sees the same schema and rows. Tables are created from the ORM
+    metadata, which is the same source of truth the Alembic migration mirrors.
+    """
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from sqlalchemy.pool import StaticPool
+
+    import app.models  # noqa: F401 — register every model on Base.metadata
+    from app.models.base import Base
+
+    engine = create_async_engine(
+        "sqlite+aiosqlite:///:memory:",
+        poolclass=StaticPool,
+        connect_args={"check_same_thread": False},
+    )
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    async with factory() as session:
+        from app.models.user import User
+
+        # Generic tenant users for RFID assignment tests.
+        for person_id, role in (
+            ("s1", "student"), ("s2", "student"),
+            ("f1", "faculty"), ("f2", "faculty"),
+            ("w1", "watchman"),
+        ):
+            session.add(
+                User(id=person_id, institution_id="mrcet", email=f"rfid-{person_id}@test.local",
+                     role=role, name=person_id.upper(), auth_status="active", is_active=True)
+            )
+        await session.flush()
+        yield session
+    await engine.dispose()
 
 
 @pytest.fixture(scope="session", autouse=True)

@@ -88,6 +88,23 @@ from app.models.fee import (
     FeeStructureLine,
 )
 from app.models.firmware_release import FirmwareRelease
+from app.models.id_card import IdCardDomain, IdCardOrder, IdCardTemplate
+from app.models.idcard_platform import (
+    IdcardConfigurationAudit,
+    IdcardFeatureCatalog,
+    IdcardInstitutionAudit,
+    IdcardInstitutionFeature,
+    IdcardInstitutionSettings,
+    IdcardInstitutionTemplate,
+    IdcardPlatformAdminRole,
+    IdcardQrConfiguration,
+    IdcardRfidSettings,
+    IdcardTemplateBlueprint,
+    IdcardTemplateVersion,
+    IdcardWorkflowConfig,
+    IdcardWorkflowPreset,
+)
+from app.models.idcard_user_access import IdcardInstitutionAdmin, IdcardUserCapability
 from app.models.idempotency import IdempotencyKey
 from app.models.institution import Institution
 from app.models.institution_client import InstitutionClient
@@ -141,12 +158,23 @@ from app.models.report import (
     ReportTemplate,
 )
 from app.models.resource import Resource
+from app.models.rfid import (
+    RfidAccessPolicy,
+    RfidAssignment,
+    RfidCardEvent,
+    RfidPhysicalCard,
+    RfidReader,
+    RfidTapEvent,
+    RfidUidBlacklist,
+    RfidZone,
+)
 from app.models.role_capability import RoleCapability
 from app.models.role_capability_override import RoleCapabilityOverride
 from app.models.sibling import StudentSibling
 from app.models.slot_definition import SlotDefinition
 from app.models.student_note import StudentNote
 from app.models.student_profile import StudentProfile
+from app.models.support_session import PlatformSupportSession
 from app.models.syllabus import (
     CourseOutcome,
     LabExperiment,
@@ -278,6 +306,33 @@ __all__ = [
     "ScopeNode",
     "PlanDefinition",
     "RoleBundle",
+    "PlatformSupportSession",
+    "IdcardInstitutionAdmin",
+    "IdcardUserCapability",
+    "IdCardTemplate",
+    "IdCardOrder",
+    "IdCardDomain",
+    "IdcardPlatformAdminRole",
+    "IdcardConfigurationAudit",
+    "IdcardTemplateBlueprint",
+    "IdcardTemplateVersion",
+    "IdcardInstitutionTemplate",
+    "IdcardInstitutionSettings",
+    "IdcardRfidSettings",
+    "IdcardWorkflowConfig",
+    "IdcardInstitutionAudit",
+    "IdcardFeatureCatalog",
+    "IdcardInstitutionFeature",
+    "IdcardQrConfiguration",
+    "IdcardWorkflowPreset",
+    "RfidPhysicalCard",
+    "RfidAssignment",
+    "RfidUidBlacklist",
+    "RfidCardEvent",
+    "RfidZone",
+    "RfidReader",
+    "RfidAccessPolicy",
+    "RfidTapEvent",
     "RoleCapability",
     "RoleCapabilityOverride",
     "UserCapabilityOverride",

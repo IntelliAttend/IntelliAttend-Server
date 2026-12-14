@@ -33,8 +33,10 @@ from app.modules.platform.schemas import (
     ProvisionOperatorRequest,
     PublishOnboardingRequest,
     PublishSetupRequest,
+    RevokeClientRequest,
     RoleActionRequest,
     RoleCapabilitiesRequest,
+    RotateClientRequest,
     SaveGroupRequest,
     SavePlanRequest,
     SaveRoleBundleRequest,
@@ -44,6 +46,7 @@ from app.modules.platform.schemas import (
     SetCapabilityRequest,
     SetCapabilityTemplateRequest,
     SetClientRequest,
+    SetClientScopesRequest,
     SetDomainRequest,
     SetFunctionRequest,
     SetModuleRequest,
@@ -75,6 +78,18 @@ router.include_router(lifecycle_router)
 
 def _actor(ctx: AuthContext) -> tuple[str, str | None]:
     return ctx.user_id, getattr(ctx, "email", None)
+
+
+@router.get("/api/v1/platform/me")
+async def platform_me(ctx: AuthContext = Depends(authorize())):
+    """Identity projection for platform operators (the panel needs the role)."""
+    service.require_super_admin(ctx)
+    return {
+        "role": "super_admin",
+        "user_id": ctx.user_id,
+        "email": getattr(ctx, "email", None),
+        "name": getattr(ctx, "name", None),
+    }
 
 
 @router.post("/api/v1/platform/me/mfa/enroll")
@@ -322,7 +337,53 @@ async def set_client(institution_id: str, body: SetClientRequest, ctx: AuthConte
     async with factory() as session:
         return await service.set_client(
             session, institution_id=institution_id, client_code=body.client_code,
-            enabled=body.enabled, priority=body.priority, actor_id=actor_id, actor_email=actor_email,
+            enabled=body.enabled, priority=body.priority, reason=body.reason, actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/clients/{client_code}/rotate-secret")
+async def rotate_client_secret(
+    institution_id: str, client_code: str, body: RotateClientRequest,
+    ctx: AuthContext = Depends(authorize()),
+):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.rotate_client_secret(
+            session, institution_id=institution_id, client_code=client_code,
+            reason=body.reason, actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.put("/api/v1/platform/institutions/{institution_id}/clients/{client_code}/scopes")
+async def set_client_scopes(
+    institution_id: str, client_code: str, body: SetClientScopesRequest,
+    ctx: AuthContext = Depends(authorize()),
+):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.set_client_scopes(
+            session, institution_id=institution_id, client_code=client_code,
+            scopes=body.scopes, reason=body.reason,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/clients/{client_code}/revoke")
+async def revoke_client(
+    institution_id: str, client_code: str, body: RevokeClientRequest,
+    ctx: AuthContext = Depends(authorize()),
+):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.revoke_client(
+            session, institution_id=institution_id, client_code=client_code,
+            reason=body.reason, actor_id=actor_id, actor_email=actor_email,
         )
 
 
@@ -339,7 +400,10 @@ async def institution_users(institution_id: str, limit: int = 100, role: str = "
     service.require_super_admin(ctx)
     factory = get_session_factory()
     async with factory() as session:
-        return await service.list_users(session, institution_id=institution_id, limit=limit, role=role)
+        return await service.list_users(
+            session, institution_id=institution_id, limit=limit, role=role,
+            actor_id=ctx.user_id, actor_email=ctx.email,
+        )
 
 
 @router.get("/api/v1/platform/support-sessions")
@@ -347,7 +411,17 @@ async def list_support(limit: int = 20, ctx: AuthContext = Depends(authorize(pla
     service.require_super_admin(ctx)
     factory = get_session_factory()
     async with factory() as session:
-        return await service.list_support(session, limit=limit)
+        return await service.list_sessions(session, limit=limit)
+
+
+@router.get("/api/v1/platform/support-sessions/{session_id}/diagnostics")
+async def support_diagnostics(session_id: str, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.support_diagnostics(
+            session, session_id=session_id, actor_id=ctx.user_id
+        )
 
 
 @router.get("/api/v1/platform/institutions/{institution_id}/capabilities")
@@ -366,7 +440,7 @@ async def set_capability(institution_id: str, body: SetCapabilityRequest, ctx: A
     async with factory() as session:
         return await service.set_capability(
             session, institution_id=institution_id, persona=body.persona,
-            capability=body.capability, allowed=body.allowed,
+            capability=body.capability, allowed=body.allowed, reason=body.reason,
             actor_id=actor_id, actor_email=actor_email,
         )
 

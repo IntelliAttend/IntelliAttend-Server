@@ -54,6 +54,17 @@ class Capability(StrEnum):
     LEAVE_APPROVE = "leave.approve"
     SETTINGS_EDIT = "settings.edit"
     USER_MANAGE = "user.manage"
+    # Identity cards + physical RFID credentials (see C:\Dev\todolist.Md)
+    IDCARD_VIEW = "idcard.view"
+    IDCARD_ISSUE = "idcard.issue"
+    IDCARD_MANAGE = "idcard.manage"
+    RFID_INVENTORY = "rfid.inventory"
+    RFID_ASSIGN = "rfid.assign"
+    RFID_SUSPEND = "rfid.suspend"
+    RFID_REISSUE = "rfid.reissue"
+    RFID_RETIRE = "rfid.retire"
+    RFID_LOOKUP = "rfid.lookup"
+    RFID_SIMULATE = "rfid.simulate"
 
 
 #: Each coarse capability is the alias of exactly one enforcement
@@ -80,6 +91,16 @@ CAPABILITY_PERMISSION: dict[Capability, Permission] = {
     Capability.LEAVE_APPROVE: Permission.LEAVE_APPROVE,
     Capability.SETTINGS_EDIT: Permission.CONFIG_UPDATE,
     Capability.USER_MANAGE: Permission.USER_UPDATE,
+    Capability.IDCARD_VIEW: Permission.IDCARD_VIEW,
+    Capability.IDCARD_ISSUE: Permission.IDCARD_ISSUE,
+    Capability.IDCARD_MANAGE: Permission.IDCARD_MANAGE,
+    Capability.RFID_INVENTORY: Permission.RFID_INVENTORY,
+    Capability.RFID_ASSIGN: Permission.RFID_ASSIGN,
+    Capability.RFID_SUSPEND: Permission.RFID_SUSPEND,
+    Capability.RFID_REISSUE: Permission.RFID_REISSUE,
+    Capability.RFID_RETIRE: Permission.RFID_RETIRE,
+    Capability.RFID_LOOKUP: Permission.RFID_LOOKUP,
+    Capability.RFID_SIMULATE: Permission.RFID_SIMULATE,
 }
 
 
@@ -102,6 +123,22 @@ def capabilities_for_modules(modules: frozenset) -> frozenset[Capability]:
 
 ALL_CAPABILITIES: frozenset[Capability] = frozenset(Capability)
 
+_CARD_CAPS = frozenset(
+    {Capability.IDCARD_VIEW, Capability.IDCARD_ISSUE, Capability.IDCARD_MANAGE}
+)
+_RFID_CAPS = frozenset(
+    {
+        Capability.RFID_INVENTORY,
+        Capability.RFID_ASSIGN,
+        Capability.RFID_SUSPEND,
+        Capability.RFID_REISSUE,
+        Capability.RFID_RETIRE,
+        Capability.RFID_LOOKUP,
+        Capability.RFID_SIMULATE,
+    }
+)
+_CARD_OPERATIONS = _CARD_CAPS | _RFID_CAPS
+
 # persona -> capabilities. Values are the template default; per-user
 # overrides (grants/revokes) are resolved at request time on top.
 TEMPLATES: dict[str, dict[str, frozenset[Capability]]] = {
@@ -123,6 +160,7 @@ TEMPLATES: dict[str, dict[str, frozenset[Capability]]] = {
                 Capability.USER_MANAGE,
                 Capability.SETTINGS_EDIT,
                 Capability.REPORT_VIEW,
+                *_CARD_OPERATIONS,
             }
         ),
         "hod": frozenset(
@@ -131,6 +169,7 @@ TEMPLATES: dict[str, dict[str, frozenset[Capability]]] = {
                 Capability.REPORT_VIEW,
                 Capability.FACULTY_VIEW,
                 Capability.LEAVE_APPROVE,
+                Capability.IDCARD_VIEW,
             }
         ),
         "faculty": frozenset(
@@ -145,6 +184,7 @@ TEMPLATES: dict[str, dict[str, frozenset[Capability]]] = {
             {Capability.EXAMS_SCHEDULE, Capability.ADMISSIONS_VERIFY, Capability.OFFICE_WORKFLOW}
         ),
         "accounts": frozenset({Capability.FEES_VIEW, Capability.FEES_RECONCILE}),
+        "watchman": frozenset({Capability.RFID_LOOKUP}),
     },
     "committee": {
         "principal": ALL_CAPABILITIES,
@@ -162,14 +202,33 @@ TEMPLATES["committee"] = {
             Capability.USER_MANAGE,
             Capability.SETTINGS_EDIT,
             Capability.REPORT_VIEW,
+            *_CARD_OPERATIONS,
         }
     ),
-    "registrar": frozenset({Capability.ADMISSIONS_VERIFY, Capability.OFFICE_WORKFLOW}),
+    "registrar": frozenset(
+        {Capability.ADMISSIONS_VERIFY, Capability.OFFICE_WORKFLOW, Capability.IDCARD_ISSUE}
+    ),
     "exam_cell": frozenset({Capability.EXAMS_SCHEDULE, Capability.EXAMS_VIEW}),
     "accounts": frozenset({Capability.FEES_VIEW, Capability.FEES_RECONCILE}),
-    "hod": frozenset({Capability.TIMETABLE_PUBLISH, Capability.REPORT_VIEW}),
+    "hod": frozenset(
+        {Capability.TIMETABLE_PUBLISH, Capability.REPORT_VIEW, Capability.IDCARD_VIEW}
+    ),
     "faculty": frozenset({Capability.ATTENDANCE_MARK, Capability.ATTENDANCE_VIEW}),
+    "watchman": frozenset({Capability.RFID_LOOKUP}),
 }
+
+
+DEFAULT_TEMPLATE = "departmental"
+
+
+def template_for_config(config: dict | None) -> str:
+    """Resolve a tenant's capability template from module config.
+
+    Unknown or missing values fall back to the documented default so a bad
+    override can never widen permissions.
+    """
+    value = (config or {}).get("capability_template")
+    return value if value in TEMPLATES else DEFAULT_TEMPLATE
 
 
 def default_capabilities(template: str, persona: str) -> frozenset[Capability]:
@@ -372,11 +431,13 @@ __all__ = [
     "PERSONA_PARENT",
     "TOP_PERSONA",
     "Capability",
+    "DEFAULT_TEMPLATE",
     "TEMPLATES",
     "capabilities_for_modules",
     "default_capabilities",
     "persona_matrix",
     "resolve_capabilities",
+    "template_for_config",
     "resolve_structure",
     "rollup_target",
 ]

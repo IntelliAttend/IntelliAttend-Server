@@ -82,6 +82,12 @@ playwright>=1.65.0         # headless Chromium prints the Phase 5 template HTML 
 pypdf>=5.1.0               # page count/metadata for generated PDFs (no rendering)
 
 # ─────────────────────────────────────────────────────────────────────────────
+# ID card artifacts
+# ─────────────────────────────────────────────────────────────────────────────
+qrcode>=8.2                # QR block on the printable card (modules/id_cards/artifact.py)
+pillow>=11.0               # raster composition for the card PNG (modules/id_cards/artifact.py)
+
+# ─────────────────────────────────────────────────────────────────────────────
 # HTTP client & dates
 # ─────────────────────────────────────────────────────────────────────────────
 httpx>=0.25.0              # outbound HTTP: webhooks, WhatsApp gateway, board calls

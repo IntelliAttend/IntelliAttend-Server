@@ -73,6 +73,11 @@ class Settings(BaseSettings):
     # Not a secret — shipped in every SmartBoard client. Also aliased as
     # FIREBASE_API_KEY in the running container for backward compatibility.
     FIREBASE_WEB_API_KEY: str = ""
+    # Clock-skew tolerance (seconds) when verifying Firebase ID tokens. Local
+    # dev machines can drift a few seconds from Google's clocks, which makes
+    # otherwise valid tokens fail with "Token used too early". Production keeps
+    # the strict default of 0; dev stacks can raise it via env.
+    FIREBASE_CLOCK_SKEW_SECONDS: int = 0
 
     # Logging & Observability
     LOG_LEVEL: str = "INFO"
@@ -232,6 +237,12 @@ class Settings(BaseSettings):
     # Public base URL used to build board-facing absolute URLs (e.g. promo posters).
     # Falls back to the request's own base URL when empty.
     PUBLIC_BASE_URL: str = ""
+
+    # Absolute URL of the public ID-card verification page embedded in card QR
+    # codes (e.g. https://panel.example.com/verify). When empty, the platform QR
+    # configuration's `verification_url` is used, and local development falls
+    # back to the Vite dev server.
+    ID_CARD_VERIFY_URL: str = ""
 
     # Board
     BOARD_TOKEN_EXPIRY_HOURS: int = 4

@@ -598,6 +598,8 @@ app.add_middleware(
         "X-Device-Model",
         "X-App-Version",
         "X-Trace-ID",
+        "X-Reader-Device-Uid",
+        "X-Reader-Secret",
         "X-Org-Unit",
         "X-Impersonation-Session",
         "X-IA-Session",
@@ -679,6 +681,16 @@ from app.modules.exit.router import router as exit_router
 from app.modules.faculties.router import router as v2_faculties_router
 from app.modules.fees.router import router as fees_router
 from app.modules.hod.router import router as hod_router
+from app.modules.id_cards.public_router import (
+    router as id_cards_public_router,
+)
+from app.modules.id_cards.public_router import (
+    short_router as id_cards_short_router,
+)
+from app.modules.id_cards.router import router as id_cards_router
+from app.modules.idcard_access import platform_router as idcard_access_platform_router
+from app.modules.idcard_access import tenant_router as idcard_access_tenant_router
+from app.modules.idcard_platform.router import router as idcard_platform_router
 from app.modules.institution_settings.router import router as institution_settings_router
 from app.modules.integrations.router import (
     public_router as public_api_router,
@@ -698,6 +710,8 @@ from app.modules.progression.router import router as progression_router
 from app.modules.reporting.router import router as reporting_router
 from app.modules.reports.router import router as v2_reports_router
 from app.modules.resources.router import router as resource_router
+from app.modules.rfid.router import device_router as rfid_device_router
+from app.modules.rfid.router import router as rfid_router
 from app.modules.rooms.router import router as v2_rooms_router
 from app.modules.sections.router import router as v2_sections_router
 from app.modules.sessions.router import router as v2_sessions_router
@@ -706,6 +720,7 @@ from app.modules.smartboards.router import router as v2_smartboards_router
 from app.modules.student_resources.router import router as student_resource_router
 from app.modules.students.router import router as v2_students_router
 from app.modules.subjects.router import router as v2_subjects_router
+from app.modules.support_router import router as support_router
 from app.modules.syllabus.router import router as v2_syllabus_router
 from app.modules.timetable.me_router import router as me_timetable_router
 from app.modules.timetable.router import router as v2_timetable_router
@@ -1026,6 +1041,8 @@ _G_ADMIN = [
     # module entitlement alone used to admit any authenticated tenant user.
     Depends(require_any_permission(Permission.REPORT_VIEW, Permission.ROOM_VIEW)),
 ]
+_G_CARDS = [Depends(_gated_route(_Module.ID_CARDS))]
+_G_RFID = [Depends(_gated_route(_Module.RFID_ACCESS))]
 _G_LEAVES = [
     Depends(_gated_route(_Module.LEAVES)),
     Depends(_gated_capability("leave.approve")),
@@ -1139,6 +1156,17 @@ app.include_router(
     dependencies=_G_CORE + _G_STUDENT_APP + _G_STUDENT_TIMETABLE,
 )
 app.include_router(hod_router, prefix="/api", tags=["HOD"], dependencies=_G_CORE)
+
+# Identity cards + physical RFID credentials (ordered-to-issued lifecycle).
+app.include_router(id_cards_router, dependencies=_G_CARDS)
+app.include_router(idcard_access_tenant_router, dependencies=_G_CARDS)
+# Public QR verification: token-authenticated, no user session or tenant gate.
+app.include_router(id_cards_public_router)
+# Short /v/<token> alias for the flower_new_one QR (same public field set).
+app.include_router(id_cards_short_router)
+app.include_router(rfid_router, dependencies=_G_RFID)
+# Reader device routes authenticate with device credentials only (no user JWT).
+app.include_router(rfid_device_router)
 app.include_router(principal_router, prefix="/api", tags=["Principal"], dependencies=_G_CORE)
 
 # V2 Admin Module Routers
@@ -1248,6 +1276,10 @@ app.include_router(
 
 # Platform (super-admin ops) — /api/v1/platform/* (class: PLATFORM, audited)
 app.include_router(platform_router, tags=["Platform"])
+app.include_router(support_router, tags=["Support Sessions"])
+# ID Card platform governance: no tenant module gate, no tenant data access.
+app.include_router(idcard_platform_router)
+app.include_router(idcard_access_platform_router)
 
 # Me (tenant projections) — /api/v1/me/* (class: TENANT)
 app.include_router(me_router, tags=["Me"])

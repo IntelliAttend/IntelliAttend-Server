@@ -30,6 +30,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
+from app.core.config import settings
 from app.core.security import decode_token
 from app.core.rbac.permissions import Permission
 
@@ -77,7 +78,9 @@ async def legacy_section_websocket(websocket: WebSocket, section_id: str):
     try:
         from firebase_admin import auth as firebase_auth
 
-        decoded = firebase_auth.verify_id_token(token)
+        decoded = firebase_auth.verify_id_token(
+            token, clock_skew_seconds=settings.FIREBASE_CLOCK_SKEW_SECONDS
+        )
         uid = decoded.get("uid", "")
         user_repo = UserRepository()
         with system_context("ws-auth-legacy"):
@@ -231,7 +234,9 @@ async def unified_websocket(websocket: WebSocket):
             if token_type == "firebase":
                 from firebase_admin import auth as firebase_auth
 
-                decoded = firebase_auth.verify_id_token(token)
+                decoded = firebase_auth.verify_id_token(
+            token, clock_skew_seconds=settings.FIREBASE_CLOCK_SKEW_SECONDS
+        )
                 uid = decoded.get("uid", "")
                 if decoded.get("platform_admin"):
                     # Platform operators have no `users` row (by design, I5);
@@ -1202,6 +1207,86 @@ async def _handle_attendance_tap(
     """
     sid = message.get("session_id", session_id)
     student_id = message.get("student_id") or message.get("email")
+    card_uid = message.get("card_uid")
+
+    # RFID tap: the board may send the chip UID instead of a student id.
+    # Resolve it through the registry before any attendance row is written.
+    if card_uid:
+        try:
+            from app.core.database import get_session_factory
+            from app.modules.rfid.registry import RfidRegistryService
+
+            expected_tenant = message.get("institution_id") or websocket.query_params.get(
+                "institution_id"
+            )
+            async with get_session_factory()() as session:
+                # A UID is global; the tap's tenant must come from the caller's
+                # session (or an explicit claimed tenant), never from the card.
+                if not expected_tenant and sid:
+                    from sqlalchemy import select as _select
+
+                    from app.models.attendance_session import AttendanceSession
+
+                    expected_tenant = (
+                        await session.execute(
+                            _select(AttendanceSession.institution_id).where(
+                                AttendanceSession.id == sid
+                            )
+                        )
+                    ).scalar_one_or_none()
+                # Board requests have no user TenantContext: bind the session
+                # before any tenant-scoped RFID query (RLS backstop).
+                from app.core.database import bind_session_tenant
+
+                await bind_session_tenant(session, expected_tenant)
+                identity = await RfidRegistryService.lookup_any(session, card_uid)
+            if not identity.get("active"):
+                await websocket.send_json(
+                    {
+                        "type": "attendance_tap_ack",
+                        "success": False,
+                        "error": "CARD_INACTIVE",
+                        "message": f"Card is {identity.get('reason', 'inactive')}",
+                    }
+                )
+                return
+            if (
+                not expected_tenant
+                or not identity.get("institution_id")
+                or str(identity["institution_id"]) != str(expected_tenant)
+            ):
+                await websocket.send_json(
+                    {
+                        "type": "attendance_tap_ack",
+                        "success": False,
+                        "error": "CARD_WRONG_TENANT",
+                        "message": "Card does not belong to this institution",
+                    }
+                )
+                return
+            resolved_person = identity["person_id"]
+            if student_id and student_id != resolved_person:
+                await websocket.send_json(
+                    {
+                        "type": "attendance_tap_ack",
+                        "success": False,
+                        "error": "CARD_MISMATCH",
+                        "message": "Card does not belong to the supplied student",
+                    }
+                )
+                return
+            student_id = resolved_person
+        except Exception as exc:  # malformed UID / registry unavailable
+            logger.warning("RFID tap resolution failed: %s", exc)
+            await websocket.send_json(
+                {
+                    "type": "attendance_tap_ack",
+                    "success": False,
+                    "error": "INVALID_CARD",
+                    "message": "Could not resolve card UID",
+                }
+            )
+            return
 
     if not sid or not student_id:
         await websocket.send_json(

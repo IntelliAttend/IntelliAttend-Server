@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
@@ -9,6 +9,48 @@ from app.modules.students import schemas
 from app.modules.students.service import StudentService
 
 router = APIRouter(prefix="/v2/admin/students", tags=["Admin: Students"])
+
+# Additive photo upload for the flower_new_one card theme. The client crops to
+# 3:4 before posting; the server only enforces type and a 2 MB limit.
+PHOTO_TYPES = frozenset({"image/jpeg", "image/png", "image/webp"})
+MAX_PHOTO_BYTES = 2 * 1024 * 1024
+
+
+@router.post("/photo/upload")
+async def upload_student_photo(
+    file: UploadFile = File(...),
+    ctx: AuthContext = Depends(authorize()),
+):
+    content_type = (file.content_type or "").lower()
+    if content_type not in PHOTO_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Photo must be a JPG, PNG or WEBP image.",
+        )
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Empty file")
+    if len(data) > MAX_PHOTO_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="Photo must be 2 MB or smaller.",
+        )
+
+    from app.services.storage.r2_client import generate_presigned_url, upload_to_r2
+
+    storage_path = await upload_to_r2(
+        data=data,
+        institution_id=str(ctx.institution_id or "students"),
+        scope="student-photos",
+        file_name=file.filename or "photo.webp",
+    )
+    if not storage_path:
+        raise HTTPException(status_code=500, detail="Failed to upload photo")
+
+    url = await generate_presigned_url(storage_path, expires_in=86400 * 365)
+    if not url:
+        raise HTTPException(status_code=500, detail="Failed to generate photo URL")
+    return {"url": url, "storage_path": storage_path}
 
 
 @router.get("", response_model=list[schemas.StudentResponse])

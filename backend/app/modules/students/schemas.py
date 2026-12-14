@@ -39,6 +39,11 @@ class StudentResponse(BaseModel):
     btech_cgpa: float | None = None
     backlogs_count: int | None = None
 
+    # Optional ID-card fields (flower_new_one theme)
+    photo_url: str | None = None
+    village: str | None = None
+    category: str | None = None
+
     class Config:
         from_attributes = True
 
@@ -74,6 +79,11 @@ class CreateStudentRequest(BaseModel):
     btech_cgpa: float | None = None
     backlogs_count: int | None = None
 
+    # Optional ID-card fields (flower_new_one theme)
+    photo_url: str | None = None
+    village: str | None = None
+    category: str | None = None
+
 
 class UpdateStudentRequest(BaseModel):
     name: str | None = Field(None, min_length=2, max_length=150)
@@ -103,6 +113,11 @@ class UpdateStudentRequest(BaseModel):
     diploma_passout_year: int | None = None
     btech_cgpa: float | None = None
     backlogs_count: int | None = None
+
+    # Optional ID-card fields (flower_new_one theme)
+    photo_url: str | None = None
+    village: str | None = None
+    category: str | None = None
 
 
 class ToggleStatusRequest(BaseModel):

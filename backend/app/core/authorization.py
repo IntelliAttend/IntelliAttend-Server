@@ -34,6 +34,7 @@ from firebase_admin import auth as firebase_auth
 from pydantic import BaseModel, Field
 from sqlalchemy import Select, select
 
+from app.core.config import settings
 from app.core.constants import UserRole
 from app.core.rbac.permissions import Permission
 from app.core.rbac.policies import ROLE_PERMISSIONS
@@ -368,30 +369,71 @@ def authorize(
         # `platform_admins` — never from `users` — so school data cannot name a
         # super admin. Claim `platform_admin` must be present AND the row must
         # be active. No tenant context exists for these requests (I5).
-        if decoded.get("platform_admin"):
+        operator = None
+        from_claim = bool(decoded.get("platform_admin"))
+        if from_claim:
             from app.core.tenancy.platform_auth import resolve_platform_admin
 
-            resolved_platform_admin = await resolve_platform_admin(uid)
-            if resolved_platform_admin is None:
+            operator = await resolve_platform_admin(uid)
+            if operator is None:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail={"error_code": "PLATFORM_REQUIRED"},
                 )
-            from app.core.config import settings
+        elif (
+            settings.ENVIRONMENT.lower() in {"development", "local", "dev"}
+            and request.url.path.startswith("/api/v1/platform")
+        ):
+            # Local dev has a placeholder Firebase service account, so the
+            # `platform_admin` custom claim cannot be issued. A verified
+            # Firebase UID that matches an active platform_admins row is the
+            # dev-only equivalent. School `users` are never consulted here,
+            # and the lookup only runs for platform routes: school-side
+            # requests never need it, so they keep the exact authorize path
+            # production uses (and tests that stub get_session_factory for
+            # their own endpoint are not disturbed by this lookup).
+            from sqlalchemy.exc import OperationalError, ProgrammingError
 
+            from app.core.database import get_session_factory
+            from app.models.platform_admin import PlatformAdmin
+
+            factory = get_session_factory()
+            try:
+                async with factory() as session:
+                    operator = (
+                        await session.execute(
+                            select(PlatformAdmin).where(
+                                PlatformAdmin.firebase_uid == uid,
+                                PlatformAdmin.status == "active",
+                            )
+                        )
+                    ).scalar_one_or_none()
+            except (OperationalError, ProgrammingError):
+                # Dev/test databases may not create `platform_admins` at all
+                # (e.g. the in-memory SQLite suite). Without the table no
+                # platform operator can exist, so treat it as "not found" and
+                # fall through to the normal school-user path instead of
+                # failing every dev-env request.
+                operator = None
+        if operator is not None:
+            # Second factor is a production gate on a real platform token. The
+            # dev fallback exists precisely because the local placeholder
+            # service account cannot issue the claim (or an MFA claim), so it
+            # must not be held to the production MFA requirement.
             # The enroll endpoint itself must stay reachable, or a
             # non-enrolled operator can never enroll (deadlock).
             is_enroll_path = request.url.path == "/api/v1/platform/me/mfa/enroll"
             if (
-                settings.PLATFORM_REQUIRE_MFA
+                from_claim
+                and settings.PLATFORM_REQUIRE_MFA
                 and not is_enroll_path
-                and not bool(getattr(resolved_platform_admin, "mfa_enrolled", False))
+                and not bool(getattr(operator, "mfa_enrolled", False))
             ):
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail={"error_code": "MFA_REQUIRED"},
                 )
-            platform_ctx = await _build_platform_context(resolved_platform_admin, decoded)
+            platform_ctx = await _build_platform_context(operator, decoded)
             request.state.user_id = platform_ctx.user_id
             request.state.user_role = platform_ctx.role
             request.state.user_institution_id = None
@@ -798,7 +840,11 @@ async def _verify_firebase_token(token: str) -> dict[str, Any]:
     import anyio
 
     try:
-        return await anyio.to_thread.run_sync(firebase_auth.verify_id_token, token)
+        return await anyio.to_thread.run_sync(
+            lambda: firebase_auth.verify_id_token(
+                token, clock_skew_seconds=settings.FIREBASE_CLOCK_SKEW_SECONDS
+            )
+        )
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
