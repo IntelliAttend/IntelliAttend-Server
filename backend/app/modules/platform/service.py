@@ -1083,7 +1083,7 @@ async def get_persona_structure(
                 select(RoleCapability).where(RoleCapability.institution_id == institution_id)
             )
         ).scalars().all()
-    } if _table_exists(session, "role_capabilities") else {}
+    } if await _table_exists(session, "role_capabilities") else {}
 
     effective = resolve_structure(
         template=template, modules=modules, presence=presence, overrides=overrides
@@ -1122,12 +1122,29 @@ async def get_persona_structure(
     }
 
 
-def _table_exists(session: Any, name: str) -> bool:
+async def _table_exists(session: Any, name: str) -> bool:
+    """SECURITY-012: never interpolate an identifier into SQL.
+
+    Check the name against known ORM tables first, then query
+    information_schema with a bound parameter.
+    """
     from sqlalchemy import text
 
+    from app.models.base import Base
+
+    if name not in Base.metadata.tables:
+        return False
     try:
-        session.execute(text(f"SELECT 1 FROM {name} LIMIT 1"))
-        return True
+        row = (
+            await session.execute(
+                text(
+                    "SELECT 1 FROM information_schema.tables "
+                    "WHERE table_schema = current_schema() AND table_name = :name"
+                ),
+                {"name": name},
+            )
+        ).first()
+        return row is not None
     except Exception:
         return False
 
