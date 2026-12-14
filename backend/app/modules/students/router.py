@@ -82,6 +82,11 @@ async def update_student(
         await StudentService.update_student(student_id, body.model_dump(exclude_none=True))
         return {"success": True, "message": "Student updated."}
     except ValueError as e:
+        if str(e) == "VERSION_CONFLICT":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Student was changed by someone else. Reload and retry.",
+            )
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
     except Exception:
         raise HTTPException(status_code=500, detail="Failed to update student.")

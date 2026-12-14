@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -17,6 +17,7 @@ class StudentResponse(BaseModel):
     section_id: str | None = None
     section: str | None = None
     year: int | None = None
+    updated_at: datetime | None = None
     status: str | None = None
 
     # Extended profile fields
@@ -88,6 +89,8 @@ class CreateStudentRequest(BaseModel):
 
 
 class UpdateStudentRequest(BaseModel):
+    # ADMIN-004: send back the updated_at you loaded to detect stale saves.
+    expected_updated_at: datetime | None = None
     name: str | None = Field(None, min_length=2, max_length=150)
     department_id: str | None = None
     section_id: str | None = None

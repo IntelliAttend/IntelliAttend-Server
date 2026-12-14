@@ -97,6 +97,7 @@ class StudentService:
                     StudentProfile.department_id,
                     StudentProfile.year,
                     StudentProfile.enrollment_year,
+                    StudentProfile.updated_at.label("profile_updated_at"),
                     StudentProfile.dob,
                     StudentProfile.gender,
                     StudentProfile.personal_email,
@@ -157,6 +158,7 @@ class StudentService:
                 "section": row.section_name,
                 "year": row.year,
                 "enrollment_year": row.enrollment_year,
+                "updated_at": row.profile_updated_at,
                 "status": row.auth_status or "pending",
                 "is_active": row.is_active,
                 "attendance_percentage": round(float(avg_pct), 1),
@@ -306,6 +308,8 @@ class StudentService:
 
     @staticmethod
     async def update_student(student_id: str, data: dict) -> None:
+        data = dict(data)
+        expected = data.pop("expected_updated_at", None)
         factory = get_session_factory()
         async with factory() as session:
             user = guard_fetch_or_none(await session.get(User, student_id))
@@ -321,6 +325,14 @@ class StudentService:
             sp = (await session.execute(sp_stmt)).scalar_one_or_none()
 
             if sp:
+                # ADMIN-004: refuse a stale save rather than silently
+                # overwriting a newer version of this profile.
+                if expected is not None and sp.updated_at is not None:
+                    loaded = expected.replace(tzinfo=None) if expected.tzinfo else expected
+                    current = sp.updated_at.replace(tzinfo=None) if sp.updated_at.tzinfo else sp.updated_at
+                    if current != loaded:
+                        raise ValueError("VERSION_CONFLICT")
+
                 # Update base profile
                 if "section_id" in data:
                     sp.section_id = data["section_id"]
