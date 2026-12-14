@@ -766,11 +766,43 @@ class ExamService:
                     f"Subject {entry.get('exam_subject_id')!r} is not in this cycle"
                 )
             obtained = entry.get("marks_obtained")
-            if obtained is not None and float(obtained) > float(subject.max_marks):
-                raise ExamError(
-                    f"Marks {obtained} exceed the maximum {subject.max_marks} "
-                    f"for {subject.name}"
+            if obtained is not None:
+                if float(obtained) < 0:
+                    raise ExamError("Marks cannot be negative")
+                if float(obtained) > float(subject.max_marks):
+                    raise ExamError(
+                        f"Marks {obtained} exceed the maximum {subject.max_marks} "
+                        f"for {subject.name}"
+                    )
+
+            # API-013: a fabricated registration_id from another cycle would
+            # create an orphan ExamMark row. Require a real registration in
+            # THIS cycle, and a cycle that has actually been conducted.
+            registration_id = str(entry.get("registration_id"))
+            registration = (
+                await session.execute(
+                    scope_select(
+                        select(ExamRegistration).where(
+                            ExamRegistration.id == registration_id,
+                            ExamRegistration.exam_cycle_id == exam_cycle_id,
+                        ),
+                        ExamRegistration,
+                    )
                 )
+            ).scalar_one_or_none()
+            if registration is None:
+                raise ExamNotFoundError(
+                    f"Registration {registration_id!r} is not in this cycle"
+                )
+            cycle = (
+                await session.execute(
+                    scope_select(
+                        select(ExamCycle).where(ExamCycle.id == exam_cycle_id), ExamCycle
+                    )
+                )
+            ).scalar_one_or_none()
+            if cycle is None or cycle.status == "cancelled":
+                raise ExamError("Marks cannot be entered for a cancelled cycle")
 
             row = (
                 await session.execute(

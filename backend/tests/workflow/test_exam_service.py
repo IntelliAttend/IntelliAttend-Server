@@ -20,7 +20,12 @@ from app.models.department import Department, Program, Room, Section
 from app.models.enrollment import Enrollment
 from app.models.student_profile import StudentProfile
 from app.models.user import User
-from app.services.exam_service import ExamError, ExamService, ExamStateError
+from app.services.exam_service import (
+    ExamError,
+    ExamNotFoundError,
+    ExamService,
+    ExamStateError,
+)
 
 TENANT_ID = "tenant_a"
 
@@ -307,6 +312,63 @@ async def test_marks_above_the_maximum_are_refused(session):
                     "registration_id": reg.id,
                     "exam_subject_id": subject_id,
                     "marks_obtained": 120,
+                }
+            ],
+            session=session,
+        )
+
+
+@pytest.mark.asyncio
+async def test_negative_marks_are_refused(session):
+    """API-013: a negative mark must never be persisted."""
+    from app.core.tenancy.repository import scope_select
+    from app.models.exam import ExamRegistration
+
+    await _seed_flow(session)
+    await _school(session)
+    cycle_id, subject_id = await _exam(session)
+    await ExamService.register_from_roster(exam_cycle_id=cycle_id, session=session)
+    reg = (
+        await session.execute(
+            scope_select(
+                select(ExamRegistration).where(
+                    ExamRegistration.exam_cycle_id == cycle_id
+                ),
+                ExamRegistration,
+            )
+        )
+    ).scalars().first()
+
+    with pytest.raises(ExamError, match="negative"):
+        await ExamService.enter_marks(
+            exam_cycle_id=cycle_id,
+            marks=[
+                {
+                    "registration_id": reg.id,
+                    "exam_subject_id": subject_id,
+                    "marks_obtained": -5,
+                }
+            ],
+            session=session,
+        )
+
+
+@pytest.mark.asyncio
+async def test_registration_from_another_cycle_is_refused(session):
+    """API-013: a fabricated registration cannot create an orphan mark."""
+    await _seed_flow(session)
+    await _school(session)
+    cycle_id, subject_id = await _exam(session)
+    await ExamService.register_from_roster(exam_cycle_id=cycle_id, session=session)
+
+    with pytest.raises(ExamNotFoundError, match="not in this cycle"):
+        await ExamService.enter_marks(
+            exam_cycle_id=cycle_id,
+            marks=[
+                {
+                    "registration_id": "fabricated-registration",
+                    "exam_subject_id": subject_id,
+                    "marks_obtained": 10,
                 }
             ],
             session=session,
