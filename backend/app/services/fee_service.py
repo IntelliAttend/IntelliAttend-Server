@@ -2040,7 +2040,11 @@ class FeeService:
             stmt = stmt.where(FeeAgreement.academic_year == academic_year)
         agreements = list((await session.execute(stmt)).scalars().all())
         if not agreements:
-            return {"items": [], "total": 0, "limit": limit, "offset": offset}
+            return {
+                "items": [], "total": 0,
+                "totals": {"agreed": 0.0, "paid": 0.0, "due": 0.0},
+                "limit": limit, "offset": offset,
+            }
 
         keys: list[tuple[str, str]] = []
         key_set: set[tuple[str, str]] = set()
@@ -2178,7 +2182,17 @@ class FeeService:
             )
         total = len(matched)
         items = matched[offset : offset + limit] if limit else matched[offset:]
-        return {"items": items, "total": total, "limit": limit, "offset": offset}
+        # UI-015: server-side totals over ALL matching students (not the
+        # capped page) so the header cannot silently undercount.
+        totals = {
+            "agreed": _round(sum(float(m["agreed"]) for m in matched)),
+            "paid": _round(sum(float(m["paid"]) for m in matched)),
+            "due": _round(sum(float(m["due"]) for m in matched)),
+        }
+        return {
+            "items": items, "total": total, "totals": totals,
+            "limit": limit, "offset": offset,
+        }
 
     @staticmethod
     async def apply_structure_to_group(

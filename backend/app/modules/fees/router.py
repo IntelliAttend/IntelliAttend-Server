@@ -815,5 +815,9 @@ async def dues(
         res = await FeeService.due_students(
             session, limit=limit, offset=offset, only_with_due=not include_clear, academic_year=academic_year
         )
-        return {"students": res["items"], "items": res["items"], "total": res["total"], "limit": res["limit"], "offset": res["offset"]}
+        return {
+            "students": res["items"], "items": res["items"], "total": res["total"],
+            "totals": res.get("totals", {"agreed": 0.0, "paid": 0.0, "due": 0.0}),
+            "limit": res["limit"], "offset": res["offset"],
+        }
 
