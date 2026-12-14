@@ -2979,7 +2979,13 @@ class PdfService:
                 "The submission hash does not match the version hash",
             )
         rebuilt = _content_snapshot(sections, questions)
-        if canonical_hash(rebuilt) != version.content_hash:
+        # Compare the live rows with the frozen snapshot field by field, in a
+        # representation-independent way. A strict hash of a freshly rebuilt
+        # snapshot failed for two legitimate reasons: the rows may be returned
+        # in a different order than when the snapshot was taken, and historical
+        # snapshots serialised an empty metadata_json as null/omitted. Both are
+        # the same content, so both must validate; a real edit still differs.
+        if _snapshot_signature(rebuilt) != _snapshot_signature(version.content_snapshot):
             raise ExamConflictError(
                 "SNAPSHOT_HASH_MISMATCH",
                 "The version rows no longer match the frozen snapshot",
@@ -4964,7 +4970,24 @@ def section_marks_map(
     return awards, total
 
 
+def _section_sort_key(section: Any) -> tuple[int, str]:
+    order = getattr(section, "section_order", 0)
+    return (int(order) if order is not None else 0, str(getattr(section, "id", "") or ""))
+
+
+def _question_sort_key(question: Any) -> tuple[int, str]:
+    order = getattr(question, "question_order", 0)
+    return (int(order) if order is not None else 0, str(getattr(question, "id", "") or ""))
+
+
 def _content_snapshot(sections: list[Any], questions: list[Any]) -> dict[str, Any]:
+    """Freeze authored content in a deterministic order.
+
+    The snapshot is hashed, so its serialisation must not depend on the order
+    the database happened to return rows in. Sections and questions are sorted
+    by their explicit order column (with the id as a tie-break) so the same
+    content always produces the same bytes and therefore the same hash.
+    """
     return {
         "sections": [
             {
@@ -4973,7 +4996,7 @@ def _content_snapshot(sections: list[Any], questions: list[Any]) -> dict[str, An
                 "section_order": s.section_order,
                 "metadata_json": getattr(s, "metadata_json", None) or {},
             }
-            for s in sections
+            for s in sorted(sections, key=_section_sort_key)
         ],
         "questions": [
             {
@@ -4984,9 +5007,40 @@ def _content_snapshot(sections: list[Any], questions: list[Any]) -> dict[str, An
                 "section_id": getattr(q, "section_id", None),
                 "content": q.content_json,
             }
-            for q in questions
+            for q in sorted(questions, key=_question_sort_key)
         ],
     }
+
+
+def _snapshot_signature(snapshot: dict[str, Any] | None) -> dict[str, Any]:
+    """An order-insensitive, representation-tolerant view of a snapshot.
+
+    Used to compare the frozen snapshot with the live version rows without
+    depending on the order the database returns them in, and without treating
+    an empty ``metadata_json`` stored as ``null``/omitted as a content change
+    (older snapshots serialised it both ways). Every field the snapshot
+    captured is still compared row by row, so a genuine edit is still caught.
+    """
+    snap = snapshot or {}
+    sections = {
+        str(s.get("id")): {
+            "title": s.get("title"),
+            "section_order": s.get("section_order"),
+            "metadata_json": s.get("metadata_json") or {},
+        }
+        for s in snap.get("sections", [])
+    }
+    questions = {
+        str(q.get("id")): {
+            "question_number": q.get("question_number"),
+            "question_type": q.get("question_type"),
+            "marks": int(q.get("marks") or 0),
+            "section_id": q.get("section_id"),
+            "content": q.get("content"),
+        }
+        for q in snap.get("questions", [])
+    }
+    return {"sections": sections, "questions": questions}
 
 
 def _template_out(row: ExamTemplate) -> dict[str, Any]:

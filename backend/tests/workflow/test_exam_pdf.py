@@ -8,6 +8,7 @@ mocked for speed; a real Chromium render is available behind
 
 from __future__ import annotations
 
+import copy
 import os
 from datetime import UTC, datetime
 
@@ -20,6 +21,7 @@ from app.core.tenancy.context import TenantContext, set_tenant_context
 from app.models.exam_management import (
     ExamPaperPdf,
     ExamPaperQuestion,
+    ExamPaperSubmission,
     ExamPaperVersion,
 )
 from app.models.tenant_audit import TenantAuditEvent
@@ -36,6 +38,7 @@ from app.modules.exam_management.service import (
     PaperService,
     PdfService,
     TemplateService,
+    canonical_hash,
 )
 
 TENANT = "tenant_a"
@@ -820,6 +823,64 @@ async def test_pdf_tampered_snapshot_hash_detected(session, fake_store, fast_ren
         await session.execute(select(ExamPaperVersion).where(ExamPaperVersion.id == version_id))
     ).scalar_one()
     version.content_hash = "0" * 64
+    await session.flush()
+
+    with pytest.raises(ExamConflictError) as exc:
+        await PdfService.generate(session, ctx, paper["id"], version_id)
+    assert exc.value.code == "SNAPSHOT_HASH_MISMATCH"
+
+
+async def test_pdf_accepts_reordered_legacy_snapshot(session, fake_store, fast_renderer):
+    """A snapshot frozen in a different row order still describes the same paper.
+
+    Submission once read the rows without an ORDER BY, and older snapshots
+    serialised an empty ``metadata_json`` as null/omitted. Neither is a content
+    change, so a historical version must still render while its hash stays
+    self-consistent with its own stored snapshot.
+    """
+    ctx = make_ctx()
+    paper, version_id = await _paper(session, ctx)
+    version = (
+        await session.execute(select(ExamPaperVersion).where(ExamPaperVersion.id == version_id))
+    ).scalar_one()
+
+    legacy = copy.deepcopy(version.content_snapshot)
+    legacy["sections"] = list(reversed(legacy["sections"]))
+    legacy["questions"] = list(reversed(legacy["questions"]))
+    for section in legacy["sections"]:
+        section.pop("metadata_json", None)
+    version.content_snapshot = legacy
+    version.content_hash = canonical_hash(legacy)
+
+    submission = (
+        await session.execute(
+            select(ExamPaperSubmission).where(
+                ExamPaperSubmission.version_id == version_id
+            )
+        )
+    ).scalar_one()
+    submission.content_snapshot = copy.deepcopy(legacy)
+    submission.content_hash = version.content_hash
+    await session.flush()
+
+    row = await PdfService.generate(session, ctx, paper["id"], version_id)
+    assert row["status"] == "completed"
+    assert row["version_id"] == version_id
+    assert row["content_hash"] == version.content_hash
+
+
+async def test_pdf_detects_section_content_change(session, fake_store, fast_renderer):
+    """The relaxed comparison still fails closed on a real edit."""
+    ctx = make_ctx()
+    paper, version_id = await _paper(session, ctx)
+    question = (
+        await session.execute(
+            select(ExamPaperQuestion).where(
+                ExamPaperQuestion.paper_version_id == version_id
+            )
+        )
+    ).scalars().first()
+    question.question_number = f"{question.question_number}+edited"
     await session.flush()
 
     with pytest.raises(ExamConflictError) as exc:
