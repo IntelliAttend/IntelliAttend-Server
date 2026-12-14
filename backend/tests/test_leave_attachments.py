@@ -62,6 +62,40 @@ async def test_faculty_apply_binds_attachments_to_new_leave(seeded):
 
 
 @pytest.mark.asyncio
+async def test_overlapping_leave_application_is_refused(seeded):
+    """API-019: a second active leave with intersecting dates is rejected."""
+    seeded.add(
+        LeaveRequest(
+            id="lr_existing",
+            institution_id="t1",
+            faculty_id="u1",
+            applicant_type="faculty",
+            leave_type="CL",
+            from_date=date(2026, 1, 1),
+            to_date=date(2026, 1, 5),
+            days=5,
+            reason="existing",
+            status="approved",
+        )
+    )
+    await seeded.flush()
+
+    factory = MagicMock()
+    factory.return_value.__aenter__ = AsyncMock(return_value=seeded)
+    factory.return_value.__aexit__ = AsyncMock(return_value=False)
+    with patch("app.modules.leaves.service.get_session_factory", return_value=factory):
+        with pytest.raises(ValueError, match="overlaps"):
+            await LeaveService.apply(
+                faculty_id="u1",
+                institution_id="t1",
+                leave_type="CL",
+                from_date=date(2026, 1, 4),
+                to_date=date(2026, 1, 6),
+                reason="sick",
+            )
+
+
+@pytest.mark.asyncio
 async def test_serialized_leave_carries_attachment_descriptors(seeded):
     leave = LeaveRequest(
         id="lr_1", institution_id="t1", faculty_id="u1", leave_type="CL",
