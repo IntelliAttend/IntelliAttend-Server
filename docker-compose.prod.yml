@@ -27,7 +27,8 @@ services:
     container_name: intelliattend-api-prod
     restart: always
     ports:
-      - "8000:8000"
+      # SECURITY-008: only the reverse proxy on this host may reach the API.
+      - "127.0.0.1:8000:8000"
     env_file:
       - ./backend/.env
     extra_hosts:

@@ -48,7 +48,8 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?backend/.env.staging missing - run scripts/staging-setup.ps1}
       POSTGRES_DB: ${POSTGRES_DB:-intelliattend_school_staging}
     ports:
-      - "${STAGING_DB_PORT:-5433}:5432"
+      # SECURITY-008: staging DB is never exposed on a host interface.
+      - "127.0.0.1:${STAGING_DB_PORT:-5433}:5432"
     volumes:
       - intelliattend_pgstaging:/var/lib/postgresql/data
       # First boot starts EMPTY — no production data is ever copied here.
@@ -120,7 +121,7 @@ services:
       #   laptop  → default :8000 (localhost only, no tunnel; prod parity)
       #   droplet → STAGING_API_PORT=8001 (the droplet's :8000 is PRODUCTION)
       # Container port stays 8000 — the app never changes, only the mapping.
-      - "${STAGING_API_PORT:-8000}:8000"
+      - "127.0.0.1:${STAGING_API_PORT:-8000}:8000"
     env_file:
       - ./backend/.env.staging
     extra_hosts:
