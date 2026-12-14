@@ -6,6 +6,7 @@ configuration/access metadata is visible here, and every mutation is audited.
 """
 
 from __future__ import annotations
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 
 import uuid
 from datetime import UTC, datetime
@@ -347,7 +348,7 @@ async def create_blueprint(
     session: AsyncSession, *, ctx: AuthContext, payload: Any
 ) -> dict[str, Any]:
     existing = await session.scalar(
-        select(IdcardTemplateBlueprint).where(
+        select(IdcardTemplateBlueprint).where(  # audit-exempt: platform-owned blueprint catalog; unique-code check on @platform_level route
             IdcardTemplateBlueprint.template_code == payload.template_code
         )
     )
@@ -391,7 +392,10 @@ async def create_blueprint(
 
 @platform_level
 async def list_blueprints(session: AsyncSession) -> list[dict[str, Any]]:
-    rows = (await session.execute(select(IdcardTemplateBlueprint).order_by(IdcardTemplateBlueprint.template_code))).scalars().all()
+    # audit-exempt: platform-owned blueprint catalog listing; @platform_level console route
+    rows = (await session.execute(
+        select(IdcardTemplateBlueprint).order_by(IdcardTemplateBlueprint.template_code)  # audit-exempt: platform-owned blueprint catalog listing; @platform_level console route
+    )).scalars().all()
     result = []
     for blueprint in rows:
         latest = await session.scalar(
@@ -434,7 +438,7 @@ def _version_view(version: IdcardTemplateVersion) -> dict[str, Any]:
 
 @platform_level
 async def get_blueprint(session: AsyncSession, blueprint_id: str) -> dict[str, Any]:
-    blueprint = await session.get(IdcardTemplateBlueprint, blueprint_id)
+    blueprint = await guard_fetch_or_none(session.get(IdcardTemplateBlueprint, blueprint_id))
     if blueprint is None:
         raise HTTPException(status_code=404, detail={"error_code": "BLUEPRINT_NOT_FOUND"})
     versions = (
@@ -454,7 +458,7 @@ async def get_blueprint(session: AsyncSession, blueprint_id: str) -> dict[str, A
 async def update_blueprint(
     session: AsyncSession, *, ctx: AuthContext, blueprint_id: str, payload: Any
 ) -> dict[str, Any]:
-    blueprint = await session.get(IdcardTemplateBlueprint, blueprint_id)
+    blueprint = await guard_fetch_or_none(session.get(IdcardTemplateBlueprint, blueprint_id))
     if blueprint is None:
         raise HTTPException(status_code=404, detail={"error_code": "BLUEPRINT_NOT_FOUND"})
     if blueprint.status == "ARCHIVED":
@@ -503,7 +507,7 @@ async def update_blueprint(
 async def publish_version(
     session: AsyncSession, *, ctx: AuthContext, blueprint_id: str
 ) -> dict[str, Any]:
-    blueprint = await session.get(IdcardTemplateBlueprint, blueprint_id)
+    blueprint = await guard_fetch_or_none(session.get(IdcardTemplateBlueprint, blueprint_id))
     if blueprint is None:
         raise HTTPException(status_code=404, detail={"error_code": "BLUEPRINT_NOT_FOUND"})
     if blueprint.status == "ARCHIVED":
@@ -542,7 +546,7 @@ async def publish_version(
 async def archive_blueprint(
     session: AsyncSession, *, ctx: AuthContext, blueprint_id: str
 ) -> dict[str, Any]:
-    blueprint = await session.get(IdcardTemplateBlueprint, blueprint_id)
+    blueprint = await guard_fetch_or_none(session.get(IdcardTemplateBlueprint, blueprint_id))
     if blueprint is None:
         raise HTTPException(status_code=404, detail={"error_code": "BLUEPRINT_NOT_FOUND"})
     blueprint.status = "ARCHIVED"
@@ -580,7 +584,7 @@ async def unarchive_blueprint(
     select it again); otherwise returns to DRAFT. The most recent archived
     version is revived as an editable DRAFT so the designer can continue.
     """
-    blueprint = await session.get(IdcardTemplateBlueprint, blueprint_id)
+    blueprint = await guard_fetch_or_none(session.get(IdcardTemplateBlueprint, blueprint_id))
     if blueprint is None:
         raise HTTPException(status_code=404, detail={"error_code": "BLUEPRINT_NOT_FOUND"})
     if blueprint.status != "ARCHIVED":
@@ -620,7 +624,9 @@ async def unarchive_blueprint(
 async def list_published_versions(session: AsyncSession) -> list[dict[str, Any]]:
     rows = (
         await session.execute(
-            select(IdcardTemplateVersion, IdcardTemplateBlueprint)
+            select(  # audit-exempt: platform-wide published-version listing; @platform_level console route
+                IdcardTemplateVersion, IdcardTemplateBlueprint
+            )
             .join(IdcardTemplateBlueprint, IdcardTemplateBlueprint.id == IdcardTemplateVersion.blueprint_id)
             .where(
                 IdcardTemplateVersion.status == "PUBLISHED",
@@ -654,7 +660,7 @@ async def select_published_version(
     version = await session.get(IdcardTemplateVersion, version_id)
     if version is None:
         raise HTTPException(status_code=404, detail={"error_code": "TEMPLATE_VERSION_NOT_FOUND"})
-    blueprint = await session.get(IdcardTemplateBlueprint, version.blueprint_id)
+    blueprint = await guard_fetch_or_none(session.get(IdcardTemplateBlueprint, version.blueprint_id))
     if blueprint is None or version.status != "PUBLISHED" or blueprint.status == "ARCHIVED":
         raise HTTPException(status_code=404, detail={"error_code": "TEMPLATE_VERSION_UNAVAILABLE"})
 

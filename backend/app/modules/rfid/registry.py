@@ -6,6 +6,7 @@ Nothing is hard-deleted: retirement records keep the UID blacklist permanent.
 """
 
 from __future__ import annotations
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 
 import hashlib
 import re
@@ -109,7 +110,11 @@ class RfidRegistryService:
         """UIDs are globally unique by design — a chip cannot belong to two tenants."""
         card = (
             await session.execute(
-                select(RfidPhysicalCard).where(RfidPhysicalCard.uid == uid)
+                scope_select(
+                    select(RfidPhysicalCard).where(RfidPhysicalCard.uid == uid),
+                    RfidPhysicalCard,
+                    allow_no_campus=True,  # uid globally unique; tenant derived from row
+                )
             )
         ).scalar_one_or_none()
         if card is None:
@@ -174,9 +179,13 @@ class RfidRegistryService:
     ) -> RfidAssignment | None:
         return (
             await session.execute(
-                select(RfidAssignment).where(
-                    RfidAssignment.physical_card_id == physical_card_id,
-                    RfidAssignment.state == "ACTIVE",
+                scope_select(
+                    select(RfidAssignment).where(
+                        RfidAssignment.physical_card_id == physical_card_id,
+                        RfidAssignment.state == "ACTIVE",
+                    ),
+                    RfidAssignment,
+                    allow_no_campus=True,  # reader-auth path; tenant from the physical card
                 )
             )
         ).scalar_one_or_none()
@@ -332,7 +341,7 @@ class RfidRegistryService:
 
         logical: IdCardDomain | None = None
         if card_id is not None:
-            logical = await session.get(IdCardDomain, card_id)
+            logical = await guard_fetch_or_none(session.get(IdCardDomain, card_id))
             if logical is None or str(logical.institution_id) != str(institution_id):
                 raise CrossTenantError()
             if logical.person_id != person_id:
@@ -471,7 +480,7 @@ class RfidRegistryService:
             )
         ).scalars().all()
         for assignment in assignments:
-            physical = await session.get(RfidPhysicalCard, assignment.physical_card_id)
+            physical = await guard_fetch_or_none(session.get(RfidPhysicalCard, assignment.physical_card_id))
             if physical is None or str(physical.institution_id) != str(institution_id):
                 continue
             if physical.state in {"RETIRED", "DESTROYED"}:
@@ -502,12 +511,12 @@ class RfidRegistryService:
         actor: str | None = None,
         target_state: str = "RETURNED",
     ) -> RfidAssignment:
-        assignment = await session.get(RfidAssignment, assignment_id)
+        assignment = await guard_fetch_or_none(session.get(RfidAssignment, assignment_id))
         if assignment is None or str(assignment.institution_id) != str(institution_id):
             raise AssignmentNotFoundError()
         if assignment.state != "ACTIVE":
             raise InvalidStateError(assignment.state, "ACTIVE")
-        physical = await session.get(RfidPhysicalCard, assignment.physical_card_id)
+        physical = await guard_fetch_or_none(session.get(RfidPhysicalCard, assignment.physical_card_id))
         if physical is None:
             raise UnknownUidError()
         if str(physical.institution_id) != str(institution_id):
@@ -546,7 +555,11 @@ class RfidRegistryService:
         normalized = normalize_uid(uid)
         physical = (
             await session.execute(
-                select(RfidPhysicalCard).where(RfidPhysicalCard.uid == normalized)
+                scope_select(
+                    select(RfidPhysicalCard).where(RfidPhysicalCard.uid == normalized),
+                    RfidPhysicalCard,
+                    allow_no_campus=True,  # uid globally unique; tenant derived from row
+                )
             )
         ).scalar_one_or_none()
         if physical is None:
@@ -582,7 +595,11 @@ class RfidRegistryService:
         normalized = normalize_uid(uid)
         physical = (
             await session.execute(
-                select(RfidPhysicalCard).where(RfidPhysicalCard.uid == normalized)
+                scope_select(
+                    select(RfidPhysicalCard).where(RfidPhysicalCard.uid == normalized),
+                    RfidPhysicalCard,
+                    allow_no_campus=True,  # uid globally unique; tenant derived from row
+                )
             )
         ).scalar_one_or_none()
         if physical is None:

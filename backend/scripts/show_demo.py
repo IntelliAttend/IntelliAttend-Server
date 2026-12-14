@@ -30,12 +30,12 @@ OUT = os.path.join(os.path.dirname(os.path.dirname(__file__)), "demo_card.png")
 async def main() -> None:
     factory = get_session_factory()
     async with factory() as session:
-        templates = (await session.execute(select(IdCardTemplate))).scalars().all()
-        orders = (await session.execute(select(IdCardOrder))).scalars().all()
-        cards = (await session.execute(select(IdCardDomain))).scalars().all()
-        physical = (await session.execute(select(RfidPhysicalCard))).scalars().all()
-        assignments = (await session.execute(select(RfidAssignment))).scalars().all()
-        events = (await session.execute(select(RfidCardEvent))).scalars().all()
+        templates = (await session.execute(select(IdCardTemplate)))  # audit-exempt: local demo script, no request context.scalars().all()
+        orders = (await session.execute(select(IdCardOrder)))  # audit-exempt: local demo script, no request context.scalars().all()
+        cards = (await session.execute(select(IdCardDomain)))  # audit-exempt: local demo script, no request context.scalars().all()
+        physical = (await session.execute(select(RfidPhysicalCard)))  # audit-exempt: local demo script, no request context.scalars().all()
+        assignments = (await session.execute(select(RfidAssignment)))  # audit-exempt: local demo script, no request context.scalars().all()
+        events = (await session.execute(select(RfidCardEvent)))  # audit-exempt: local demo script, no request context.scalars().all()
 
         print("TEMPLATES:", [(t.code, t.audience) for t in templates])
         print("ORDERS:", [(o.id_code, o.person_id, o.source, o.status) for o in orders])

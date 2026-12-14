@@ -1,6 +1,7 @@
 """Identity-card admin API. Capability-gated; tenant scoped from AuthContext."""
 
 from __future__ import annotations
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 
 from datetime import UTC, datetime
 
@@ -165,7 +166,7 @@ async def card_qr_token(
     _feature: AuthContext = Depends(require_feature("qr")),
     session: AsyncSession = Depends(get_session),
 ):
-    card = await session.get(IdCardDomain, card_id)
+    card = await guard_fetch_or_none(session.get(IdCardDomain, card_id))
     if card is None or str(card.institution_id) != str(_tenant(ctx)):
         raise HTTPException(status_code=404, detail={"error_code": "CARD_NOT_FOUND"})
     # Printed cards need a QR that keeps working; the live status fingerprint
@@ -607,7 +608,7 @@ async def set_access_capability(
             status_code=403, detail={"error_code": "CANNOT_DELEGATE_UNHELD_CAPABILITY"}
         )
 
-    row = await session.get(RoleCapability, (institution_id, payload.persona, capability.value))
+    row = await guard_fetch_or_none(session.get(RoleCapability, (institution_id, payload.persona, capability.value)))
     if row is None:
         row = RoleCapability(
             institution_id=institution_id,

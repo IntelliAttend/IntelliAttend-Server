@@ -8,6 +8,7 @@ RFID and QR are independent features — no dependency is declared between them.
 """
 
 from __future__ import annotations
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 
 from fastapi import Depends, HTTPException
 from sqlalchemy import select
@@ -47,7 +48,7 @@ async def feature_enabled(
     available = bool(override.enabled) if override is not None else True
     if feature_code == "rfid" and available:
         # Institution-level RFID switch is independent of QR and of other zones.
-        local = await session.get(IdcardRfidSettings, institution_id)
+        local = await guard_fetch_or_none(session.get(IdcardRfidSettings, institution_id))
         available = bool(local.rfid_enabled) if local is not None else True
     return available
 

@@ -5,6 +5,7 @@ separate router with reader device credentials only — never a user login.
 """
 
 from __future__ import annotations
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 
 import hashlib
 import hmac
@@ -317,7 +318,7 @@ async def rotate_reader_secret(
             session, _tenant(ctx), reader_id, actor=ctx.user_id
         )
         await session.commit()
-        reader = await session.get(RfidReader, reader_id)
+        reader = await guard_fetch_or_none(session.get(RfidReader, reader_id))
         return ReaderSecretOut(
             reader_id=reader.id, device_uid=reader.device_uid, pairing_secret=secret
         )
@@ -389,7 +390,7 @@ async def update_policy(
     session: AsyncSession = Depends(get_session),
 ):
     try:
-        existing = await session.get(RfidAccessPolicy, policy_id)
+        existing = await guard_fetch_or_none(session.get(RfidAccessPolicy, policy_id))
         if existing is None or str(existing.institution_id) != str(_tenant(ctx)):
             raise CrossTenantError()
         replacement = await RfidAccessResolver.update_policy(
@@ -530,7 +531,11 @@ async def require_reader(
     """
     reader = (
         await session.execute(
-            select(RfidReader).where(RfidReader.device_uid == x_reader_device_uid)
+            scope_select(
+                select(RfidReader).where(RfidReader.device_uid == x_reader_device_uid),
+                RfidReader,
+                allow_no_campus=True,  # reader header auth; tenant derived from row
+            )
         )
     ).scalar_one_or_none()
     if reader is None or reader.status != "ACTIVE" or not reader.institution_id:

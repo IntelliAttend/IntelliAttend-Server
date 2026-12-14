@@ -325,7 +325,10 @@ async def catalog(session: Any) -> list[dict[str, Any]]:
 
 
 @platform_level
-async def create_institution(session: Any, *, name: str, slug: str, timezone: str, plan: str, actor_id: str, actor_email: str | None) -> dict[str, Any]:
+async def create_institution(
+    session: Any, *, name: str, slug: str, timezone: str, plan: str,
+    actor_id: str, actor_email: str | None, reason: str | None = None,
+) -> dict[str, Any]:
     """Onboard one tenant: identity + default domain + seed modules from a plan.
 
     The tenant is created in `provisioning`, **not** `active`.
@@ -381,12 +384,14 @@ async def create_institution(session: Any, *, name: str, slug: str, timezone: st
     await record_audit(
         session, actor_id=actor_id, actor_email=actor_email, institution_id=slug,
         action="TENANT_CREATED",
+        reason=reason,
         detail={
             "name": name,
             "plan": plan_enum.value,
             "granted": sorted(c.value for c in activation.granted),
             "roles": role_count,
             "lifecycle_state": "provisioning",
+            "reason": reason,
         },
     )
     await session.commit()
@@ -808,8 +813,17 @@ async def set_client(
 
 
 @platform_level
-async def list_users(session: Any, *, institution_id: str, limit: int = 100, role: str = "") -> list[dict[str, Any]]:
-    """Read-only roster of ONE tenant, for the operator. Never a workflow UI."""
+async def list_users(
+    session: Any, *, institution_id: str, limit: int = 100, role: str = "",
+    actor_id: str = "", actor_email: str | None = None,
+) -> list[dict[str, Any]]:
+    """Read-only roster of ONE tenant, for the operator. Never a workflow UI.
+
+    This is a deliberate, super-admin-gated cross-tenant read (the platform
+    operator supports one tenant at a time). Because it exposes tenant PII,
+    every access is written to the platform audit ledger — the gate keeps
+    the surface narrow, the ledger keeps it accountable.
+    """
     from app.models.user import User
 
     inst = await session.get(Institution, institution_id)
@@ -824,6 +838,15 @@ async def list_users(session: Any, *, institution_id: str, limit: int = 100, rol
     if role:
         stmt = stmt.where(User.role == role)
     rows = (await session.execute(stmt)).all()
+    await record_audit(
+        session,
+        actor_id=actor_id or "platform",
+        actor_email=actor_email,
+        institution_id=institution_id,
+        action="TENANT_ROSTER_VIEWED",
+        reason="operator support",
+        detail={"limit": limit, "role": role, "count": len(rows)},
+    )
     return [{"id": r.id, "email": r.email, "name": r.name, "role": r.role, "status": r.auth_status} for r in rows]
 
 

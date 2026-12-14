@@ -6,6 +6,7 @@ institution. Per-user DENY overrides any GRANT or persona default.
 """
 
 from __future__ import annotations
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 
 import uuid
 from datetime import UTC, datetime
@@ -177,7 +178,7 @@ async def platform_revoke_admin(
     guard: tuple[AuthContext, AsyncSession] = Depends(idcard_platform_router._guard),
 ):
     ctx, session = guard
-    row = await session.get(IdcardInstitutionAdmin, admin_id)
+    row = await guard_fetch_or_none(session.get(IdcardInstitutionAdmin, admin_id))
     if row is None:
         raise HTTPException(status_code=404, detail={"error_code": "ADMIN_NOT_FOUND"})
     row.status = "REVOKED"
@@ -231,7 +232,7 @@ async def tenant_list_capabilities(
     session: AsyncSession = Depends(get_session),
 ):
     await _user(session, ctx.institution_id, user_id)
-    user = await session.get(User, user_id)
+    user = await guard_fetch_or_none(session.get(User, user_id))
     effective = await resolve_user_capabilities(
         session, ctx.institution_id, user_id, user.role
     )
@@ -273,9 +274,9 @@ async def tenant_delegate(
             status_code=403, detail={"error_code": "CANNOT_DELEGATE_UNHELD_CAPABILITY"}
         )
 
-    row = await session.get(
+    row = await guard_fetch_or_none(session.get(
         IdcardUserCapability, (ctx.institution_id, payload.user_id, capability.value)
-    )
+    ))
     now = datetime.now(UTC)
     if row is None:
         row = IdcardUserCapability(

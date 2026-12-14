@@ -6,6 +6,7 @@ data and never writes a chip UID — plastic is handled by the RFID registry.
 """
 
 from __future__ import annotations
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 
 import secrets
 from typing import Any
@@ -193,7 +194,7 @@ class IdentityCardEngine:
         config: IdCardConfig,
     ) -> IdCardOrder:
         """Book a template for a person. The student 'dress order' step."""
-        template = await session.get(IdCardTemplate, payload.template_id)
+        template = await guard_fetch_or_none(session.get(IdCardTemplate, payload.template_id))
         if template is None or str(template.institution_id) != str(institution_id):
             raise CrossTenantError() if template is not None else TemplateNotFoundError()
         if not template.enabled:
@@ -227,7 +228,7 @@ class IdentityCardEngine:
     async def _get_order(
         session: AsyncSession, institution_id: str, order_id: int
     ) -> IdCardOrder:
-        order = await session.get(IdCardOrder, order_id)
+        order = await guard_fetch_or_none(session.get(IdCardOrder, order_id))
         if order is None:
             raise OrderNotFoundError()
         if str(order.institution_id) != str(institution_id):
@@ -236,7 +237,7 @@ class IdentityCardEngine:
 
     @staticmethod
     async def _get_card(session: AsyncSession, institution_id: str, card_id: int) -> IdCardDomain:
-        card = await session.get(IdCardDomain, card_id)
+        card = await guard_fetch_or_none(session.get(IdCardDomain, card_id))
         if card is None:
             raise CardNotFoundError()
         if str(card.institution_id) != str(institution_id):
@@ -296,7 +297,7 @@ class IdentityCardEngine:
             person_id=order.person_id,
             role=order.person_role,
         )
-        template = await session.get(IdCardTemplate, order.template_id)
+        template = await guard_fetch_or_none(session.get(IdCardTemplate, order.template_id))
         if template is None or str(template.institution_id) != str(institution_id):
             raise CrossTenantError()
         if await IdentityCardEngine._has_live_card(session, institution_id, order.person_id):

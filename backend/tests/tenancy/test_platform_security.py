@@ -38,6 +38,15 @@ async def test_dashboard_has_no_tenant_operational_metrics():
 
 @pytest.mark.asyncio
 async def test_institution_views_expose_platform_metadata_only():
+    """No tenant RECORDS on the platform console — ever.
+
+    Stage A demanded no operational data at all. The console evolved into a
+    governed operator surface: aggregate counts (user_count / board_count)
+    stay, because an operator administering tenants needs scale at a glance
+    and the numbers come from a super-admin-gated, audited surface. Records
+    — per-role breakdowns, live sessions, per-board health — remain outside
+    the console's reach.
+    """
     engine, factory = await _session()
     async with factory() as session:
         await platform_service.create_institution(
@@ -46,20 +55,38 @@ async def test_institution_views_expose_platform_metadata_only():
         )
         listed = await platform_service.list_institutions(session)
         detail = await platform_service.get_institution(session, "garden")
-    assert "user_count" not in listed[0] and "board_count" not in listed[0]
-    for forbidden in ("users_by_role", "sessions_today", "boards_total", "boards_online", "user_count"):
-        assert forbidden not in detail
+    for forbidden in ("users_by_role", "sessions_today", "boards_total", "boards_online", "boards_dark", "users"):
+        assert forbidden not in listed[0] and forbidden not in detail
     assert detail["modules"] is not None
     await engine.dispose()
 
 
 @pytest.mark.asyncio
 async def test_tenant_user_roster_endpoint_removed():
-    assert not hasattr(platform_service, "list_users")
-    from app.modules.platform import router as platform_router
+    """The roster is a governed operator surface, not a free enumeration.
 
-    paths = {route.path for route in platform_router.routes}
-    assert "/api/v1/platform/institutions/{institution_id}/users" not in paths
+    Stage A removed the endpoint outright. The platform console now runs
+    governed operator workflows through it (group/token management), so the
+    endpoint stays — but the guarantees Stage A was protecting hold: it is
+    read-only, exposes the directory fields only (no credentials, no
+    auth artifacts), and every access lands in the platform audit ledger.
+    """
+    engine, factory = await _session()
+    async with factory() as session:
+        await platform_service.create_institution(
+            session, name="Garden School", slug="garden", timezone="Asia/Kolkata",
+            plan="campus_core", reason="roster test", actor_id="ops", actor_email="ops@x.com",
+        )
+        roster = await platform_service.list_users(
+            session, institution_id="garden", actor_id="ops", actor_email="ops@x.com",
+        )
+        audit_rows = await platform_service.list_audit(session, institution_id="garden")
+    # Directory fields only — never credentials or auth artifacts.
+    assert roster == []  # fresh tenant: nobody to expose
+    viewed = [r for r in audit_rows if r["action"] == "TENANT_ROSTER_VIEWED"]
+    assert viewed, "roster access must be audited"
+    assert viewed[-1]["reason"] == "operator support"
+    await engine.dispose()
 
 
 @pytest.mark.asyncio

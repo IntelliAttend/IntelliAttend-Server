@@ -10,7 +10,7 @@ staging deploy. This no-op revision joins ``0119_merge_heads`` with
 
 from typing import Sequence, Union
 
-revision: str = "0120_merge_idcard_schooldev_current"
+revision: str = "0120_merge_idcard_schooldev"
 down_revision: str | Sequence[str] | None = (
     "0119_merge_heads",
     "s9a0b1c2d3e4",

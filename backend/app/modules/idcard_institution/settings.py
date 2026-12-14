@@ -5,6 +5,7 @@ the tenant-scoped append-only ledger with actor, action, reason and timestamp.
 """
 
 from __future__ import annotations
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 
 import re
 from datetime import UTC, datetime
@@ -82,7 +83,7 @@ async def get_settings(session: AsyncSession, institution_id: str) -> dict[str, 
         )
     except HTTPException:
         pass
-    row = await session.get(IdcardInstitutionSettings, institution_id)
+    row = await guard_fetch_or_none(session.get(IdcardInstitutionSettings, institution_id))
     if row is None:
         return {
             "id_code_prefix": defaults.id_code_prefix,
@@ -133,7 +134,7 @@ async def update_settings(
         allowed_fields = set(current["qr_settings"].get("exposed_fields") or [])
         if any(field not in allowed_fields for field in (qr_settings.get("exposed_fields") or [])):
             raise HTTPException(status_code=400, detail={"error_code": "QR_FIELDS_NOT_ALLOWED"})
-    row = await session.get(IdcardInstitutionSettings, institution_id)
+    row = await guard_fetch_or_none(session.get(IdcardInstitutionSettings, institution_id))
     if row is None:
         row = IdcardInstitutionSettings(institution_id=institution_id)
         session.add(row)
@@ -154,7 +155,7 @@ async def update_settings(
 
 
 async def get_workflow(session: AsyncSession, institution_id: str) -> dict[str, Any]:
-    row = await session.get(IdcardWorkflowConfig, institution_id)
+    row = await guard_fetch_or_none(session.get(IdcardWorkflowConfig, institution_id))
     if row is None:
         return {**DEFAULT_WORKFLOW, "adopted_preset_id": None, "inherited": True}
     workflow = dict(DEFAULT_WORKFLOW)
@@ -178,7 +179,7 @@ async def update_workflow(
     workflow = dict(payload.workflow)
     _validate_workflow(workflow)
     workflow["customized"] = True
-    row = await session.get(IdcardWorkflowConfig, institution_id)
+    row = await guard_fetch_or_none(session.get(IdcardWorkflowConfig, institution_id))
     if row is None:
         row = IdcardWorkflowConfig(institution_id=institution_id)
         session.add(row)
@@ -213,7 +214,7 @@ async def adopt_preset(
             "customized": False,
         }
     )
-    row = await session.get(IdcardWorkflowConfig, institution_id)
+    row = await guard_fetch_or_none(session.get(IdcardWorkflowConfig, institution_id))
     if row is None:
         row = IdcardWorkflowConfig(institution_id=institution_id)
         session.add(row)
@@ -233,7 +234,7 @@ async def adopt_preset(
 
 
 async def get_rfid_settings(session: AsyncSession, institution_id: str) -> dict[str, Any]:
-    row = await session.get(IdcardRfidSettings, institution_id)
+    row = await guard_fetch_or_none(session.get(IdcardRfidSettings, institution_id))
     if row is None:
         return {"rfid_enabled": True, "zone_settings": {}, "inherited": True}
     return {"rfid_enabled": row.rfid_enabled, "zone_settings": row.zone_settings or {}, "inherited": False}
@@ -252,7 +253,7 @@ async def update_rfid_settings(
             zones[key] = value
     if enabled and not await platform_feature_available(session, institution_id, "rfid"):
         raise HTTPException(status_code=403, detail={"error_code": "FEATURE_DISABLED", "feature": "rfid"})
-    row = await session.get(IdcardRfidSettings, institution_id)
+    row = await guard_fetch_or_none(session.get(IdcardRfidSettings, institution_id))
     if row is None:
         row = IdcardRfidSettings(institution_id=institution_id)
         session.add(row)

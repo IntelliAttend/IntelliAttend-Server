@@ -122,8 +122,11 @@ async def test_reader_event_ingest_uses_device_credentials_only(card_db):
 
 async def test_resolve_denied_when_rfid_module_disabled(card_db):
     await _seed_reader_and_card(card_db)
+    # The schema keeps `enabled = (access_mode = 'active')` in sync, so a
+    # raw `enabled = False` write violates the constraint; write both.
     module = await card_db.get(InstitutionModule, (TENANT, "rfid_access"))
     module.enabled = False
+    module.access_mode = "disabled"
     await card_db.commit()
     async with _client(card_db) as client:
         response = await client.post(

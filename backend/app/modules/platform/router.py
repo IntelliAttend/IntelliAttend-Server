@@ -400,7 +400,10 @@ async def institution_users(institution_id: str, limit: int = 100, role: str = "
     service.require_super_admin(ctx)
     factory = get_session_factory()
     async with factory() as session:
-        return await service.list_users(session, institution_id=institution_id, limit=limit, role=role)
+        return await service.list_users(
+            session, institution_id=institution_id, limit=limit, role=role,
+            actor_id=ctx.user_id, actor_email=ctx.email,
+        )
 
 
 @router.get("/api/v1/platform/support-sessions")

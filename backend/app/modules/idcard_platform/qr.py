@@ -11,6 +11,7 @@ endpoint returns only the field set the platform QR config allows.
 """
 
 from __future__ import annotations
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 
 import hashlib
 import secrets
@@ -177,7 +178,7 @@ async def resolve_short_token(session: AsyncSession, token: str) -> dict[str, An
     if row is None:
         raise HTTPException(status_code=403, detail={"error_code": "QR_INVALID"})
     try:
-        card = await session.get(IdCardDomain, int(row.card_id))
+        card = await guard_fetch_or_none(session.get(IdCardDomain, int(row.card_id)))
     except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=403, detail={"error_code": "QR_INVALID"}) from exc
     if card is None:
@@ -216,7 +217,7 @@ def _decode(value: str) -> dict[str, Any]:
 
 async def _load_card(session: AsyncSession, payload: dict[str, Any]) -> IdCardDomain:
     try:
-        card = await session.get(IdCardDomain, int(payload.get("card_id")))
+        card = await guard_fetch_or_none(session.get(IdCardDomain, int(payload.get("card_id"))))
     except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=403, detail={"error_code": "QR_INVALID"}) from exc
     if card is None:

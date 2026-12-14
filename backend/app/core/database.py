@@ -28,6 +28,7 @@ metadata = MetaData(naming_convention=convention)
 # path that opens a session - not only on the FastAPI dependency path.
 # See app/core/tenant_session.py for why.
 from app.core.tenant_session import install_tenant_session_hooks  # noqa: E402
+from app.core.tenancy.context import set_tenant_context  # noqa: E402
 
 install_tenant_session_hooks()
 
@@ -94,20 +95,32 @@ def get_session_factory():
 async def bind_session_tenant(
     session: AsyncSession, institution_id: str | None
 ) -> None:
-    """Bind a session to one tenant for institution-scoped RLS policies.
+    """Bind the current context to one tenant for institution-scoped RLS.
 
-    Safe to call on any session (including device-initiated ones with no
-    TenantContext). No-op for SQLite, where RLS does not exist.
+    Historical API kept for the device/websocket paths (RFID readers,
+    transport devices, websocket subscriptions) that learn their tenant
+    from a row rather than a user token. It does NOT write the RLS
+    variable itself — `app/core/tenant_session.py` is the single writer:
+    it installs an `after_begin` hook that reads the tenant context and
+    binds every transaction. Setting the context here is therefore the
+    sanctioned way to bind; any direct `set_config` outside that module
+    fails the tenant-writer architecture gate.
     """
     if not institution_id:
         return
-    session.info["tenant_id"] = institution_id
-    bind = session.get_bind()
-    if bind is not None and bind.dialect.name == "postgresql":
-        await session.execute(
-            text("SELECT set_config('app.current_institution_id', :inst, true)"),
-            {"inst": institution_id},
+    from app.core.tenancy.context import TenantContext, get_tenant_context
+    from app.core.tenancy.errors import TenantMismatchError
+
+    current = get_tenant_context()
+    if current is not None and str(current.tenant_id) != str(institution_id):
+        raise TenantMismatchError(
+            f"Context is bound to {current.tenant_id!r}; refusing to rebind to {institution_id!r}."
         )
+    if current is None:
+        set_tenant_context(TenantContext(tenant_id=str(institution_id)))
+    # Session-scoped marker for callers/tests that read it back; the RLS
+    # variable itself is written only by the tenant_session hook.
+    session.info["tenant_id"] = str(institution_id)
 
 
 async def get_session() -> AsyncGenerator[AsyncSession, None]:

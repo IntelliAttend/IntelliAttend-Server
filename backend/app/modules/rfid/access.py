@@ -6,6 +6,7 @@ returns ALLOW/DENY + a stable reason and writes the generic tap ledger.
 """
 
 from __future__ import annotations
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 
 import hashlib
 import secrets
@@ -74,7 +75,7 @@ class RfidAccessResolver:
         session: AsyncSession, institution_id: str, payload: ReaderCreate
     ) -> RfidReader:
         if payload.zone_id is not None:
-            zone = await session.get(RfidZone, payload.zone_id)
+            zone = await guard_fetch_or_none(session.get(RfidZone, payload.zone_id))
             if zone is None or str(zone.institution_id) != str(institution_id):
                 raise CrossTenantError()
         reader = RfidReader(
@@ -105,7 +106,7 @@ class RfidAccessResolver:
         session: AsyncSession, institution_id: str, reader_id: int, status: str,
         *, actor: str | None = None,
     ) -> RfidReader:
-        reader = await session.get(RfidReader, reader_id)
+        reader = await guard_fetch_or_none(session.get(RfidReader, reader_id))
         if reader is None or str(reader.institution_id) != str(institution_id):
             raise CrossTenantError()
         if status not in {"ACTIVE", "DISABLED"}:
@@ -140,7 +141,7 @@ class RfidAccessResolver:
         The plaintext is returned to the caller exactly once; only its hash is
         persisted. The previous secret stops working immediately.
         """
-        reader = await session.get(RfidReader, reader_id)
+        reader = await guard_fetch_or_none(session.get(RfidReader, reader_id))
         if reader is None or str(reader.institution_id) != str(institution_id):
             raise CrossTenantError()
         secret = secrets.token_urlsafe(32)
@@ -163,7 +164,7 @@ class RfidAccessResolver:
     async def create_policy(
         session: AsyncSession, institution_id: str, payload: PolicyCreate
     ) -> RfidAccessPolicy:
-        zone = await session.get(RfidZone, payload.zone_id)
+        zone = await guard_fetch_or_none(session.get(RfidZone, payload.zone_id))
         if zone is None or str(zone.institution_id) != str(institution_id):
             raise CrossTenantError()
         invalid = unsupported_roles(payload.allowed_roles)
@@ -222,7 +223,7 @@ class RfidAccessResolver:
         reason: str = "",
     ) -> RfidZone:
         """Institution control of one zone only — other zones are unaffected."""
-        zone = await session.get(RfidZone, zone_id)
+        zone = await guard_fetch_or_none(session.get(RfidZone, zone_id))
         if zone is None or str(zone.institution_id) != str(institution_id):
             raise CrossTenantError()
         before = zone.enabled
@@ -246,7 +247,7 @@ class RfidAccessResolver:
         session: AsyncSession, institution_id: str, policy_id: int, payload: Any, *, actor: str | None = None
     ) -> RfidAccessPolicy:
         """Create a new immutable policy version and deactivate the old one."""
-        previous = await session.get(RfidAccessPolicy, policy_id)
+        previous = await guard_fetch_or_none(session.get(RfidAccessPolicy, policy_id))
         if previous is None or str(previous.institution_id) != str(institution_id):
             raise CrossTenantError()
         replacement = await RfidAccessResolver.create_policy(session, institution_id, payload)
@@ -268,7 +269,7 @@ class RfidAccessResolver:
     async def disable_policy(
         session: AsyncSession, institution_id: str, policy_id: int, *, actor: str | None = None
     ) -> RfidAccessPolicy:
-        policy = await session.get(RfidAccessPolicy, policy_id)
+        policy = await guard_fetch_or_none(session.get(RfidAccessPolicy, policy_id))
         if policy is None or str(policy.institution_id) != str(institution_id):
             raise CrossTenantError()
         policy.enabled = False
@@ -321,7 +322,7 @@ class RfidAccessResolver:
         card_id = identity.get("card_id")
         if card_id is None:
             return "NO_LOGICAL_CARD" if require_active_card else None
-        card = await session.get(IdCardDomain, card_id)
+        card = await guard_fetch_or_none(session.get(IdCardDomain, card_id))
         if card is None or str(card.institution_id) != str(institution_id):
             return "CARD_TENANT_MISMATCH"
         if card.person_id != identity.get("person_id"):
@@ -351,14 +352,18 @@ class RfidAccessResolver:
 
         reader = (
             await session.execute(
-                select(RfidReader).where(RfidReader.device_uid == reader_device_uid)
+                scope_select(
+                    select(RfidReader).where(RfidReader.device_uid == reader_device_uid),
+                    RfidReader,
+                    allow_no_campus=True,  # device-auth: tenant derived from the row
+                )
             )
         ).scalar_one_or_none()
         if reader is None or str(reader.institution_id) != str(institution_id):
             raise ReaderAuthError()
         if reader.status != "ACTIVE":
             raise ReaderAuthError("READER_DISABLED", "Reader is disabled")
-        zone = await session.get(RfidZone, reader.zone_id) if reader.zone_id else None
+        zone = await guard_fetch_or_none(session.get(RfidZone, reader.zone_id)) if reader.zone_id else None
         if zone is None or str(zone.institution_id) != str(institution_id):
             raise ZoneDisabledError()
         if not zone.enabled or not await zone_enabled(
@@ -479,7 +484,7 @@ class RfidAccessResolver:
         evaluated_at = at or now()
 
         if reader_id is not None:
-            reader = await session.get(RfidReader, reader_id)
+            reader = await guard_fetch_or_none(session.get(RfidReader, reader_id))
             if reader is None or str(reader.institution_id) != str(institution_id):
                 raise CrossTenantError()
             if reader.zone_id != zone_id:
@@ -505,7 +510,7 @@ class RfidAccessResolver:
                     )
                 )
                 await session.flush()
-                zone = await session.get(RfidZone, zone_id)
+                zone = await guard_fetch_or_none(session.get(RfidZone, zone_id))
                 return {
                     "decision": "DENY",
                     "reason": "READER_DISABLED",
