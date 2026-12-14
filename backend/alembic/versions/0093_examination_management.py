@@ -1,7 +1,7 @@
 """Examination paper management: templates, papers, versions, assignments.
 
 Revision ID: 0093_examination_management
-Revises: s9a0b1c2d3e4
+Revises: 0120_merge_idcard_schooldev
 
 Creates only new tables. The permanent paper identity lives in
 ``exam_papers`` (UUID + human Paper ID); each revision is a row in
@@ -21,7 +21,7 @@ from sqlalchemy.dialects import postgresql
 from alembic import op
 
 revision: str = "0093_examination_management"
-down_revision: str | None = "s9a0b1c2d3e4"
+down_revision: str | None = "0120_merge_idcard_schooldev"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
