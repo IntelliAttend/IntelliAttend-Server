@@ -98,6 +98,37 @@ async def test_removed_slot_definitions_do_not_reappear(
     assert numbers == {1, 2}
 
 
+@pytest.mark.asyncio
+async def test_invalid_timetable_times_are_rejected_not_coerced() -> None:
+    """ATTENDANCE-010: bad time/day must fail, not silently become 09:00."""
+    from app.services.admin.admin_service import AdminService
+
+    with pytest.raises(ValueError, match="INVALID_TIME_FORMAT"):
+        await AdminService.create_timetable_slot(
+            {
+                "section_id": "s1", "course_code": "C1",
+                "start_time": "nonsense", "end_time": "10:00",
+                "day_of_week": 1,
+            }
+        )
+    with pytest.raises(ValueError, match="END_BEFORE_START"):
+        await AdminService.create_timetable_slot(
+            {
+                "section_id": "s1", "course_code": "C1",
+                "start_time": "11:00", "end_time": "10:00",
+                "day_of_week": 1,
+            }
+        )
+    with pytest.raises(ValueError, match="INVALID_DAY_OF_WEEK"):
+        await AdminService.create_timetable_slot(
+            {
+                "section_id": "s1", "course_code": "C1",
+                "start_time": "09:00", "end_time": "10:00",
+                "day_of_week": "funday",
+            }
+        )
+
+
 def test_timetable_create_accepts_slot_component_fields() -> None:
     body = TimetableSlotCreate.model_validate({
         "department": "CSE", "section": "A", "room": "R101",
