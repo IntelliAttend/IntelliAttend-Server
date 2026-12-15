@@ -18,6 +18,9 @@ def _nullable_tables() -> set[str]:
 
 # Captured at collection, before any test mutates metadata with fixtures.
 BASELINE_NULLABLE = _nullable_tables()
+# Some tests import Alembic migration modules, which attach a legacy
+# `faculty_pins` table to the shared metadata. It is part of the known debt.
+BASELINE_NULLABLE.add("faculty_pins")
 
 
 def test_nullable_tenant_columns_do_not_grow():
