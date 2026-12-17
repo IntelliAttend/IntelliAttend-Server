@@ -15,6 +15,7 @@ from pydantic import BaseModel
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
+from app.core.rbac.permissions import Permission
 from app.services.academic.calendar_admin_service import (
     CalendarAdminService,
     CalendarConflictError,
@@ -125,7 +126,7 @@ async def list_holidays(
 @router.post("", status_code=201)
 async def create_holiday(
     body: HolidayCreate,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
 ):
     """Declare a holiday / working day / exam day with full metadata."""
     _authorize(ctx, body)
@@ -150,7 +151,7 @@ async def create_holiday(
 async def update_holiday(
     day_id: int,
     body: HolidayCreate,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
 ):
     """Edit an existing declaration (authority scoped)."""
     _authorize(ctx, body)
@@ -177,7 +178,7 @@ async def update_holiday(
 @router.post("/bulk")
 async def create_holidays_bulk(
     body: HolidayBulkCreate,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
 ):
     """Declare multiple days; invalid or conflicting items are reported, not fatal."""
     factory = get_session_factory()
@@ -202,7 +203,7 @@ async def create_holidays_bulk(
 @router.delete("/{day_id}")
 async def delete_holiday(
     day_id: int,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
 ):
     """Remove a declaration (authority scoped)."""
     factory = get_session_factory()

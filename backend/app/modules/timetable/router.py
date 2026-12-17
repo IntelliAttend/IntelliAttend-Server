@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
+from app.core.rbac.permissions import Permission
 from app.core.tenancy.scoped import request_scope, scoped_section_ids
 from app.modules.timetable import schemas
 from app.modules.timetable.service import TimetableService
@@ -24,7 +25,7 @@ async def list_slots(
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_slot(
     body: schemas.TimetableSlotCreate,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.TIMETABLE_PUBLISH])),
 ):
     try:
         slot_id = await TimetableService.create_slot(body.model_dump(by_alias=True))
@@ -37,7 +38,7 @@ async def create_slot(
 async def update_slot(
     slot_id: str,
     body: schemas.TimetableSlotUpdate,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.TIMETABLE_PUBLISH])),
 ):
     try:
         await TimetableService.update_slot(
@@ -51,7 +52,7 @@ async def update_slot(
 @router.delete("/{slot_id}")
 async def delete_slot(
     slot_id: str,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.TIMETABLE_PUBLISH])),
 ):
     try:
         await TimetableService.delete_slot(slot_id)
@@ -64,7 +65,7 @@ async def delete_slot(
 async def create_override(
     slot_id: str,
     body: schemas.TimetableOverrideRequest,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.TIMETABLE_PUBLISH])),
 ):
     try:
         await TimetableService.create_or_update_override(

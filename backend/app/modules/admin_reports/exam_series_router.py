@@ -8,6 +8,7 @@ from pydantic import BaseModel
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
+from app.core.rbac.permissions import Permission
 from app.services.academic.exam_series_service import (
     ExamSeriesError,
     ExamSeriesInput,
@@ -90,7 +91,7 @@ async def get_series(series_id: int, ctx: AuthContext = Depends(authorize())):
 @router.post("", status_code=201)
 async def create_series(
     body: ExamSeriesCreate,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
 ):
     _require_authority(ctx)
     try:
@@ -109,7 +110,7 @@ async def create_series(
 async def update_series(
     series_id: int,
     body: ExamSeriesCreate,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
 ):
     _require_authority(ctx)
     try:
@@ -132,7 +133,7 @@ async def update_series(
 async def set_series_status(
     series_id: int,
     body: StatusUpdate,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
 ):
     _require_authority(ctx)
     factory = get_session_factory()

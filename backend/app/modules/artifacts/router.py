@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
+from app.core.rbac.permissions import Permission
 from app.core.tenancy.artifact_policy import ArtifactPolicyError
 from app.modules.artifacts.schemas import (
     ArtifactListOut,
@@ -32,7 +33,7 @@ async def upload_artifact(
     kind: str = Form(...),
     entity_type: str = Form(...),
     entity_id: str | None = Form(None),
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
 ):
     data = await file.read()
     factory = get_session_factory()
@@ -113,7 +114,7 @@ async def list_artifacts(
 @router.delete("/{artifact_id}")
 async def delete_artifact(
     artifact_id: str,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
 ):
     factory = get_session_factory()
     async with factory() as session:

@@ -8,6 +8,7 @@ from pydantic import BaseModel
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
+from app.core.rbac.permissions import Permission
 from app.services.academic.exam_session_service import (
     ExamSessionError,
     ExamSessionInput,
@@ -101,7 +102,7 @@ async def list_exam_sessions(
 @router.post("", status_code=201)
 async def create_exam_session(
     body: ExamSessionCreate,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
 ):
     _require_authority(ctx)
     try:
@@ -120,7 +121,7 @@ async def create_exam_session(
 async def update_exam_session(
     exam_id: int,
     body: ExamSessionCreate,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
 ):
     _require_authority(ctx)
     try:
@@ -143,7 +144,7 @@ async def update_exam_session(
 async def set_exam_session_status(
     exam_id: int,
     body: StatusUpdate,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
 ):
     _require_authority(ctx)
     factory = get_session_factory()
@@ -159,7 +160,7 @@ async def set_exam_session_status(
 @router.delete("/{exam_id}")
 async def delete_exam_session(
     exam_id: int,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
 ):
     _require_authority(ctx)
     factory = get_session_factory()

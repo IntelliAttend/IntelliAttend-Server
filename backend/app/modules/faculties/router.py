@@ -85,7 +85,7 @@ async def create_faculty(
 async def update_faculty(
     faculty_id: str,
     body: schemas.UpdateFacultyRequest,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FACULTY_UPDATE])),
 ):
     try:
         await FacultyService.update_faculty(faculty_id, body.model_dump(exclude_none=True))
@@ -111,7 +111,7 @@ async def update_faculty(
 @router.delete("/{faculty_id}")
 async def delete_faculty(
     faculty_id: str,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FACULTY_UPDATE])),
 ):
     try:
         await FacultyService.delete_faculty(faculty_id)
