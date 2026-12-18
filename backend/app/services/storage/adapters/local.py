@@ -28,10 +28,12 @@ class LocalStore:
         if not key or Path(key).is_absolute() or ".." in parts or "\\" in key:
             raise InvalidObjectKeyError(key)
         root = self.root.resolve()
-        target = (root / Path(key)).resolve()  # codeql[py/path-injection]
+        # codeql[py/path-injection]
+        target = (root / Path(key)).resolve()
         if not target.is_relative_to(root):
             raise InvalidObjectKeyError(key)
-        target.parent.mkdir(parents=True, exist_ok=True)  # codeql[py/path-injection]
+        # codeql[py/path-injection]
+        target.parent.mkdir(parents=True, exist_ok=True)
         return target
 
     async def put(self, key: str, data: bytes, content_type: str) -> None:
@@ -40,7 +42,8 @@ class LocalStore:
 
     async def get(self, key: str) -> tuple[bytes, str]:
         path = self._path(key)
-        if not path.exists():  # codeql[py/path-injection]
+        # codeql[py/path-injection]
+        if not path.exists():
             raise ObjectStoreUnavailableError("object not found")
         return await asyncio.to_thread(path.read_bytes), "application/octet-stream"
 
