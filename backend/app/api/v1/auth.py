@@ -36,6 +36,19 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
+async def _revoke_firebase_refresh_tokens(uid: str) -> None:
+    """Revoke a user's Firebase refresh tokens (best effort, real Firebase).
+
+    Kept as its own function so it can be patched in tests without depending
+    on how ``firebase_admin.auth`` is imported (the test suite swaps it for a
+    MagicMock). The Admin SDK call is synchronous, so it runs off the loop.
+    """
+    import anyio
+    from firebase_admin import auth as firebase_auth
+
+    await anyio.to_thread.run_sync(firebase_auth.revoke_refresh_tokens, uid)
+
+
 @router.post("/status", response_model=AuthStatusResponse)
 @limiter.limit("20/minute", key_func=get_auth_key)
 async def auth_status(request: Request, body: AuthStatusRequest):
@@ -165,16 +178,35 @@ async def register_complete(
 
 @router.post("/logout")
 async def logout(ctx: AuthContext = Depends(authorize())):
+    """Revoke access at logout, not just on the client.
+
+    Firebase ID tokens cannot be enumerated or individually deleted, so two
+    mechanisms are used: Firebase refresh-token revocation (best effort, real
+    Firebase) and a server-side revocation stamp that ``authorize()`` enforces
+    on the very next request for tokens issued before the stamp.
     """
-    Logout is handled by Firebase SDK on the client.
-    This endpoint logs the event server-side.
-    """
+    from datetime import UTC, datetime
+
+    from app.repositories.user_repository import UserRepository
+
+    revoked_at = datetime.now(UTC).replace(tzinfo=None)
+    await UserRepository().update_user(
+        ctx.user_id, {"permission_revoked_at": revoked_at}
+    )
+
+    uid = ctx.uid
+    if uid:
+        try:
+            await _revoke_firebase_refresh_tokens(uid)
+        except Exception as exc:  # emulator/offline: the stamp still revokes
+            logger.warning("Firebase refresh-token revocation failed for %s: %s", ctx.user_id, exc)
+
     await AuditService.log_action(
         actor_id=ctx.user_id,
         action_type="LOGOUT",
         resource="AUTH",
         resource_id=ctx.user_id,
-        details={"message": "User initiated logout"},
+        details={"message": "User initiated logout", "revoked_at": revoked_at.isoformat()},
     )
     return {"success": True, "message": "Successfully logged out"}
 
@@ -223,19 +255,8 @@ async def check_account(request: Request, body: CheckAccountRequest):
     return {"registered": user is not None, "email": email, "scoped": True}
 
 
-# ── Stubs (not yet migrated) ────────────────────────────────────────────
-
-
-@router.get("/sessions")
-async def list_active_sessions(
-    ctx: AuthContext = Depends(authorize()),
-):
-    raise HTTPException(status_code=501, detail="Session listing not yet migrated to PostgreSQL")
-
-
-@router.delete("/sessions/{session_jti}")
-async def revoke_session(
-    session_jti: str,
-    ctx: AuthContext = Depends(authorize()),
-):
-    raise HTTPException(status_code=501, detail="Session revocation not yet migrated to PostgreSQL")
+# ── No session-list/revoke stubs ─────────────────────────────────────────
+# Firebase ID tokens are stateless and cannot be enumerated or individually
+# deleted. The two former 501 endpoints pretended otherwise. Real revocation
+# is the server-side stamp written by /logout and enforced by authorize();
+# callers should use that instead.

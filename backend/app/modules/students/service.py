@@ -107,6 +107,7 @@ class StudentService:
                     StudentProfile.department_id,
                     StudentProfile.year,
                     StudentProfile.enrollment_year,
+                    StudentProfile.updated_at.label("profile_updated_at"),
                     StudentProfile.dob,
                     StudentProfile.gender,
                     StudentProfile.personal_email,
@@ -170,6 +171,7 @@ class StudentService:
                 "section": row.section_name,
                 "year": row.year,
                 "enrollment_year": row.enrollment_year,
+                "updated_at": row.profile_updated_at,
                 "status": row.auth_status or "pending",
                 "is_active": row.is_active,
                 "attendance_percentage": round(float(avg_pct), 1),
@@ -389,6 +391,8 @@ class StudentService:
 
     @staticmethod
     async def update_student(student_id: str, data: dict) -> None:
+        data = dict(data)
+        expected = data.pop("expected_updated_at", None)
         factory = get_session_factory()
         async with factory() as session:
             user = guard_fetch_or_none(await session.get(User, student_id))
@@ -403,7 +407,20 @@ class StudentService:
             sp_stmt = scope_select(select(StudentProfile), StudentProfile).where(StudentProfile.user_id == student_id)
             sp = (await session.execute(sp_stmt)).scalar_one_or_none()
 
+            if sp is None:
+                # STUDENT-005: a name-only commit that silently drops every
+                # profile edit is not a successful update.
+                raise ValueError("STUDENT_PROFILE_NOT_FOUND")
+
             if sp:
+                # ADMIN-004: refuse a stale save rather than silently
+                # overwriting a newer version of this profile.
+                if expected is not None and sp.updated_at is not None:
+                    loaded = expected.replace(tzinfo=None) if expected.tzinfo else expected
+                    current = sp.updated_at.replace(tzinfo=None) if sp.updated_at.tzinfo else sp.updated_at
+                    if current != loaded:
+                        raise ValueError("VERSION_CONFLICT")
+
                 # Update base profile
                 if "section_id" in data:
                     sp.section_id = data["section_id"]
@@ -509,7 +526,18 @@ class StudentService:
         factory = get_session_factory()
         async with factory() as session:
             user = guard_fetch_or_none(await session.get(User, student_id))
-            if not user or user.role != "student":
+            if not user:
+                raise ValueError("STUDENT_NOT_FOUND")
+            # Tenancy-owned scope: a student is a user with a StudentProfile,
+            # regardless of the label the institution gave their role.
+            owns_profile = (
+                await session.execute(
+                    scope_select(select(StudentProfile.id), StudentProfile).where(
+                        StudentProfile.user_id == student_id
+                    )
+                )
+            ).first()
+            if owns_profile is None:
                 raise ValueError("STUDENT_NOT_FOUND")
 
             # Soft delete by marking inactive and recording deleted_at
@@ -545,8 +573,37 @@ class StudentService:
             user = guard_fetch_or_none(await session.get(User, user_id))
             if not user:
                 raise ValueError("USER_NOT_FOUND")
+            # STUDENT-004: this endpoint is student-scoped by the presence of
+            # a StudentProfile (tenancy-owned), NOT by a hardcoded role string.
+            # Institutions define their own role names, and student/faculty may
+            # be the same person with a custom label.
+            owns_profile = (
+                await session.execute(
+                    scope_select(
+                        select(StudentProfile.id), StudentProfile
+                    ).where(StudentProfile.user_id == user_id)
+                )
+            ).first()
+            if owns_profile is None:
+                raise ValueError("NOT_A_STUDENT")
 
-            user.is_active = not user.is_active
+            # The caller's stale view must agree with the stored state.
+            if current_status:
+                expected_active = current_status.lower() in ("active", "unblocked", "true")
+                if expected_active != bool(user.is_active):
+                    raise ValueError("STALE_STATUS")
+
+            was_active = bool(user.is_active)
+            user.is_active = not was_active
+            if user.is_active:
+                # Reactivation must clear the archive stamp too, otherwise the
+                # student appears in admin lists but vanishes from reports.
+                sp_stmt = scope_select(select(StudentProfile), StudentProfile).where(
+                    StudentProfile.user_id == user_id
+                )
+                sp = (await session.execute(sp_stmt)).scalar_one_or_none()
+                if sp:
+                    sp.deleted_at = None
             await session.commit()
 
             new_label = "blocked" if not user.is_active else "unblocked"

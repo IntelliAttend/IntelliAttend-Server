@@ -1,64 +1,31 @@
 import logging
 import os
-import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-import psutil
-from fastapi import APIRouter, Response, status
+from fastapi import APIRouter, Depends, Response, status
 
+from app.core.authorization import AuthContext, authorize
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-# Start time for uptime calculation
-START_TIME = time.time()
-
-
-async def _check_redis() -> str:
-    """Check Redis connectivity."""
-    try:
-        from app.core.redis import get_redis
-
-        redis = await get_redis()
-        if redis and await redis.ping():
-            return "ready"
-    except Exception as e:
-        logger.warning("Redis health check failed: %s", e)
-    return "down"
-
-
 @router.get("/health")
 async def health_check():
-    """
-    Full health check with system metrics and dependency status.
-    """
-    # 1. System Resource Stats
-    process = psutil.Process(os.getpid())
+    """Public liveness: status + service identity only.
 
+    SECURITY-001: system metrics, environment name and dependency details
+    were anonymous reconnaissance data. Detailed diagnostics live behind a
+    platform-admin gate on /health/diag, /health/db, /ws/status and /health/auth.
+    """
     return {
         "status": "ok",
         "service": "IntelliAttend Backend",
         "version": settings.VERSION,
-        "env": settings.ENVIRONMENT,
-        "uptime_seconds": int(time.time() - START_TIME),
         "timestamp": datetime.now(UTC).isoformat(),
-        "dependencies": {
-            "otel_enabled": settings.OTEL_ENABLED,
-            "redis": await _check_redis(),
-        },
-        "system": {
-            "cpu_percent": psutil.cpu_percent(),
-            "memory": {
-                "percent": psutil.virtual_memory().percent,
-                "process_mb": process.memory_info().rss / 1024 / 1024,
-            },
-            "disk_percent": psutil.disk_usage("/").percent,
-            "threads": process.num_threads(),
-        },
     }
 
 
@@ -111,7 +78,9 @@ async def readiness_check(response: Response):
 
 
 @router.get("/ws/status")
-async def ws_status():
+async def ws_status(
+    ctx: AuthContext = Depends(authorize(platform_admin=True)),
+):
     """WebSocket health with connected clients, active rooms, and heartbeat stats."""
     from app.services.system.websocket_manager import WS_INSTANCE_ID, manager
 
@@ -154,7 +123,10 @@ async def ws_status():
 
 
 @router.get("/health/auth")
-async def auth_health(response: Response):
+async def auth_health(
+    response: Response,
+    ctx: AuthContext = Depends(authorize(platform_admin=True)),
+):
     """Check Firebase Admin SDK is initialized and can verify tokens."""
     import firebase_admin
 
@@ -188,7 +160,10 @@ async def auth_health(response: Response):
 
 
 @router.get("/health/deploy")
-async def deploy_health(response: Response):
+async def deploy_health(
+    response: Response,
+    ctx: AuthContext = Depends(authorize(platform_admin=True)),
+):
     """Check deployment configuration is correct."""
     checks: dict[str, Any] = {
         "deploy_key_set": bool(os.environ.get("DEPLOY_KEY")),

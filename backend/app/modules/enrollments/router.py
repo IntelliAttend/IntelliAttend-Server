@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
+from app.core.rbac.permissions import Permission
 from app.core.tenancy.scoped import request_scope, scoped_section_ids
 from app.modules.enrollments.service import EnrollmentService
 
@@ -39,7 +40,7 @@ async def list_enrollments(
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_enrollment(
     body: dict,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_ENROL, Permission.STUDENT_CREATE], any_of=True)),
 ):
     try:
         result = await EnrollmentService.create_enrollment(body)
@@ -56,7 +57,7 @@ async def create_enrollment(
 async def update_enrollment(
     enrollment_id: int,
     body: dict,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_ENROL, Permission.STUDENT_CREATE], any_of=True)),
 ):
     try:
         await EnrollmentService.update_enrollment(enrollment_id, body)
@@ -70,7 +71,7 @@ async def update_enrollment(
 @router.delete("/{enrollment_id}")
 async def delete_enrollment(
     enrollment_id: int,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_ENROL, Permission.STUDENT_CREATE], any_of=True)),
 ):
     try:
         await EnrollmentService.delete_enrollment(enrollment_id)

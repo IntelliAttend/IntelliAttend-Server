@@ -28,12 +28,46 @@ class BoardMarkService:
     MARKED_BY = "smartboard_tap"
 
     @staticmethod
+    async def assert_board_session_binding(session: Any, board_id: str) -> None:
+        """SMARTBOARD-002: a board may only mark/submit its OWN session.
+
+        Both the REST and WebSocket paths funnel through mark_students(), so
+        this is the convergence point for the ownership check. It fails closed
+        for any real (string) binding that does not match the authenticated
+        board. Mock/synthetic sessions without string bindings are left to the
+        caller's own checks.
+        """
+        bound_board = getattr(session, "board_id", None)
+        if isinstance(bound_board, str) and bound_board and bound_board != board_id:
+            raise ValueError("BOARD_SESSION_MISMATCH")
+
+        room_id = getattr(session, "room_id", None)
+        if isinstance(room_id, str) and room_id:
+            from sqlalchemy import select
+
+            from app.core.database import get_session_factory
+            from app.core.tenancy.repository import scope_select
+            from app.models.board_profile import BoardProfile
+
+            async with get_session_factory()() as db:
+                result = await db.execute(
+                    scope_select(select(BoardProfile), BoardProfile).where(
+                        BoardProfile.user_id == board_id
+                    )
+                )
+                profile = result.scalar_one_or_none()
+            profile_room = getattr(profile, "room_id", None)
+            if isinstance(profile_room, str) and profile_room and profile_room != room_id:
+                raise ValueError("BOARD_ROOM_MISMATCH")
+
+    @staticmethod
     async def mark_students(
         session_id: str,
         present_student_ids: list[str],
         absent_student_ids: list[str],
         board_id: str,
         finalize: bool = True,
+        enforce_binding: bool = False,
     ) -> dict[str, Any]:
         """Mark attendance for a list of present and absent students.
 
@@ -44,6 +78,10 @@ class BoardMarkService:
             board_id: SmartBoard device ID (for audit trail).
             finalize: If True, marks session as submitted (locks attendance).
                      If False (Save draft), writes records without locking.
+            enforce_binding: SMARTBOARD-002. When True, refuse a session that
+                     is not bound to this board. Board REST/WS callers must set
+                     this; faculty/manual paths that also use this service set
+                     it False because their identity is the faculty account.
 
         Returns:
             dict with counts and success status.
@@ -55,6 +93,12 @@ class BoardMarkService:
         session = await SessionRepository().find_one(id=session_id)
         if not session:
             raise ValueError("SESSION_NOT_FOUND")
+
+        # SMARTBOARD-002: refuse to mark a session that is not bound to this
+        # board (by board id or by the board's assigned room). Only board
+        # callers opt in; faculty/manual paths use their own authorization.
+        if enforce_binding:
+            await BoardMarkService.assert_board_session_binding(session, board_id)
 
         is_active = session.status in ("active", "ACTIVE", "igniting", "IGNITING")
         is_recently_closed = False

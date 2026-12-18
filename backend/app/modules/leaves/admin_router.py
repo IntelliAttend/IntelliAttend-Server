@@ -40,7 +40,7 @@ async def review_leave_request(
     ctx: AuthContext = Depends(authorize(permissions=[Permission.LEAVE_APPROVE])),
 ):
     try:
-        return await LeaveService.review(ctx.user_id, request_id, body.action)
+        return await LeaveService.review(ctx.user_id, request_id, body.action, body.comment)
     except LookupError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
     except ValueError as e:

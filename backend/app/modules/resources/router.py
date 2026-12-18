@@ -78,7 +78,7 @@ async def upload_resource(
     scope: str = Form("faculty_private"),
     allowed_sections: str | None = Form(None),
     subject_code: str | None = Form(None),
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
 ):
     faculty_id = ctx.uid
     is_admin = _can_manage_resources(ctx)
@@ -174,7 +174,7 @@ async def get_presigned_url(
 @router.delete("/{resource_id}", response_model=ResourceActionResponse)
 async def delete_resource(
     resource_id: str,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
 ):
     is_admin = _can_manage_resources(ctx)
     result = await ResourceService.delete(resource_id, ctx.uid, is_admin=is_admin)
@@ -187,7 +187,7 @@ async def delete_resource(
 async def push_resource_to_session(
     resource_id: str,
     body: PushToSessionRequest,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
 ):
     result = await ResourceService.push_to_session(
         resource_id=resource_id,
@@ -207,7 +207,7 @@ async def push_resource_to_session(
 async def push_resource_to_section(
     resource_id: str,
     body: PushToSectionRequest,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
 ):
     result = await ResourceService.push_to_section(
         resource_id=resource_id,
@@ -226,7 +226,7 @@ async def push_resource_to_section(
 @router.post("/{resource_id}/push-to-smartboard", response_model=PushResponse)
 async def push_resource_to_smartboard(
     resource_id: str,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
 ):
     """Push resource to the SmartBoard in the faculty's current timetable room.
 
@@ -279,7 +279,7 @@ async def admin_list_all_resources(
 @router.post("/{resource_id}/restore", response_model=ResourceActionResponse)
 async def admin_restore_resource(
     resource_id: str,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
 ):
     result = await ResourceService.admin_restore(resource_id=resource_id)
     if not result.get("success"):
@@ -290,7 +290,7 @@ async def admin_restore_resource(
 @router.delete("/{resource_id}/hard-delete", response_model=ResourceActionResponse)
 async def admin_hard_delete_resource(
     resource_id: str,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
 ):
     result = await ResourceService.admin_hard_delete(resource_id=resource_id)
     if not result.get("success"):

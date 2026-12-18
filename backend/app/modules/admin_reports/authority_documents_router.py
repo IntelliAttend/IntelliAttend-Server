@@ -7,6 +7,7 @@ from pydantic import BaseModel
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
+from app.core.rbac.permissions import Permission
 from app.services.academic.authority_document_service import (
     AuthorityDocumentInput,
     AuthorityDocumentService,
@@ -86,7 +87,7 @@ async def get_document(document_id: int, ctx: AuthContext = Depends(authorize())
 @router.post("", status_code=201)
 async def create_document(
     body: AuthorityDocumentCreate,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
 ):
     _require_authority(ctx)
     try:
@@ -104,7 +105,7 @@ async def create_document(
 
 
 @router.post("/{document_id}/validate")
-async def validate_document(document_id: int, ctx: AuthContext = Depends(authorize())):
+async def validate_document(document_id: int, ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE]))):
     _require_authority(ctx)
     factory = get_session_factory()
     async with factory() as session:
@@ -117,7 +118,7 @@ async def validate_document(document_id: int, ctx: AuthContext = Depends(authori
 
 
 @router.post("/{document_id}/publish")
-async def publish_document(document_id: int, ctx: AuthContext = Depends(authorize())):
+async def publish_document(document_id: int, ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE]))):
     _require_authority(ctx)
     factory = get_session_factory()
     async with factory() as session:
@@ -131,7 +132,7 @@ async def publish_document(document_id: int, ctx: AuthContext = Depends(authoriz
 async def reject_document(
     document_id: int,
     body: RejectBody,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
 ):
     _require_authority(ctx)
     factory = get_session_factory()

@@ -68,6 +68,67 @@ async def test_slot_definitions_persist_with_types_and_durations(
     assert by_type["break"]["is_break"] is True
 
 
+async def test_removed_slot_definitions_do_not_reappear(
+    session: AsyncSession, monkeypatch
+) -> None:
+    """ATTENDANCE-009: a save is authoritative; deleted slots stay deleted."""
+
+    def fake_factory():
+        class _Ctx:
+            async def __aenter__(self):
+                return session
+            async def __aexit__(self, *args):
+                return None
+        return lambda: _Ctx()
+
+    monkeypatch.setattr("app.core.database.get_session_factory", fake_factory)
+    slots = [
+        {"period_number": 1, "period_name": "P1", "start": "09:00", "end": "10:00",
+         "is_break": False, "slot_type": "regular", "sort_order": 1},
+        {"period_number": 2, "period_name": "P2", "start": "10:00", "end": "11:00",
+         "is_break": False, "slot_type": "regular", "sort_order": 2},
+        {"period_number": 3, "period_name": "P3", "start": "11:00", "end": "12:00",
+         "is_break": False, "slot_type": "regular", "sort_order": 3},
+    ]
+    await SlotDefinitionService.save_definitions(TENANT, slots)
+    await SlotDefinitionService.save_definitions(TENANT, slots[:2])
+
+    stored = await SlotDefinitionService.get_definitions(TENANT)
+    numbers = {s["period_number"] for s in stored["slots"]}
+    assert numbers == {1, 2}
+
+
+@pytest.mark.asyncio
+async def test_invalid_timetable_times_are_rejected_not_coerced() -> None:
+    """ATTENDANCE-010: bad time/day must fail, not silently become 09:00."""
+    from app.services.admin.admin_service import AdminService
+
+    with pytest.raises(ValueError, match="INVALID_TIME_FORMAT"):
+        await AdminService.create_timetable_slot(
+            {
+                "section_id": "s1", "course_code": "C1",
+                "start_time": "nonsense", "end_time": "10:00",
+                "day_of_week": 1,
+            }
+        )
+    with pytest.raises(ValueError, match="END_BEFORE_START"):
+        await AdminService.create_timetable_slot(
+            {
+                "section_id": "s1", "course_code": "C1",
+                "start_time": "11:00", "end_time": "10:00",
+                "day_of_week": 1,
+            }
+        )
+    with pytest.raises(ValueError, match="INVALID_DAY_OF_WEEK"):
+        await AdminService.create_timetable_slot(
+            {
+                "section_id": "s1", "course_code": "C1",
+                "start_time": "09:00", "end_time": "10:00",
+                "day_of_week": "funday",
+            }
+        )
+
+
 def test_timetable_create_accepts_slot_component_fields() -> None:
     body = TimetableSlotCreate.model_validate({
         "department": "CSE", "section": "A", "room": "R101",

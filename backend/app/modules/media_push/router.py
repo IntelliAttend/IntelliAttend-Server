@@ -3,6 +3,7 @@ import logging
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 
 from app.core.authorization import AuthContext, authorize
+from app.core.rbac.permissions import Permission
 from app.modules.media_push.schemas import (
     MediaPushActiveResponse,
     MediaPushClearRequest,
@@ -23,7 +24,7 @@ router = APIRouter(prefix="/v2/admin/media-push", tags=["Admin: Media Push"])
 @router.post("/upload")
 async def upload_media(
     file: UploadFile = File(...),
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.NOTIFICATION_SEND])),
 ):
     """Upload board media through the artifact engine and return its URL."""
     if not file.filename:
@@ -71,7 +72,7 @@ async def upload_media(
 @router.post("/push")
 async def push_media(
     body: MediaPushRequest,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.NOTIFICATION_SEND])),
 ):
     """Push media to targeted SmartBoards (immediate or scheduled)."""
     from app.modules.media_push.service import MediaPushService
@@ -83,7 +84,7 @@ async def push_media(
 @router.post("/schedule")
 async def schedule_media(
     body: MediaPushRequest,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.NOTIFICATION_SEND])),
 ):
     """Create a recurring media push schedule."""
     from app.modules.media_push.service import MediaPushService
@@ -100,7 +101,7 @@ async def schedule_media(
 
 @router.get("/active")
 async def list_active_pushes(
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.NOTIFICATION_VIEW])),
 ):
     """List all active media push sessions."""
     from app.modules.media_push.service import MediaPushService
@@ -112,7 +113,7 @@ async def list_active_pushes(
 @router.post("/{session_id}/clear")
 async def clear_media(
     session_id: str,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.NOTIFICATION_SEND])),
 ):
     """Clear media from all boards that received it."""
     from app.modules.media_push.service import MediaPushService
@@ -126,7 +127,7 @@ async def clear_media(
 @router.delete("/{session_id}")
 async def delete_media_push(
     session_id: str,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.NOTIFICATION_SEND])),
 ):
     """Delete a media push session. Clears if active."""
     from app.modules.media_push.service import MediaPushService
@@ -139,7 +140,7 @@ async def delete_media_push(
 
 @router.get("/schedules")
 async def list_schedules(
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.NOTIFICATION_VIEW])),
 ):
     """List all scheduled media push sessions."""
     from app.modules.media_push.service import MediaPushService
@@ -152,7 +153,7 @@ async def list_schedules(
 async def update_schedule(
     session_id: str,
     body: dict,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.NOTIFICATION_SEND])),
 ):
     """Update a schedule's config."""
     from app.modules.media_push.schemas import ScheduleConfig
@@ -168,7 +169,7 @@ async def update_schedule(
 @router.delete("/schedules/{session_id}")
 async def delete_schedule(
     session_id: str,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.NOTIFICATION_SEND])),
 ):
     """Delete a scheduled media push."""
     from app.modules.media_push.service import MediaPushService

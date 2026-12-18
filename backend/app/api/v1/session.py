@@ -249,11 +249,16 @@ async def sync_offline_vault(
 
     from app.services.board.board_mark_service import BoardMarkService
 
-    if ctx.role not in ("faculty", "admin", "super_admin"):
+    if ctx.role not in ("faculty", "admin", "super_admin", "board"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only faculty and admins can sync attendance vault.",
+            detail="Only faculty, admins and boards can sync attendance vault.",
         )
+
+    # ATTENDANCE-001: the canonical writer requires board_id. Identity always
+    # comes from the authenticated context, never from the vault payload.
+    board_id = ctx.user_id
+    enforce_binding = ctx.role == "board"
 
     # Group records by session_id and batch-mark
     session_groups: dict[str, list[str]] = {}
@@ -267,23 +272,30 @@ async def sync_offline_vault(
                 session_id=sid,
                 present_student_ids=students,
                 absent_student_ids=[],
+                board_id=board_id,
                 finalize=False,
+                enforce_binding=enforce_binding,
             )
             results.extend([{"student_id": s, "status": "success"} for s in students])
-        except Exception as e:
+        except ValueError as exc:
+            # Expected domain failures (roster/ownership/session state) are
+            # reported per student. Programming errors are NOT swallowed.
             results.extend(
-                [{"student_id": s, "status": "failed", "error": str(e)} for s in students]
+                [{"student_id": s, "status": "failed", "error": str(exc)} for s in students]
             )
 
     # Look up current session state for response enrichment
     now = datetime.now(UTC)
     state_info = {"state": SessionStatus.ACTIVE, "version": 0}
+    failed_count = sum(1 for r in results if r["status"] == "failed")
 
     return {
         "state": state_info["state"],
         "version": state_info["version"],
         "server_time": now.isoformat(),
         "processed_count": len(request.records),
+        "synced_count": len(results) - failed_count,
+        "failed_count": failed_count,
         "results": results,
     }
 

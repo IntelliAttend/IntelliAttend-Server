@@ -72,7 +72,7 @@ def _html(value: object) -> str:
 @router.post("/firms")
 async def create_firm(
     body: FeeFirmCreate,
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_MANAGE])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_MANAGE, Permission.WORKFLOW_ADMIN], any_of=True)),
 ):
     try:
         return await FeeService.create_firm(code=body.code, name=body.name, description=body.description)
@@ -83,7 +83,7 @@ async def create_firm(
 @router.post("/heads")
 async def create_head(
     body: FeeHeadCreate,
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_MANAGE])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_MANAGE, Permission.WORKFLOW_ADMIN], any_of=True)),
 ):
     try:
         return await FeeService.create_head(
@@ -101,7 +101,7 @@ async def create_head(
 async def update_firm(
     code: str,
     body: FeeFirmUpdate,
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_MANAGE])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_MANAGE, Permission.WORKFLOW_ADMIN], any_of=True)),
 ):
     try:
         return await FeeService.update_firm(
@@ -114,7 +114,7 @@ async def update_firm(
 @router.post("/firms/{code}/deactivate")
 async def deactivate_firm(
     code: str,
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_MANAGE])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_MANAGE, Permission.WORKFLOW_ADMIN], any_of=True)),
 ):
     try:
         return await FeeService.deactivate_firm(code=code)
@@ -125,7 +125,7 @@ async def deactivate_firm(
 @router.post("/heads/{code}/deactivate")
 async def deactivate_head(
     code: str,
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_MANAGE])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_MANAGE, Permission.WORKFLOW_ADMIN], any_of=True)),
 ):
     try:
         return await FeeService.deactivate_head(code=code)
@@ -136,7 +136,7 @@ async def deactivate_head(
 @router.get("/catalogue")
 async def catalogue(
     include_inactive: bool = Query(False),
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW, Permission.REPORT_VIEW], any_of=True)),
 ):
     factory = get_session_factory()
     async with factory() as session:
@@ -145,7 +145,7 @@ async def catalogue(
 
 @router.get("/structures")
 async def list_structures(
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW, Permission.REPORT_VIEW], any_of=True)),
 ):
     """Every fee structure, so the office can pick one to agree."""
     factory = get_session_factory()
@@ -156,7 +156,7 @@ async def list_structures(
 @router.post("/structures")
 async def create_structure(
     body: FeeStructureCreate,
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_MANAGE])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_MANAGE, Permission.WORKFLOW_ADMIN], any_of=True)),
 ):
     try:
         return await FeeService.create_structure(
@@ -176,7 +176,7 @@ async def create_structure(
 async def revise_structure(
     structure_id: str,
     body: FeeStructureReviseRequest,
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_MANAGE])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_MANAGE, Permission.WORKFLOW_ADMIN], any_of=True)),
 ):
     """Close the current version and open a new one (C4)."""
     try:
@@ -193,7 +193,7 @@ async def revise_structure(
 @router.post("/agreements")
 async def apply_structure(
     body: FeeApplyRequest,
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_MANAGE])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_MANAGE, Permission.WORKFLOW_ADMIN], any_of=True)),
 ):
     try:
         return await FeeService.apply_structure(
@@ -211,7 +211,7 @@ async def apply_structure(
 async def collect(
     body: FeeCollectRequest,
     idempotency_key: str = Header(..., alias="Idempotency-Key"),
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_COLLECT])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_COLLECT, Permission.WORKFLOW_ADMIN], any_of=True)),
 ):
     if not ctx.institution_id:
         raise HTTPException(status_code=403, detail={"error_code": "TENANT_MISMATCH"})
@@ -266,7 +266,7 @@ async def collect(
 async def cancel_receipt(
     receipt_id: str,
     body: FeeReceiptCancelRequest,
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_MANAGE])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_MANAGE, Permission.WORKFLOW_ADMIN], any_of=True)),
 ):
     try:
         return await FeeService.cancel_receipt(
@@ -279,7 +279,7 @@ async def cancel_receipt(
 @router.post("/adjustments")
 async def adjust(
     body: FeeAdjustRequest,
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_MANAGE])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_MANAGE, Permission.WORKFLOW_ADMIN], any_of=True)),
 ):
     try:
         return await FeeService.adjust(
@@ -299,7 +299,7 @@ async def adjust(
 @router.post("/adjustments/{adjustment_id}/approve")
 async def approve_adjustment(
     adjustment_id: str,
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_MANAGE])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_MANAGE, Permission.WORKFLOW_ADMIN], any_of=True)),
 ):
     try:
         return await FeeService.approve_adjustment(adjustment_id, actor_id=ctx.user_id)
@@ -315,7 +315,7 @@ class AdjustmentRejectRequest(BaseModel):
 async def reject_adjustment(
     adjustment_id: str,
     body: AdjustmentRejectRequest,
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_MANAGE])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_MANAGE, Permission.WORKFLOW_ADMIN], any_of=True)),
 ):
     try:
         return await FeeService.reject_adjustment(adjustment_id, actor_id=ctx.user_id, reason=body.reason)
@@ -327,7 +327,7 @@ async def reject_adjustment(
 async def request_refund(
     body: FeeRefundRequest,
     idempotency_key: str = Header(..., alias="Idempotency-Key"),
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.REFUND_SUBMIT])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.REFUND_SUBMIT, Permission.WORKFLOW_ADMIN], any_of=True)),
 ):
     if not ctx.institution_id:
         raise HTTPException(status_code=403, detail={"error_code": "TENANT_MISMATCH"})
@@ -395,7 +395,7 @@ async def request_refund(
 async def pay_refund(
     refund_id: str,
     body: FeeRefundPayRequest,
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.REFUND_PAY])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.REFUND_PAY, Permission.WORKFLOW_ADMIN], any_of=True)),
 ):
     try:
         return await FeeService.mark_refund_paid(
@@ -410,7 +410,7 @@ async def pay_refund(
 @router.post("/rollover")
 async def roll_over_fees(
     body: FeeRolloverRequest,
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_MANAGE])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_MANAGE, Permission.WORKFLOW_ADMIN], any_of=True)),
 ):
     """Move a cohort onto the next academic year's fee, audited."""
     factory = get_session_factory()
@@ -436,7 +436,7 @@ async def roll_over_fees(
 async def ledger(
     student_id: str,
     academic_year: str | None = Query(None, description="YYYY-YY; defaults to current"),
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW, Permission.REPORT_VIEW], any_of=True)),
 ):
     factory = get_session_factory()
     async with factory() as session:
@@ -447,7 +447,7 @@ async def ledger(
 async def instalments(
     student_id: str,
     academic_year: str | None = Query(None, description="YYYY-YY; defaults to current"),
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW, Permission.REPORT_VIEW], any_of=True)),
 ):
     factory = get_session_factory()
     async with factory() as session:
@@ -464,7 +464,7 @@ async def list_receipts(
     number: str | None = Query(None),
     include_cancelled: bool = Query(False),
     limit: int = Query(200, ge=1, le=1000),
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW, Permission.REPORT_VIEW], any_of=True)),
 ):
     factory = get_session_factory()
     async with factory() as session:
@@ -474,7 +474,7 @@ async def list_receipts(
 @router.get("/receipts/{receipt_id}")
 async def get_receipt(
     receipt_id: str,
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW, Permission.REPORT_VIEW], any_of=True)),
 ):
     factory = get_session_factory()
     async with factory() as session:
@@ -487,7 +487,7 @@ async def get_receipt(
 @router.get("/receipts/{receipt_id}/print")
 async def print_receipt(
     receipt_id: str,
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW, Permission.REPORT_VIEW], any_of=True)),
 ):
     factory = get_session_factory()
     async with factory() as session:
@@ -507,7 +507,7 @@ async def print_receipt(
 @router.post("/receipts/{receipt_id}/reactivate")
 async def reactivate_receipt(
     receipt_id: str,
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_MANAGE])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_MANAGE, Permission.WORKFLOW_ADMIN], any_of=True)),
 ):
     try:
         return await FeeService.reactivate_receipt(receipt_id, actor_id=ctx.user_id)
@@ -519,7 +519,7 @@ async def reactivate_receipt(
 async def list_refunds(
     student_id: str | None = Query(None),
     limit: int = Query(200, ge=1, le=1000),
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW, Permission.REPORT_VIEW], any_of=True)),
 ):
     factory = get_session_factory()
     async with factory() as session:
@@ -531,7 +531,7 @@ async def list_adjustments(
     student_id: str | None = Query(None),
     kind: str | None = Query(None),
     limit: int = Query(200, ge=1, le=1000),
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW, Permission.REPORT_VIEW], any_of=True)),
 ):
     factory = get_session_factory()
     async with factory() as session:
@@ -544,7 +544,7 @@ async def list_adjustments(
 @router.get("/concessions")
 async def list_concessions(
     student_id: str | None = Query(None),
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW, Permission.REPORT_VIEW], any_of=True)),
 ):
     factory = get_session_factory()
     async with factory() as session:
@@ -555,7 +555,7 @@ async def list_concessions(
 @router.get("/advances")
 async def list_advances(
     student_id: str | None = Query(None),
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW, Permission.REPORT_VIEW], any_of=True)),
 ):
     factory = get_session_factory()
     async with factory() as session:
@@ -568,7 +568,7 @@ async def collection_summary(
     date_from: str | None = Query(None),
     date_to: str | None = Query(None),
     group_by: str = Query("day"),
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW, Permission.REPORT_VIEW], any_of=True)),
 ):
     factory = get_session_factory()
     async with factory() as session:
@@ -578,7 +578,7 @@ async def collection_summary(
 @router.get("/reports/collection-daily")
 async def collection_daily(
     date: str | None = Query(None),
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW, Permission.REPORT_VIEW], any_of=True)),
 ):
     factory = get_session_factory()
     async with factory() as session:
@@ -589,7 +589,7 @@ async def collection_daily(
 async def collection_between_dates(
     date_from: str = Query(...),
     date_to: str = Query(...),
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW, Permission.REPORT_VIEW], any_of=True)),
 ):
     factory = get_session_factory()
     async with factory() as session:
@@ -598,7 +598,7 @@ async def collection_between_dates(
 
 @router.get("/reports/dues-summary")
 async def dues_summary(
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW, Permission.REPORT_VIEW], any_of=True)),
 ):
     factory = get_session_factory()
     async with factory() as session:
@@ -610,7 +610,7 @@ async def collection_rows(
     date_from: str | None = Query(None),
     date_to: str | None = Query(None),
     limit: int = Query(500, ge=1, le=2000),
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW, Permission.REPORT_VIEW], any_of=True)),
 ):
     factory = get_session_factory()
     async with factory() as session:
@@ -620,7 +620,7 @@ async def collection_rows(
 @router.get("/reports/student-transactions/{student_id}")
 async def student_transactions(
     student_id: str,
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW, Permission.REPORT_VIEW], any_of=True)),
 ):
     factory = get_session_factory()
     async with factory() as session:
@@ -630,7 +630,7 @@ async def student_transactions(
 @router.get("/reports/debt-analysis")
 async def debt_analysis(
     limit: int = Query(500, ge=1, le=5000),
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW, Permission.REPORT_VIEW], any_of=True)),
 ):
     factory = get_session_factory()
     async with factory() as session:
@@ -639,7 +639,7 @@ async def debt_analysis(
 
 @router.get("/reports/dues-projection")
 async def dues_projection(
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW, Permission.REPORT_VIEW], any_of=True)),
 ):
     factory = get_session_factory()
     async with factory() as session:
@@ -650,7 +650,7 @@ async def dues_projection(
 async def branch_collection(
     date_from: str | None = Query(None),
     date_to: str | None = Query(None),
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW, Permission.REPORT_VIEW], any_of=True)),
 ):
     factory = get_session_factory()
     async with factory() as session:
@@ -660,7 +660,7 @@ async def branch_collection(
 @router.get("/reports/student-fee-structure/{student_id}")
 async def student_fee_structure_report(
     student_id: str,
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW, Permission.REPORT_VIEW], any_of=True)),
 ):
     factory = get_session_factory()
     async with factory() as session:
@@ -670,7 +670,7 @@ async def student_fee_structure_report(
 @router.get("/reports/intimation/{student_id}")
 async def fee_intimation(
     student_id: str,
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW, Permission.REPORT_VIEW], any_of=True)),
 ):
     factory = get_session_factory()
     async with factory() as session:
@@ -685,7 +685,7 @@ async def fee_intimation(
 async def tax_certificate(
     student_id: str,
     academic_year: str | None = Query(None),
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW, Permission.REPORT_VIEW], any_of=True)),
 ):
     factory = get_session_factory()
     async with factory() as session:
@@ -703,7 +703,7 @@ class BulkPrintRequest(BaseModel):
 @router.post("/receipts/bulk-print")
 async def bulk_print_receipts(
     body: BulkPrintRequest,
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW, Permission.REPORT_VIEW], any_of=True)),
 ):
     factory = get_session_factory()
     async with factory() as session:
@@ -733,7 +733,7 @@ class ApplyGroupRequest(BaseModel):
 @router.post("/structures/apply-group")
 async def apply_structure_group(
     body: ApplyGroupRequest,
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_MANAGE])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_MANAGE, Permission.WORKFLOW_ADMIN], any_of=True)),
 ):
     factory = get_session_factory()
     async with factory() as session:
@@ -751,7 +751,7 @@ async def apply_structure_group(
 @router.post("/online/collect")
 async def online_collect_stub(
     body: FeeCollectRequest,
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_COLLECT])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_COLLECT, Permission.WORKFLOW_ADMIN], any_of=True)),
 ):
     try:
         return await FeeService.collect(
@@ -766,7 +766,7 @@ async def online_collect_stub(
 
 @router.get("/online/pending")
 async def online_pending(
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW, Permission.REPORT_VIEW], any_of=True)),
 ):
     return {"items": [], "message": "Gateway integration pending - no payment gateway configured"}
 
@@ -774,7 +774,7 @@ async def online_pending(
 @router.post("/online/{reference}/settle")
 async def online_settle_stub(
     reference: str,
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_MANAGE])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_MANAGE, Permission.WORKFLOW_ADMIN], any_of=True)),
 ):
     return {"reference": reference, "status": "pending_gateway_integration", "message": "Configure payment gateway to settle online collections"}
 
@@ -782,7 +782,7 @@ async def online_settle_stub(
 @router.post("/online/{reference}/reject")
 async def online_reject_stub(
     reference: str,
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_MANAGE])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_MANAGE, Permission.WORKFLOW_ADMIN], any_of=True)),
 ):
     return {"reference": reference, "status": "pending_gateway_integration", "message": "Configure payment gateway to reject/settle online collections"}
 
@@ -790,7 +790,7 @@ async def online_reject_stub(
 @router.get("/fee-changes")
 async def fee_changes(
     status_filter: str | None = Query(None, alias="status"),
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW, Permission.REPORT_VIEW], any_of=True)),
 ):
     factory = get_session_factory()
     async with factory() as session:
@@ -808,12 +808,16 @@ async def dues(
     offset: int = Query(0, ge=0),
     include_clear: bool = Query(False, description="Include students with nothing due."),
     academic_year: str | None = Query(None),
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW, Permission.REPORT_VIEW], any_of=True)),
 ):
     factory = get_session_factory()
     async with factory() as session:
         res = await FeeService.due_students(
             session, limit=limit, offset=offset, only_with_due=not include_clear, academic_year=academic_year
         )
-        return {"students": res["items"], "items": res["items"], "total": res["total"], "limit": res["limit"], "offset": res["offset"]}
+        return {
+            "students": res["items"], "items": res["items"], "total": res["total"],
+            "totals": res.get("totals", {"agreed": 0.0, "paid": 0.0, "due": 0.0}),
+            "limit": res["limit"], "offset": res["offset"],
+        }
 

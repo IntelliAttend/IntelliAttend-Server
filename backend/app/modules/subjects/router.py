@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
+from app.core.rbac.permissions import Permission
 from app.core.tenancy.scoped import request_scope
 from app.modules.subjects.service import SubjectService
 
@@ -22,7 +23,7 @@ async def list_subjects(
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_subject(
     body: dict,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.COURSE_CREATE])),
 ):
     try:
         result = await SubjectService.create_subject(body)
@@ -42,7 +43,7 @@ async def create_subject(
 
 
 @router.post("/{code}/offerings", status_code=status.HTTP_201_CREATED)
-async def add_offering(code: str, body: dict, ctx: AuthContext = Depends(authorize())):
+async def add_offering(code: str, body: dict, ctx: AuthContext = Depends(authorize(permissions=[Permission.COURSE_CREATE]))):
     try:
         return {"success": True, "offering": await SubjectService.add_offering(code, body)}
     except ValueError as e:
@@ -51,7 +52,7 @@ async def add_offering(code: str, body: dict, ctx: AuthContext = Depends(authori
 
 @router.delete("/{code}/offerings/{offering_id}")
 async def remove_offering(
-    code: str, offering_id: int, ctx: AuthContext = Depends(authorize())
+    code: str, offering_id: int, ctx: AuthContext = Depends(authorize(permissions=[Permission.COURSE_CREATE]))
 ):
     try:
         await SubjectService.remove_offering(code, offering_id)
@@ -75,7 +76,7 @@ async def get_subject(
 async def update_subject(
     code: str,
     body: dict,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.COURSE_CREATE])),
 ):
     try:
         await SubjectService.update_subject(code, body)
@@ -89,7 +90,7 @@ async def update_subject(
 @router.delete("/{code}")
 async def delete_subject(
     code: str,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.COURSE_CREATE])),
 ):
     try:
         await SubjectService.delete_subject(code)

@@ -236,11 +236,20 @@ async def lifespan(app: FastAPI):
 
 
 # Initialize FastAPI app
+# SECURITY-002: interactive/OpenAPI docs are a development convenience, not
+# a production surface. They enumerate every route to anonymous callers.
+_DOCS_ENABLED = settings.ENVIRONMENT.strip().lower() in {
+    "development", "local", "test"
+}
+
 app = FastAPI(
     title="IntelliAttend API",
     description="IntelliAttend API — Attendance Management System",
     version=settings.VERSION,
     lifespan=lifespan,
+    docs_url="/docs" if _DOCS_ENABLED else None,
+    redoc_url="/redoc" if _DOCS_ENABLED else None,
+    openapi_url="/openapi.json" if _DOCS_ENABLED else None,
 )
 
 
@@ -740,8 +749,15 @@ async def health_check_v1():
 
 
 @app.get("/api/v1/health/db", tags=["Health"])
-async def health_check_db():
-    """DB connectivity check — returns connection details for diagnosis."""
+async def health_check_db(
+    ctx: AuthContext = Depends(authorize(platform_admin=True)),
+):
+    """Platform-only DB connectivity check.
+
+    SECURITY-001: this used to be anonymous and returned the database name,
+    DB user and server address to anyone. Keep the public /health endpoint
+    limited to status + timestamp; diagnostics require a platform admin.
+    """
     from sqlalchemy import text
 
     from app.core.database import get_session_factory
@@ -920,6 +936,42 @@ async def create_ws_ticket_global(
 
     ws_url = f"{settings.WS_BASE_URL}/ws?ticket={ticket}"
     return {"ticket": ticket, "url": ws_url, "expires_in": 120}
+
+
+@app.post("/api/v1/auth/ws-ticket")
+async def create_own_ws_ticket(
+    ctx: AuthContext = Depends(authorize()),
+    body: _WSTicketBody | None = None,
+):
+    """SECURITY-004: a short-lived, one-time ticket for the CALLER'S OWN role.
+
+    The admin SPA uses this instead of putting its Firebase ID token in the
+    WebSocket URL. Tenant/role are resolved from the authenticated user when
+    the socket connects, so the ticket itself carries no long-lived secret.
+    """
+    from uuid import uuid4
+
+    from app.core.redis import redis_client as ticket_redis
+
+    ticket = uuid4().hex[:16]
+    ticket_data = json.dumps(
+        {
+            "user_id": ctx.user_id,
+            "role": ctx.role,
+            "session_id": (body.session_id if body else None) or "",
+        }
+    )
+    try:
+        if not ticket_redis:
+            raise RuntimeError("Redis unavailable")
+        await ticket_redis.setex(f"ws_ticket:{ticket}", 120, ticket_data)
+    except Exception as exc:
+        logger.warning("Own WS ticket issue failed: %s", exc)
+        return JSONResponse(
+            status_code=503,
+            content={"error": "service_unavailable", "message": "Ticket service unavailable."},
+        )
+    return {"ticket": ticket, "expires_in": 120}
 
 
 # ── Faculty Mobile: Start Existing Session (PREPARING→IGNITING transition) ──
@@ -1415,7 +1467,10 @@ async def update_slot_definitions(
                 detail=f"Slot at index {i} has invalid slot_type; use regular, lab or break",
             )
 
-    updated_ids = await SlotDefinitionService.save_definitions(institution_id, new_slots)
+    try:
+        updated_ids = await SlotDefinitionService.save_definitions(institution_id, new_slots)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     return {"message": "Slot definitions saved", "updated_slot_ids": updated_ids}
 
 
@@ -1507,7 +1562,7 @@ async def root():
     return {
         "message": "Welcome to IntelliAttend API v2.1 (Optimized)",
         "version": "2.1.0",
-        "docs": "/docs",
+        **({"docs": "/docs"} if _DOCS_ENABLED else {}),
     }
 
 

@@ -26,7 +26,8 @@ def test_migration_is_the_single_head_after_0097() -> None:
     # 0099/0100 (exam follow-ups), 0101 (user tenant backfill) and 0102
     # (stale category CHECK cleanup) extend this chain, so the single head sits
     # after 0098, not at it.
-    assert script.get_current_head() == "0102_drop_legacy_exam_check"
+    # Our four forward-only hardening revisions sit on top of 0102.
+    assert script.get_current_head() == "w1b2c3d4e5f6"
     revision = script.get_revision("0098_exam_paper_candidates")
     assert revision is not None
     assert revision.down_revision == "0097_exam_section_metadata"

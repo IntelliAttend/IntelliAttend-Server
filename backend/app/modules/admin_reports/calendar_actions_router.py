@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
+from app.core.rbac.permissions import Permission
 from app.core.tenancy.context import get_tenant_context
 from app.core.timekernel.actions import CALENDAR_ACTIONS
 from app.services.academic.calendar_action_service import (
@@ -112,7 +113,7 @@ async def due_actions(
 
 
 @router.post("", status_code=201)
-async def create_action(body: dict, ctx: AuthContext = Depends(authorize())):
+async def create_action(body: dict, ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE]))):
     data = _input(body)
     try:
         assert_action_authority(ctx, data.action_type)
@@ -128,7 +129,7 @@ async def create_action(body: dict, ctx: AuthContext = Depends(authorize())):
 
 
 @router.put("/{action_id}")
-async def update_action(action_id: int, body: dict, ctx: AuthContext = Depends(authorize())):
+async def update_action(action_id: int, body: dict, ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE]))):
     data = _input(body)
     try:
         assert_action_authority(ctx, data.action_type)
@@ -151,7 +152,7 @@ async def update_action(action_id: int, body: dict, ctx: AuthContext = Depends(a
 async def dispatch_action(
     action_id: int,
     day: date = Query(..., description="YYYY-MM-DD"),
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
 ):
     factory = get_session_factory()
     async with factory() as session:
@@ -162,7 +163,7 @@ async def dispatch_action(
 
 
 @router.delete("/{action_id}")
-async def delete_action(action_id: int, ctx: AuthContext = Depends(authorize())):
+async def delete_action(action_id: int, ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE]))):
     factory = get_session_factory()
     async with factory() as session:
         if not await CalendarActionService(session).delete(_tenant(ctx), action_id):

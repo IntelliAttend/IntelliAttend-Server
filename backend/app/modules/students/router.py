@@ -118,12 +118,17 @@ async def create_student(
 async def update_student(
     student_id: str,
     body: schemas.UpdateStudentRequest,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.STUDENT_UPDATE])),
 ):
     try:
         await StudentService.update_student(student_id, body.model_dump(exclude_none=True))
         return {"success": True, "message": "Student updated."}
     except ValueError as e:
+        if str(e) == "VERSION_CONFLICT":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Student was changed by someone else. Reload and retry.",
+            )
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
     except Exception:
         raise HTTPException(status_code=500, detail="Failed to update student.")
@@ -132,7 +137,7 @@ async def update_student(
 @router.delete("/{student_id}")
 async def delete_student(
     student_id: str,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.STUDENT_UPDATE])),
 ):
     try:
         await StudentService.delete_student(student_id)
@@ -144,7 +149,7 @@ async def delete_student(
 @router.post("/{student_id}/reset-device", response_model=schemas.ResetDeviceResponse)
 async def reset_student_device(
     student_id: str,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.STUDENT_UPDATE])),
 ):
     try:
         await StudentService.reset_device(student_id, ctx.uid)
@@ -181,10 +186,12 @@ async def allot_roll_numbers(
 async def toggle_student_status(
     user_id: str,
     body: schemas.ToggleStatusRequest,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.STUDENT_UPDATE])),
 ):
     try:
         new_status = await StudentService.toggle_status(user_id, body.current_status, ctx.uid)
         return schemas.ToggleStatusResponse(user_id=user_id, new_status=new_status)
     except ValueError as e:
+        if str(e) in ("STALE_STATUS", "NOT_A_STUDENT"):
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))

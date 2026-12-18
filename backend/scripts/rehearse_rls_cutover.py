@@ -171,6 +171,40 @@ def _alembic_upgrade(
     return proc.returncode == 0, output.strip()
 
 
+def _lineage_covers_rls(revision: str | None, backend_dir: str) -> bool:
+    """True if ``revision`` is the RLS migration or a descendant of it.
+
+    Revision ids after the numeric era (e.g. ``w1b2c3d4e5f6``) cannot be
+    compared with a numeric-prefix trick. Ask Alembic for the lineage instead
+    so a successful upgrade to a letter-prefixed head is not misreported as a
+    failed cutover.
+    """
+    if not revision:
+        return False
+    if revision == RLS_MIGRATION:
+        return True
+    try:
+        from alembic.config import Config
+        from alembic.script import ScriptDirectory
+
+        script = ScriptDirectory.from_config(
+            Config(str(Path(backend_dir) / "alembic.ini"))
+        )
+        descendants: set[str] = set()
+        frontier = [RLS_MIGRATION]
+        while frontier:
+            current = frontier.pop()
+            for rev in script.walk_revisions():
+                down = rev.down_revision
+                downs = down if isinstance(down, tuple) else (down,)
+                if current in downs and rev.revision not in descendants:
+                    descendants.add(rev.revision)
+                    frontier.append(rev.revision)
+        return revision in descendants
+    except Exception:  # noqa: BLE001 - reporting only, never blocks a step
+        return False
+
+
 # ── the steps ────────────────────────────────────────────────────────────
 
 
@@ -294,12 +328,7 @@ def step_migrate(
     # 0066 to be the literal head made every subsequent migration look like a
     # failed cutover even though the policies were still correct (step 4 checks
     # them directly).
-    applied = bool(
-        revision
-        and len(revision) >= 4
-        and revision[:4].isdigit()
-        and int(revision[:4]) >= int(RLS_MIGRATION[:4])
-    )
+    applied = _lineage_covers_rls(revision, backend_dir)
     return Step(
         name="migrate",
         passed=ok and applied,

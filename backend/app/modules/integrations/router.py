@@ -75,6 +75,18 @@ async def register_webhook(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@router.delete("/webhooks/{endpoint_id}")
+async def deactivate_webhook(
+    endpoint_id: str,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.INTEGRATION_MANAGE])),
+):
+    """API-021: stop delivery without deleting the endpoint configuration."""
+    try:
+        return await IntegrationService.deactivate_webhook(endpoint_id)
+    except IntegrationError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
 @router.get("/webhooks")
 async def list_webhooks(
     ctx: AuthContext = Depends(authorize(permissions=[Permission.INTEGRATION_VIEW])),
@@ -175,6 +187,28 @@ async def revoke_api_key(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
+def _require_scope(key: dict, scope: str) -> None:
+    """API-021: a valid key with no matching scope must not reach the handler."""
+    scopes = set(key.get("scopes") or [])
+    if scope not in scopes and "admin" not in scopes:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"API key is missing required scope {scope!r}",
+        )
+
+
+def _bind_key_tenant(key: dict) -> None:
+    """Bind the request to the key's own tenant before any scoped query."""
+    from app.core.tenancy.context import TenantContext, set_tenant_context
+
+    tenant = key.get("institution_id")
+    if not tenant:
+        raise HTTPException(status_code=403, detail="API key has no tenant")
+    set_tenant_context(
+        TenantContext(tenant_id=tenant, user_id=key.get("id", ""), role="integration")
+    )
+
+
 @public_router.get("/reports/{code}")
 async def public_report(
     code: str,
@@ -183,9 +217,11 @@ async def public_report(
 ):
     """Run a report through the public API.
 
-    The key authenticates; the report engine still applies the tenant scope,
-    so a key only ever sees its own campus.
+    API-021: the key's scopes AND its tenant are enforced here; the report
+    engine then applies that tenant scope to its own queries.
     """
+    _require_scope(key, "report:read")
+    _bind_key_tenant(key)
     factory = get_session_factory()
     async with factory() as session:
         try:
@@ -204,7 +240,9 @@ async def public_students(
     limit: int = Query(100, ge=1, le=1000),
     key: dict = Depends(_require_key),
 ):
-    """The student list, for an integrator that has a key."""
+    """The student list, for an integrator with the students:read scope."""
+    _require_scope(key, "students:read")
+    _bind_key_tenant(key)
     factory = get_session_factory()
     async with factory() as session:
         try:

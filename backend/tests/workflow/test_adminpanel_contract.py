@@ -491,20 +491,22 @@ def test_fee_route_permission_declarations():
         return []
 
     expected = {
-        ("GET", "/api/v1/fees/dues"): ["fee:view"],
-        ("GET", "/api/v1/fees/catalogue"): ["fee:view"],
-        ("GET", "/api/v1/fees/structures"): ["fee:view"],
-        ("GET", "/api/v1/fees/receipts"): ["fee:view"],
-        ("GET", "/api/v1/fees/refunds"): ["fee:view"],
-        ("GET", "/api/v1/fees/adjustments"): ["fee:view"],
-        ("POST", "/api/v1/fees/receipts"): ["fee:collect"],
-        ("POST", "/api/v1/fees/receipts/{receipt_id}/cancel"): ["fee:manage"],
-        ("POST", "/api/v1/fees/receipts/{receipt_id}/reactivate"): ["fee:manage"],
-        ("POST", "/api/v1/fees/adjustments/{adjustment_id}/approve"): ["fee:manage"],
-        ("POST", "/api/v1/fees/adjustments/{adjustment_id}/reject"): ["fee:manage"],
-        ("POST", "/api/v1/fees/refunds/{refund_id}/pay"): ["refund:pay"],
-        ("POST", "/api/v1/fees/structures"): ["fee:manage"],
-        ("POST", "/api/v1/fees/agreements"): ["fee:manage"],
+        # The first permission is the precise grant; the second is the
+        # explicit staging fallback for older tenant role matrices.
+        ("GET", "/api/v1/fees/dues"): ["fee:view", "report:view"],
+        ("GET", "/api/v1/fees/catalogue"): ["fee:view", "report:view"],
+        ("GET", "/api/v1/fees/structures"): ["fee:view", "report:view"],
+        ("GET", "/api/v1/fees/receipts"): ["fee:view", "report:view"],
+        ("GET", "/api/v1/fees/refunds"): ["fee:view", "report:view"],
+        ("GET", "/api/v1/fees/adjustments"): ["fee:view", "report:view"],
+        ("POST", "/api/v1/fees/receipts"): ["fee:collect", "workflow:admin"],
+        ("POST", "/api/v1/fees/receipts/{receipt_id}/cancel"): ["fee:manage", "workflow:admin"],
+        ("POST", "/api/v1/fees/receipts/{receipt_id}/reactivate"): ["fee:manage", "workflow:admin"],
+        ("POST", "/api/v1/fees/adjustments/{adjustment_id}/approve"): ["fee:manage", "workflow:admin"],
+        ("POST", "/api/v1/fees/adjustments/{adjustment_id}/reject"): ["fee:manage", "workflow:admin"],
+        ("POST", "/api/v1/fees/refunds/{refund_id}/pay"): ["refund:pay", "workflow:admin"],
+        ("POST", "/api/v1/fees/structures"): ["fee:manage", "workflow:admin"],
+        ("POST", "/api/v1/fees/agreements"): ["fee:manage", "workflow:admin"],
     }
     for (method, path), perms in expected.items():
         found = None

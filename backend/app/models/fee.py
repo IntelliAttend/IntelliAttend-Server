@@ -84,6 +84,10 @@ class FeeFirm(Base):
         onupdate=lambda: datetime.now(UTC),
     )
 
+    __table_args__ = (
+        UniqueConstraint("institution_id", "code", name="uq_fee_firms_tenant_code"),
+    )
+
 
 class FeeHead(Base):
     """A component of a firm - one line on a fee bill."""
@@ -120,6 +124,10 @@ class FeeHead(Base):
         nullable=False,
         default=lambda: datetime.now(UTC),
         onupdate=lambda: datetime.now(UTC),
+    )
+
+    __table_args__ = (
+        UniqueConstraint("institution_id", "code", name="uq_fee_heads_tenant_code"),
     )
 
 
@@ -170,6 +178,10 @@ class FeeStructure(Base):
             name="fk_fee_structures_campus",
             ondelete="RESTRICT",
         ),
+        UniqueConstraint(
+            "institution_id", "code", "version",
+            name="uq_fee_structures_tenant_code_version",
+        ),
     )
 
 
@@ -192,6 +204,12 @@ class FeeStructureLine(Base):
     currency_code: Mapped[str] = mapped_column(String(3), nullable=False, default="INR")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "structure_id", "head_id", name="uq_fee_structure_lines_structure_head"
+        ),
     )
 
 

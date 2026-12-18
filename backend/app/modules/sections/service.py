@@ -9,6 +9,7 @@ from app.core.tenancy.ids import tenant_scoped_id
 from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.models.department import Section
 from app.models.enrollment import Enrollment
+from app.models.user import User
 
 logger = logging.getLogger(__name__)
 
@@ -44,12 +45,22 @@ class SectionService:
 
             out = []
             for sec in sections:
+                # ADMIN-003: roster counts use the same "active person"
+                # predicate as the other people surfaces.
+                from app.models.user import User
+
                 count_result = await session.execute(
-                    select(func.count(func.distinct(Enrollment.student_id)))
-                    .select_from(Enrollment)
-                    .where(
-                        Enrollment.section_id == sec.id,
-                        Enrollment.status == "active",
+                    scope_select(
+                        select(func.count(func.distinct(Enrollment.student_id)))
+                        .select_from(Enrollment)
+                        .join(User, User.id == Enrollment.student_id)
+                        .where(
+                            Enrollment.section_id == sec.id,
+                            Enrollment.status == "active",
+                            User.is_active.is_(True),  # noqa: E712
+                            User.deleted_at.is_(None),
+                        ),
+                        Enrollment,
                     )
                 )
                 student_count = count_result.scalar() or 0
@@ -84,9 +95,12 @@ class SectionService:
                     Enrollment.student_id,
                     func.count(func.distinct(Enrollment.course_code)).label("course_count"),
                 ), Enrollment)
+                .join(User, User.id == Enrollment.student_id)
                 .where(
                     Enrollment.section_id == section_id,
                     Enrollment.status == "active",
+                    User.is_active.is_(True),  # noqa: E712
+                    User.deleted_at.is_(None),
                 )
                 .group_by(Enrollment.student_id)
             )
@@ -263,11 +277,20 @@ class SectionService:
 
     @staticmethod
     async def update_section(section_id: str, data: dict) -> None:
+        data = dict(data)
+        expected = data.pop("expected_updated_at", None)
         factory = get_session_factory()
         async with factory() as session:
             section = guard_fetch_or_none(await session.get(Section, section_id))
             if not section:
                 raise ValueError("SECTION_NOT_FOUND")
+
+            # ADMIN-004: refuse a stale section save.
+            if expected is not None and section.updated_at is not None:
+                loaded = expected.replace(tzinfo=None) if expected.tzinfo else expected
+                current = section.updated_at.replace(tzinfo=None) if section.updated_at.tzinfo else section.updated_at
+                if current != loaded:
+                    raise ValueError("VERSION_CONFLICT")
 
             for key, value in data.items():
                 if value is not None and hasattr(section, key):

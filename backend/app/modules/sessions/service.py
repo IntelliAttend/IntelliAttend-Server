@@ -8,7 +8,6 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.core.authorization import AuthContext
 from app.core.config import settings
-from app.core.constants import UserRole
 from app.core.database import get_session_factory
 from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.core.time import current_timezone, local_to_utc
@@ -174,12 +173,13 @@ class SessionService:
           - Other roles: denied
 
         The admin panel's SessionDetail is also used on the faculty dashboard
-        route, so faculty must be scoped to their own sessions here too.
+        route, so anyone without the attendance-override capability is scoped
+        to sessions they own. Role labels are tenant-defined and never used.
         """
-        from app.core.constants import UserRole
+        from app.core.rbac.permissions import Permission
 
         if ctx is not None:
-            if ctx.role == UserRole.FACULTY:
+            if Permission.ATTENDANCE_OVERRIDE.value not in ctx.permissions:
                 owns = None
                 factory = get_session_factory()
                 async with factory() as check_db:
@@ -191,13 +191,6 @@ class SessionService:
                         status_code=403,
                         detail="You can only view attendance for sessions you own",
                     )
-            elif ctx.role not in (
-                UserRole.ADMIN,
-                UserRole.SUPER_ADMIN,
-                UserRole.PRINCIPAL,
-                UserRole.HOD,
-            ):
-                raise HTTPException(status_code=403, detail="Not authorized to view session")
 
         factory = get_session_factory()
         async with factory() as db:
@@ -312,12 +305,15 @@ class SessionService:
     ) -> dict:
         """Edit attendance for a session (upsert present/absent per student).
 
-        Authorization:
-          - Admin / principal / HOD / super_admin: any session.
-          - Faculty: only sessions owned by that faculty (session.faculty_id == ctx.user_id).
+        Authorization (role names are institution-owned — no literal role checks):
+          - anyone holding ``attendance:override`` may edit any session;
+          - everyone else may only edit sessions they own
+            (``session.faculty_id == ctx.user_id``).
 
         An edit implies the attendance is final, so `submitted_at` is set if missing.
         """
+        from app.core.rbac.permissions import Permission
+
         allowed_statuses = {"present", "absent"}
 
         factory = get_session_factory()
@@ -326,20 +322,14 @@ class SessionService:
             if not session:
                 raise HTTPException(status_code=404, detail="Session not found")
 
-            # Authorization
-            if ctx.role == UserRole.FACULTY:
+            # Authorization: capability first, ownership otherwise. Role
+            # labels are tenant-defined, so they are never compared here.
+            if Permission.ATTENDANCE_OVERRIDE.value not in ctx.permissions:
                 if session.faculty_id != ctx.user_id:
                     raise HTTPException(
                         status_code=403,
                         detail="You can only modify attendance for sessions you own",
                     )
-            elif ctx.role not in (
-                UserRole.ADMIN,
-                UserRole.SUPER_ADMIN,
-                UserRole.PRINCIPAL,
-                UserRole.HOD,
-            ):
-                raise HTTPException(status_code=403, detail="Not authorized to modify attendance")
 
             now = datetime.now(UTC)
 

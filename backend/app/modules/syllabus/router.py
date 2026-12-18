@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 
 from app.core.authorization import AuthContext, authorize
+from app.core.rbac.permissions import Permission
 from app.modules.syllabus.service import SyllabusService
 
 router = APIRouter(prefix="/v2/syllabus", tags=["Syllabus & Curriculum"])
@@ -63,7 +64,7 @@ async def get_topic_completions(
 async def mark_topic_completion(
     code: str,
     payload: TopicCompletionRequest,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CURRICULUM_UPDATE])),
 ):
     return await SyllabusService.mark_topic_completion(
         syllabus_unit_id=payload.syllabus_unit_id,

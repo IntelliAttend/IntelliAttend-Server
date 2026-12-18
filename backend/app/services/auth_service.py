@@ -8,7 +8,7 @@ Keys:
 """
 
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 
 from fastapi import HTTPException, Request, status
 from firebase_admin import auth
@@ -180,12 +180,17 @@ class AuthService:
         pass  # Device binding check disabled — allow login with valid credentials
 
         # ── Device match — update metadata ──
-        await user_repo.update_user(
-            user_id,
-            {
-                "firebase_uid": uid,
-            },
-        )
+        updates: dict = {"firebase_uid": uid}
+        # A fresh sign-in after a logout clears the revocation stamp. Only a
+        # token issued AFTER the stamp is allowed to do that — replaying an
+        # old token must not lift its own revocation.
+        revoked = getattr(user_data, "permission_revoked_at", None)
+        issued = decoded_token.get("auth_time") or decoded_token.get("iat")
+        if revoked is not None:
+            revoked_at = revoked if revoked.tzinfo else revoked.replace(tzinfo=UTC)
+            if issued is not None and float(issued) > revoked_at.timestamp():
+                updates["permission_revoked_at"] = None
+        await user_repo.update_user(user_id, updates)
 
         # ── Device binding disabled — skip last_seen_at update ──
         # registered_device.last_seen_at = datetime.now(timezone.utc).replace(tzinfo=None)

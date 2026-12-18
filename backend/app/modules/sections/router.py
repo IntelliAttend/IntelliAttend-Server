@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
+from app.core.rbac.permissions import Permission
 from app.core.tenancy.scoped import request_scope
 from app.modules.sections.schemas import (
     CreateSectionRequest,
@@ -44,7 +45,7 @@ async def get_section(
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_section(
     body: CreateSectionRequest,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.DEPARTMENT_CREATE])),
 ):
     try:
         result = await SectionService.create_section(body.model_dump())
@@ -62,7 +63,7 @@ async def create_section(
 async def update_section(
     section_id: str,
     body: UpdateSectionRequest,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.DEPARTMENT_CREATE])),
 ):
     try:
         await SectionService.update_section(section_id, body.model_dump(exclude_none=True))
@@ -70,13 +71,18 @@ async def update_section(
     except ValueError as e:
         if str(e) == "SECTION_NOT_FOUND":
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Section not found")
+        if str(e) == "VERSION_CONFLICT":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Section was changed by someone else. Reload and retry.",
+            )
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
 
 @router.delete("/{section_id}")
 async def delete_section(
     section_id: str,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.DEPARTMENT_CREATE])),
 ):
     try:
         await SectionService.delete_section(section_id)

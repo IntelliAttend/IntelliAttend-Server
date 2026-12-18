@@ -56,7 +56,7 @@ class SeatingAllocate(BaseModel):
 class MarkEntry(BaseModel):
     registration_id: str = Field(..., min_length=1, max_length=40)
     exam_subject_id: str = Field(..., min_length=1, max_length=40)
-    marks_obtained: float | None = None
+    marks_obtained: float | None = Field(None, ge=0)
     remarks: str | None = Field(None, max_length=255)
 
 

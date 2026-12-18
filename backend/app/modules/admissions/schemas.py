@@ -2,7 +2,9 @@
 
 from datetime import date
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+from app.core.validation import email_format, past_date
 
 
 class StudentGuardianCreate(BaseModel):
@@ -422,6 +424,32 @@ class AdmissionCreate(BaseModel):
     )
     attachment_ids: list[str] = Field(default_factory=list)
 
+    @field_validator("dob")
+    @classmethod
+    def _dob_not_future(cls, value):
+        return past_date(value)
+
+    @field_validator("student_email", "guardian_email", "contact_emails")
+    @classmethod
+    def _emails_valid(cls, value):
+        return email_format(value)
+
+    @field_validator("guardians")
+    @classmethod
+    def _guardian_emails_valid(cls, value):
+        if value:
+            for guardian in value:
+                guardian.email = email_format(guardian.email)
+        return value
+
+    @field_validator("contacts")
+    @classmethod
+    def _contact_emails_valid(cls, value):
+        if value:
+            for contact in value:
+                contact.email = email_format(contact.email)
+        return value
+
 
 class PublicAdmissionApply(BaseModel):
     """Unauthenticated online application (public portal)."""
@@ -450,6 +478,16 @@ class PublicAdmissionApply(BaseModel):
     category: str | None = Field(None, max_length=20, description="Admission service enabled by the institution")
     campus_id: str | None = Field(None, max_length=50)
     remarks: str | None = None
+
+    @field_validator("dob")
+    @classmethod
+    def _dob_not_future(cls, value):
+        return past_date(value)
+
+    @field_validator("guardian_email")
+    @classmethod
+    def _guardian_email_valid(cls, value):
+        return email_format(value)
 
 
 class DocumentVerifyRequest(BaseModel):

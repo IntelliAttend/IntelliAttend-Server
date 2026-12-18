@@ -26,13 +26,34 @@ class _EmptyResult:
     def scalar_one_or_none(self):
         return None
 
+    def first(self):
+        return None
+
+
+class _RosterResult:
+    def __init__(self, value):
+        self.value = value
+
+    def scalar_one_or_none(self):
+        return self.value
+
+    def first(self):
+        return (self.value,) if self.value else None
+
 
 class _FakeSession:
     def __init__(self) -> None:
         self.statements: list[object] = []
+        self._n = 0
 
     async def execute(self, stmt):
         self.statements.append(stmt)
+        self._n += 1
+        # Each write now does: session lookup → roster check → insert.
+        if self._n % 3 == 1:
+            return _RosterResult("sec-1")
+        if self._n % 3 == 2:
+            return _RosterResult("enr-1")
         return _EmptyResult()
 
     async def commit(self) -> None:
@@ -52,8 +73,10 @@ class _FakeContext:
 
 @pytest.mark.asyncio
 async def test_duplicate_offline_replay_is_idempotent_and_never_updates():
+    from app.core.tenancy.context import TenantContext, set_tenant_context
     from app.repositories.attendance_repository import AttendanceRepository
 
+    set_tenant_context(TenantContext(tenant_id="tenant-1", user_id="u1", role="board"))
     session = _FakeSession()
     repo = AttendanceRepository.__new__(AttendanceRepository)
     repo.session_factory = lambda: _FakeContext(session)
@@ -67,8 +90,8 @@ async def test_duplicate_offline_replay_is_idempotent_and_never_updates():
     assert await repo.create_attendance_record_pg(**kwargs) is None
     assert await repo.create_attendance_record_pg(**kwargs) is None  # replay again
 
-    assert len(session.statements) == 2
-    compiled = str(session.statements[0].compile(dialect=postgresql.dialect()))
+    assert len(session.statements) == 6
+    compiled = str(session.statements[2].compile(dialect=postgresql.dialect()))
     assert "ON CONFLICT (session_id, student_id) DO NOTHING" in compiled
     assert "RETURNING" in compiled
     assert "DO UPDATE" not in compiled

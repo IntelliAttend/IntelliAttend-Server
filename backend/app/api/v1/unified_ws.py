@@ -75,6 +75,13 @@ async def legacy_section_websocket(websocket: WebSocket, section_id: str):
         logger.warning("WS(legacy) AUTH FAILED: missing token")
         return
 
+    # SECURITY-004: legacy raw-token URL auth is development-only.
+    if settings.ENVIRONMENT.strip().lower() not in {"development", "local", "test"}:
+        await websocket.accept()
+        await websocket.close(code=1008, reason="Legacy token URL auth disabled")
+        logger.warning("WS(legacy) AUTH FAILED: raw token rejected outside development")
+        return
+
     try:
         from firebase_admin import auth as firebase_auth
 
@@ -230,6 +237,16 @@ async def unified_websocket(websocket: WebSocket):
             logger.warning("WS AUTH FAILED: ticket error: %s", e)
             return
     elif token:
+        # SECURITY-004: a long-lived token in a URL query string leaks into
+        # proxy logs and browser history. Only the short-lived one-time ticket
+        # is acceptable outside development.
+        from app.core.config import settings
+
+        if settings.ENVIRONMENT.strip().lower() not in {"development", "local", "test"}:
+            await websocket.accept()
+            await websocket.close(code=1008, reason="Raw token in WS URL is not allowed; use a ticket")
+            logger.warning("WS AUTH FAILED: raw token rejected outside development")
+            return
         try:
             if token_type == "firebase":
                 from firebase_admin import auth as firebase_auth
@@ -387,6 +404,23 @@ async def unified_websocket(websocket: WebSocket):
 
     elif role in ("smartboard", "board"):
         if query_session_id:
+            # SMARTBOARD-003: reuse the connect-path visibility rule for the
+            # session named in the query string. A board may only watch the
+            # session running on its own board, in its own tenant.
+            from app.core.tenancy.websocket_auth import session_is_visible, user_tenant
+
+            caller_tenant = await user_tenant(str(user_id))
+            if not await session_is_visible(
+                query_session_id, tenant_id=caller_tenant, board_id=str(user_id)
+            ):
+                await websocket.close(code=1008, reason="Session not accessible")
+                logger.warning(
+                    "WS AUTH FAILED: board=%s may not watch session=%s",
+                    user_id,
+                    query_session_id,
+                )
+                return
+
             manager.join_room(websocket, f"attendance:{query_session_id}")
             logger.info("WS JOINED ROOM: board=%s room=attendance:%s", user_id, query_session_id)
 
@@ -441,6 +475,16 @@ async def unified_websocket(websocket: WebSocket):
             elif msg_type == "join_session" and role == "faculty":
                 join_session_id = message.get("session_id")
                 if join_session_id:
+                    # SMARTBOARD-003: a mid-socket join must repeat the
+                    # visibility check done when the socket first opened.
+                    from app.core.tenancy.websocket_auth import session_is_visible, user_tenant
+
+                    caller_tenant = await user_tenant(str(user_id))
+                    if not await session_is_visible(join_session_id, tenant_id=caller_tenant):
+                        await websocket.send_json(
+                            {"type": "error", "error_code": "SESSION_NOT_ACCESSIBLE"}
+                        )
+                        continue
                     manager.join_room(websocket, f"attendance:{join_session_id}")
                     logger.info(
                         "WS JOINED ROOM (late): faculty=%s room=attendance:%s",
@@ -499,15 +543,17 @@ async def unified_websocket(websocket: WebSocket):
 
             elif msg_type == "attendance_submit" and role in ("board", "smartboard", "faculty"):
                 sess_id = query_session_id or message.get("session_id")
-                await _handle_attendance_submit(websocket, message, sess_id)
+                board_identity = user_id if role in ("board", "smartboard") else None
+                await _handle_attendance_submit(websocket, message, sess_id, board_identity)
 
             elif msg_type == "attendance_save_draft" and role in ("board", "smartboard", "faculty"):
                 sess_id = query_session_id or message.get("session_id")
-                await _handle_attendance_save_draft(websocket, message, sess_id)
+                board_identity = user_id if role in ("board", "smartboard") else None
+                await _handle_attendance_save_draft(websocket, message, sess_id, board_identity)
 
             elif msg_type == "attendance_tap" and role in ("board", "smartboard"):
                 sess_id = query_session_id or message.get("session_id")
-                await _handle_attendance_tap(websocket, message, sess_id)
+                await _handle_attendance_tap(websocket, message, sess_id, user_id)
 
             elif msg_type == "UPDATE_VERIFIED" and role in ("board", "smartboard"):
                 await _handle_update_verified(websocket, message, user_id)
@@ -912,15 +958,15 @@ async def board_websocket(websocket: WebSocket, board_id: str):
 
                 elif msg_type == "attendance_submit":
                     sess_id = session_id or message.get("session_id")
-                    await _handle_attendance_submit(websocket, message, sess_id)
+                    await _handle_attendance_submit(websocket, message, sess_id, board_id)
 
                 elif msg_type == "attendance_save_draft":
                     sess_id = session_id or message.get("session_id")
-                    await _handle_attendance_save_draft(websocket, message, sess_id)
+                    await _handle_attendance_save_draft(websocket, message, sess_id, board_id)
 
                 elif msg_type == "attendance_tap":
                     sess_id = session_id or message.get("session_id")
-                    await _handle_attendance_tap(websocket, message, sess_id)
+                    await _handle_attendance_tap(websocket, message, sess_id, board_id)
 
                 elif msg_type == "UPDATE_VERIFIED":
                     await _handle_update_verified(websocket, message, board_id)
@@ -941,6 +987,22 @@ async def board_websocket(websocket: WebSocket, board_id: str):
                                 "BOARD WS join_session: board=%s session=%s not found",
                                 board_id,
                                 sid,
+                            )
+                            continue
+                        # SMARTBOARD-003: a board may only join its own session.
+                        from app.services.board.board_mark_service import BoardMarkService
+
+                        try:
+                            await BoardMarkService.assert_board_session_binding(sess, board_id)
+                        except ValueError as exc:
+                            logger.warning(
+                                "BOARD WS join_session denied: board=%s session=%s reason=%s",
+                                board_id,
+                                sid,
+                                exc,
+                            )
+                            await websocket.send_json(
+                                {"type": "error", "error_code": str(exc)}
                             )
                             continue
                         session_id = sid
@@ -1021,6 +1083,7 @@ async def _handle_attendance_submit(
     websocket: WebSocket,
     message: dict,
     session_id: str | None = None,
+    authenticated_board_id: str | None = None,
 ) -> None:
     """Process attendance_submit via BoardMarkService.
 
@@ -1055,17 +1118,23 @@ async def _handle_attendance_submit(
         )
         return
 
-    board_id = message.get("board_id", "smartboard")
+    # SMARTBOARD-003: board identity comes from the authenticated socket,
+    # never from the client message. Faculty callers (no board identity) keep
+    # the legacy device label only for the audit trail.
+    board_id = authenticated_board_id or message.get("board_id", "smartboard")
 
     try:
         from app.services.board.board_mark_service import BoardMarkService
 
-        result = await BoardMarkService.mark_students(
-            session_id=sid,
-            present_student_ids=present_ids,
-            absent_student_ids=absent_ids,
-            board_id=board_id,
-        )
+        mark_kwargs = {
+            "session_id": sid,
+            "present_student_ids": present_ids,
+            "absent_student_ids": absent_ids,
+            "board_id": board_id,
+        }
+        if authenticated_board_id:
+            mark_kwargs["enforce_binding"] = True
+        result = await BoardMarkService.mark_students(**mark_kwargs)
 
         await websocket.send_json(
             {
@@ -1111,6 +1180,7 @@ async def _handle_attendance_save_draft(
     websocket: WebSocket,
     message: dict,
     session_id: str | None = None,
+    authenticated_board_id: str | None = None,
 ) -> None:
     """Process attendance_save_draft — writes records without finalizing.
 
@@ -1142,18 +1212,22 @@ async def _handle_attendance_save_draft(
         )
         return
 
-    board_id = message.get("board_id", "smartboard")
+    # SMARTBOARD-003: never trust a client-supplied board_id on a board socket.
+    board_id = authenticated_board_id or message.get("board_id", "smartboard")
 
     try:
         from app.services.board.board_mark_service import BoardMarkService
 
-        result = await BoardMarkService.mark_students(
-            session_id=sid,
-            present_student_ids=present_ids,
-            absent_student_ids=absent_ids,
-            board_id=board_id,
-            finalize=False,
-        )
+        mark_kwargs = {
+            "session_id": sid,
+            "present_student_ids": present_ids,
+            "absent_student_ids": absent_ids,
+            "board_id": board_id,
+            "finalize": False,
+        }
+        if authenticated_board_id:
+            mark_kwargs["enforce_binding"] = True
+        result = await BoardMarkService.mark_students(**mark_kwargs)
 
         await websocket.send_json(
             {
@@ -1199,6 +1273,7 @@ async def _handle_attendance_tap(
     websocket: WebSocket,
     message: dict,
     session_id: str | None = None,
+    authenticated_board_id: str | None = None,
 ) -> None:
     """Process attendance_tap — individual SmartBoard tap, persisted immediately.
 
@@ -1300,7 +1375,26 @@ async def _handle_attendance_tap(
         return
 
     status = message.get("status", "present")
-    board_id = message.get("board_id", "smartboard")
+    # SMARTBOARD-003: board identity from the authenticated socket only.
+    board_id = authenticated_board_id or message.get("board_id", "smartboard")
+
+    if authenticated_board_id:
+        try:
+            from app.repositories.session_repository import SessionRepository
+            from app.services.board.board_mark_service import BoardMarkService
+
+            sess = await SessionRepository().find_one(id=sid)
+            if not sess:
+                await websocket.send_json(
+                    {"type": "attendance_tap_ack", "success": False, "error": "SESSION_NOT_FOUND"}
+                )
+                return
+            await BoardMarkService.assert_board_session_binding(sess, authenticated_board_id)
+        except ValueError as exc:
+            await websocket.send_json(
+                {"type": "attendance_tap_ack", "success": False, "error": str(exc)}
+            )
+            return
 
     try:
         from app.repositories.attendance_repository import AttendanceRepository

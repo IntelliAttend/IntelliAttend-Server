@@ -1348,19 +1348,13 @@ async def mark_batch_attendance(
     factory = get_session_factory()
     async with factory() as db_session:
         existing = await db_session.get(AttendanceSessionModel, session_id)
+        # ATTENDANCE-005: never fabricate a CLOSED session from a client-supplied
+        # id — that turned a typo into a write into an unrelated session.
         if not existing:
-            new_session = AttendanceSessionModel(
-                id=session_id,
-                section_id=request.section_id,
-                course_code=request.course_code,
-                faculty_id=ctx.user_id,
-                status="CLOSED",
-                session_type="manual",
-                started_at=datetime.now(UTC),
-                ended_at=datetime.now(UTC),
-            )
-            db_session.add(new_session)
-            await db_session.commit()
+            raise HTTPException(status_code=404, detail="Session not found")
+        # Faculty may only mark their own sessions.
+        if existing.faculty_id not in (ctx.user_id, ctx.email):
+            raise HTTPException(status_code=403, detail="Not your attendance session")
 
     for record in request.records:
         try:

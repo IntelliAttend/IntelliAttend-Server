@@ -25,6 +25,7 @@ Usage in repositories:
 """
 
 import logging
+import os
 from collections.abc import Callable
 from typing import Any
 
@@ -294,6 +295,7 @@ def authorize(
     permissions: list[Permission] | None = None,
     require_active: bool = True,
     platform_admin: bool = False,
+    any_of: bool = False,
 ) -> Callable:
     """Unified authorization dependency.
 
@@ -487,15 +489,14 @@ def authorize(
         # go through this path. No waiting for natural token expiry.
         revoked = getattr(user, "permission_revoked_at", None)
         if revoked is not None:
-            from datetime import UTC
-
-            issued = decoded.get("auth_time") or decoded.get("iat")
-            revoked_at = revoked if revoked.tzinfo else revoked.replace(tzinfo=UTC)
-            if issued is not None and float(issued) <= revoked_at.timestamp():
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail={"error_code": "AUTHORITY_REVOKED"},
-                )
+            # The stamp is authoritative. Comparing it to the token's iat is
+            # unreliable (the Auth emulator reports local time as epoch), and
+            # a revoked token must fail closed. A successful fresh sign-in
+            # clears this stamp in AuthService.verify_session.
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={"error_code": "AUTHORITY_REVOKED"},
+            )
 
         # Backfill firebase_uid if missing
         if not user.firebase_uid and uid:
@@ -589,15 +590,17 @@ def authorize(
         # unchanged until it does.
         ctx.permissions = await _resolve_permissions(user, tenant_context, ctx.permissions, ctx)
 
-        # Step 5: Permission check
+        # Step 5: Permission check. any_of=True is an explicit fallback for
+        # tenants whose role matrix predates a newer, narrower permission.
         if permissions:
-            missing = [p for p in permissions if p.value not in ctx.permissions]
-            if missing:
+            present = [p for p in permissions if p.value in ctx.permissions]
+            denied = not present if any_of else len(present) != len(permissions)
+            if denied:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail={
                         "error_code": "INSUFFICIENT_PERMISSIONS",
-                        "message": f"Missing required permissions: {[p.value for p in missing]}",
+                        "message": f"Missing required permissions: {[p.value for p in permissions]}",
                     },
                 )
 
@@ -840,9 +843,22 @@ async def _verify_firebase_token(token: str) -> dict[str, Any]:
     import anyio
 
     try:
+        # check_revoked makes Firebase-side sign-out/password changes usable,
+        # but the Auth emulator implements neither revocation nor real signing;
+        # the server-side stamp still revokes tokens there. Clock skew is the
+        # institution's own setting (from school-dev).
+        from app.core.config import settings
+
+        emulator = bool(
+            os.getenv("FIREBASE_AUTH_EMULATOR_HOST") or settings.FIREBASE_AUTH_EMULATOR_HOST
+        )
+        if emulator:
+            return await anyio.to_thread.run_sync(firebase_auth.verify_id_token, token)
         return await anyio.to_thread.run_sync(
             lambda: firebase_auth.verify_id_token(
-                token, clock_skew_seconds=settings.FIREBASE_CLOCK_SKEW_SECONDS
+                token,
+                check_revoked=True,
+                clock_skew_seconds=settings.FIREBASE_CLOCK_SKEW_SECONDS,
             )
         )
     except ValueError as exc:

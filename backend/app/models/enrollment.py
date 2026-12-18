@@ -2,6 +2,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import (
     BigInteger,
+    CheckConstraint,
     Date,
     DateTime,
     ForeignKey,
@@ -98,6 +99,16 @@ class TimetableSlot(Base):
     )
     created_at: Mapped[datetime] = mapped_column(nullable=False, default=_naive_utcnow)
     updated_at: Mapped[datetime] = mapped_column(nullable=False, default=_naive_utcnow)
+
+    __table_args__ = (
+        # ATTENDANCE-010: the service checks overlaps, but the DB must refuse
+        # a double-booking that races two writers.
+        UniqueConstraint(
+            "institution_id", "section_id", "day_of_week", "start_time",
+            name="uq_timetable_section_day_start",
+        ),
+        CheckConstraint("end_time > start_time", name="ck_timetable_end_after_start"),
+    )
 
 
 class TimetableOverride(Base):

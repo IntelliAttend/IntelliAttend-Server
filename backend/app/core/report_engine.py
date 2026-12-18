@@ -892,7 +892,10 @@ def _render_xlsx(result: dict[str, Any]) -> bytes:
 
     workbook = Workbook()
     sheet = workbook.active
-    sheet.title = (result.get("name") or "Report")[:31]
+    # API-012: report names are tenant-owned free text, not valid sheet names.
+    from app.core.excel_titles import safe_sheet_name
+
+    sheet.title = safe_sheet_name(result.get("name") or "Report")
     columns = result["columns"]
     sheet.append([c["label"] for c in columns])
     for row in result["rows"]:

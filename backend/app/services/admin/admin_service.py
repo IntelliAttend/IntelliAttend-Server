@@ -129,7 +129,10 @@ class AdminService:
         """Create a timetable slot in PostgreSQL."""
         from datetime import time
 
+        from sqlalchemy import or_, select
+
         from app.core.database import get_session_factory
+        from app.core.tenancy.repository import scope_select
         from app.models.enrollment import TimetableSlot
 
         section_id = data.get("section_id") or data.get("section")
@@ -144,12 +147,8 @@ class AdminService:
         end_str = data.get("end_time", "10:00")
         slot_type = data.get("slot_type", "regular")
 
-        try:
-            sh, sm = map(int, start_str.split(":"))
-            eh, em = map(int, end_str.split(":"))
-        except (ValueError, TypeError):
-            sh, sm, eh, em = 9, 0, 10, 0
-
+        # ATTENDANCE-010: never coerce an invalid time/day into a plausible
+        # one. A bad cell must be rejected loudly, not silently rescheduled.
         if isinstance(day_of_week, str):
             day_map = {
                 "monday": 1,
@@ -160,11 +159,55 @@ class AdminService:
                 "saturday": 6,
                 "sunday": 7,
             }
-            day_of_week = day_map.get(day_of_week.lower(), 1)
+            if day_of_week.lower() not in day_map:
+                raise ValueError("INVALID_DAY_OF_WEEK")
+            day_of_week = day_map[day_of_week.lower()]
+        if not isinstance(day_of_week, int) or not 1 <= day_of_week <= 7:
+            raise ValueError("INVALID_DAY_OF_WEEK")
+
+        try:
+            sh, sm = map(int, str(start_str).split(":"))
+            eh, em = map(int, str(end_str).split(":"))
+        except (ValueError, TypeError):
+            raise ValueError("INVALID_TIME_FORMAT")
+        if not (0 <= sh <= 23 and 0 <= sm <= 59 and 0 <= eh <= 23 and 0 <= em <= 59):
+            raise ValueError("INVALID_TIME_FORMAT")
+        if (sh, sm) >= (eh, em):
+            raise ValueError("END_BEFORE_START")
 
         factory = get_session_factory()
         async with factory() as session:
             from app.core.tenancy.repository import stamp_if_context
+
+            # ATTENDANCE-010: a fabricated room id would fail the FK with a
+            # 500; refuse it with a clear client error instead.
+            if room_id:
+                from app.models.department import Room
+
+                room_exists = await session.scalar(
+                    scope_select(select(Room.id), Room).where(Room.id == room_id)
+                )
+                if room_exists is None:
+                    raise ValueError("ROOM_NOT_FOUND")
+
+            # Overlap: the same section, room or faculty cannot be in two
+            # places at once on the same day.
+            from app.models.enrollment import TimetableSlot as _ExistingSlot
+
+            overlap_stmt = scope_select(select(_ExistingSlot.id), _ExistingSlot).where(
+                _ExistingSlot.day_of_week == day_of_week,
+                _ExistingSlot.start_time < time(eh, em),
+                _ExistingSlot.end_time > time(sh, sm),
+            )
+            overlap_stmt = overlap_stmt.where(
+                or_(
+                    _ExistingSlot.section_id == section_id,
+                    _ExistingSlot.room_id == room_id if room_id else False,
+                    _ExistingSlot.faculty_id == faculty_id if faculty_id else False,
+                )
+            )
+            if (await session.execute(overlap_stmt.limit(1))).first() is not None:
+                raise ValueError("SLOT_OVERLAP")
 
             slot = TimetableSlot(
                 course_code=course_code,

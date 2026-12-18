@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
+from app.core.rbac.permissions import Permission
 from app.modules.timetable.day_schedule_resolver import DayScheduleResolver
 from app.modules.timetable.resolver import TimetableResolver
 from app.modules.timetable.version_service import TimetableVersionService
@@ -17,7 +18,7 @@ async def list_versions(section_id: str, ctx: AuthContext = Depends(authorize())
 
 
 @router.post("", status_code=201)
-async def create_draft(body: dict, ctx: AuthContext = Depends(authorize())):
+async def create_draft(body: dict, ctx: AuthContext = Depends(authorize(permissions=[Permission.TIMETABLE_PUBLISH, Permission.COURSE_CREATE], any_of=True))):
     vid = await TimetableVersionService.create_draft(
         section_id=body["section_id"],
         term_id=body.get("term_id"),
@@ -58,7 +59,7 @@ async def get_version(version_id: str, ctx: AuthContext = Depends(authorize())):
 
 
 @router.put("/{version_id}/entries")
-async def upsert_entry(version_id: str, body: dict, ctx: AuthContext = Depends(authorize())):
+async def upsert_entry(version_id: str, body: dict, ctx: AuthContext = Depends(authorize(permissions=[Permission.TIMETABLE_PUBLISH, Permission.COURSE_CREATE], any_of=True))):
     await TimetableVersionService.upsert_entry(
         version_id=version_id,
         day_of_week=body["day_of_week"],
@@ -77,7 +78,7 @@ async def upsert_entry(version_id: str, body: dict, ctx: AuthContext = Depends(a
 
 
 @router.post("/{version_id}/sync-from-slots")
-async def sync_from_slots(version_id: str, ctx: AuthContext = Depends(authorize())):
+async def sync_from_slots(version_id: str, ctx: AuthContext = Depends(authorize(permissions=[Permission.TIMETABLE_PUBLISH, Permission.COURSE_CREATE], any_of=True))):
     try:
         return await TimetableVersionService.sync_from_slots(version_id)
     except ValueError as e:
@@ -85,12 +86,12 @@ async def sync_from_slots(version_id: str, ctx: AuthContext = Depends(authorize(
 
 
 @router.post("/{version_id}/validate")
-async def validate(version_id: str, ctx: AuthContext = Depends(authorize())):
+async def validate(version_id: str, ctx: AuthContext = Depends(authorize(permissions=[Permission.TIMETABLE_PUBLISH, Permission.COURSE_CREATE], any_of=True))):
     return await TimetableVersionService.validate(version_id)
 
 
 @router.post("/{version_id}/publish")
-async def publish(version_id: str, body: dict, ctx: AuthContext = Depends(authorize())):
+async def publish(version_id: str, body: dict, ctx: AuthContext = Depends(authorize(permissions=[Permission.TIMETABLE_PUBLISH, Permission.COURSE_CREATE], any_of=True))):
     try:
         await TimetableVersionService.publish(
             version_id,
@@ -103,7 +104,7 @@ async def publish(version_id: str, body: dict, ctx: AuthContext = Depends(author
 
 
 @router.post("/{version_id}/retire")
-async def retire(version_id: str, ctx: AuthContext = Depends(authorize())):
+async def retire(version_id: str, ctx: AuthContext = Depends(authorize(permissions=[Permission.TIMETABLE_PUBLISH, Permission.COURSE_CREATE], any_of=True))):
     try:
         await TimetableVersionService.retire(version_id)
         return {"message": "retired"}

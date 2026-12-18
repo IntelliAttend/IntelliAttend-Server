@@ -24,6 +24,7 @@ class LeaveApplyRequest(BaseModel):
 
 class LeaveReviewRequest(BaseModel):
     action: str = Field(..., description="approve or reject")
+    comment: str | None = Field(None, max_length=500)
 
     @field_validator("action")
     @classmethod

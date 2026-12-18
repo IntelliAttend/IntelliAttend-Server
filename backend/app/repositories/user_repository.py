@@ -100,6 +100,7 @@ class UserRepository(BaseRepository[User]):
             "firebase_uid",
             "auth_status",
             "first_login_completed",
+            "permission_revoked_at",
             "is_test_account",
             "is_active",
         }
