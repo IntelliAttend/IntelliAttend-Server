@@ -39,6 +39,28 @@ def upgrade() -> None:
         "attendance_records_archive",
         ["session_id"],
     )
+    # This table is tenant-owned (it has institution_id) but is created long
+    # after 0066 installed the tenant policy. Without its own policy + FORCE
+    # the rehearsal/guard finds a decorative RLS backstop, so arm it here.
+    bind = op.get_bind()
+    if bind.dialect.name == "postgresql":
+        has_policy = bind.execute(
+            sa.text(
+                "SELECT 1 FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid "
+                "WHERE c.relname = 'attendance_records_archive' "
+                "AND p.polname = 'tenant_isolation'"
+            )
+        ).first()
+        if not has_policy:
+            bind.execute(
+                sa.text(
+                    "CREATE POLICY tenant_isolation ON attendance_records_archive FOR ALL "
+                    "USING (current_setting('app.current_platform', true) = 'true' "
+                    "OR institution_id = current_setting('app.current_institution_id', true))"
+                )
+            )
+        bind.execute(sa.text("ALTER TABLE attendance_records_archive ENABLE ROW LEVEL SECURITY"))
+        bind.execute(sa.text("ALTER TABLE attendance_records_archive FORCE ROW LEVEL SECURITY"))
 
 
 def downgrade() -> None:
