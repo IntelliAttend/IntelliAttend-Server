@@ -65,6 +65,9 @@ class Capability(StrEnum):
     RFID_RETIRE = "rfid.retire"
     RFID_LOOKUP = "rfid.lookup"
     RFID_SIMULATE = "rfid.simulate"
+    EMPLOYEE_VIEW = "employee.view"
+    EMPLOYEE_MANAGE = "employee.manage"
+    EMPLOYEE_ONBOARDING = "employee.onboarding"
 
 
 #: Each coarse capability is the alias of exactly one enforcement
@@ -101,6 +104,9 @@ CAPABILITY_PERMISSION: dict[Capability, Permission] = {
     Capability.RFID_RETIRE: Permission.RFID_RETIRE,
     Capability.RFID_LOOKUP: Permission.RFID_LOOKUP,
     Capability.RFID_SIMULATE: Permission.RFID_SIMULATE,
+    Capability.EMPLOYEE_VIEW: Permission.EMPLOYEE_VIEW,
+    Capability.EMPLOYEE_MANAGE: Permission.EMPLOYEE_UPDATE,
+    Capability.EMPLOYEE_ONBOARDING: Permission.EMPLOYEE_ONBOARDING_APPROVE,
 }
 
 
@@ -161,6 +167,9 @@ TEMPLATES: dict[str, dict[str, frozenset[Capability]]] = {
                 Capability.SETTINGS_EDIT,
                 Capability.REPORT_VIEW,
                 *_CARD_OPERATIONS,
+                Capability.EMPLOYEE_VIEW,
+                Capability.EMPLOYEE_MANAGE,
+                Capability.EMPLOYEE_ONBOARDING,
             }
         ),
         "hod": frozenset(
@@ -203,6 +212,9 @@ TEMPLATES["committee"] = {
             Capability.SETTINGS_EDIT,
             Capability.REPORT_VIEW,
             *_CARD_OPERATIONS,
+            Capability.EMPLOYEE_VIEW,
+            Capability.EMPLOYEE_MANAGE,
+            Capability.EMPLOYEE_ONBOARDING,
         }
     ),
     "registrar": frozenset(

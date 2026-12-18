@@ -3,20 +3,58 @@
   "owner": "IntelliAttend-Server",
   "purpose": "UI gate contract: every catalog module with a visible surface and every capability alias must have an owning AdminPanel route. AdminPanel must mirror this file in src/hooks/useMeContext.ts when that file exists (tracked under INT-73).",
   "module_paths": {
-    "attendance_core": ["/attendance", "/timetable", "/students", "/faculty", "/sessions"],
-    "admissions": ["/admissions"],
-    "admin_console": ["/admin", "/settings", "/users", "/reports"],
-    "examinations": ["/examinations"],
-    "smartboard": ["/smartboard"],
-    "media_push": ["/media-push"],
-    "notifications": ["/notifications"],
-    "student_app": ["/student-app"],
-    "syllabus": ["/syllabus"],
-    "leaves": ["/leaves"],
-    "resources": ["/resources"],
-    "fees": ["/fees"],
-    "id_cards": ["/id-cards"],
-    "rfid_access": ["/rfid"]
+    "attendance_core": [
+      "/attendance",
+      "/timetable",
+      "/students",
+      "/faculty",
+      "/sessions"
+    ],
+    "admissions": [
+      "/admissions"
+    ],
+    "admin_console": [
+      "/admin",
+      "/settings",
+      "/users",
+      "/reports"
+    ],
+    "examinations": [
+      "/examinations"
+    ],
+    "smartboard": [
+      "/smartboard"
+    ],
+    "media_push": [
+      "/media-push"
+    ],
+    "notifications": [
+      "/notifications"
+    ],
+    "student_app": [
+      "/student-app"
+    ],
+    "syllabus": [
+      "/syllabus"
+    ],
+    "leaves": [
+      "/leaves"
+    ],
+    "resources": [
+      "/resources"
+    ],
+    "fees": [
+      "/fees"
+    ],
+    "id_cards": [
+      "/id-cards"
+    ],
+    "rfid_access": [
+      "/rfid"
+    ],
+    "employees": [
+      "/dashboard/academic/employees"
+    ]
   },
   "path_capabilities": {
     "/attendance": "attendance.view",
@@ -49,6 +87,9 @@
     "/rfid/reissue": "rfid.reissue",
     "/rfid/retire": "rfid.retire",
     "/rfid/lookup": "rfid.lookup",
-    "/rfid/simulate": "rfid.simulate"
+    "/rfid/simulate": "rfid.simulate",
+    "/dashboard/academic/employees": "employee.view",
+    "/dashboard/academic/employees/new": "employee.onboarding",
+    "/dashboard/academic/employees/manage": "employee.manage"
   }
 }

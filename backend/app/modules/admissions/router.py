@@ -46,11 +46,18 @@ from app.modules.admissions.schemas import (
     AdmissionAct,
     AdmissionCreate,
     AdmissionEnrol,
+    AdmissionGuardianOtpVerifyRequest,
     AttestRequest,
     DocumentVerifyRequest,
     GuardianOtpSendRequest,
     GuardianOtpVerifyRequest,
     PublicAdmissionApply,
+)
+from app.services.admission_onboarding import (
+    OnboardingLinkError,
+    apply_public_update,
+    resolve_public_admission,
+    send_onboarding_link,
 )
 from app.services.admission_service import (
     AdmissionError,
@@ -58,7 +65,12 @@ from app.services.admission_service import (
     AdmissionService,
     AdmissionStateError,
 )
-from app.services.guardian_otp import GuardianOtpService, OtpDeliveryError, OtpError
+from app.services.guardian_otp import (
+    GuardianOtpService,
+    OtpDeliveryError,
+    OtpError,
+    OtpNotFoundError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -146,9 +158,17 @@ async def send_guardian_otp(
     factory = get_session_factory()
     async with factory() as session:
         try:
-            result = await GuardianOtpService.send_guardian_otp(session, phone=body.phone)
+            result = await GuardianOtpService.send_guardian_otp(
+                session,
+                phone=body.phone,
+                parent_name=body.parent_name,
+                student_name=body.student_name,
+                actor_id=ctx.user_id,
+            )
         except OtpDeliveryError as exc:
             raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+        except OtpNotFoundError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
         except OtpError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
         await session.commit()
@@ -165,7 +185,7 @@ async def verify_guardian_otp(
     async with factory() as session:
         try:
             result = await GuardianOtpService.verify_guardian_otp(
-                session, phone=body.phone, code=body.code
+                session, phone=body.phone, code=body.code, actor_id=ctx.user_id
             )
         except OtpError as exc:
             await session.commit()
@@ -228,6 +248,60 @@ async def create_parent_link(
             "sent_whatsapp": sent,
             "application_no": admission["application_no"],
         }
+@router.post("/{admission_id}/guardian-otp/send")
+async def send_admission_guardian_otp(
+    admission_id: str,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_APPROVE])),
+):
+    """Send an admission-bound WhatsApp OTP to the admission's guardian phone.
+
+    The phone, names and institution are read from the admission record
+    server-side; the client cannot redirect the code to another number.
+    ``delivery_status="accepted"`` means the gateway accepted the send —
+    it is not a delivery confirmation.
+    """
+    factory = get_session_factory()
+    async with factory() as session:
+        try:
+            result = await GuardianOtpService.send_admission_otp(
+                session, admission_id=admission_id, actor_id=ctx.user_id
+            )
+        except OtpDeliveryError as exc:
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+        except OtpNotFoundError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        except OtpError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        await session.commit()
+        return result
+
+
+@router.post("/{admission_id}/guardian-otp/verify")
+async def verify_admission_guardian_otp(
+    admission_id: str,
+    body: AdmissionGuardianOtpVerifyRequest,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_APPROVE])),
+):
+    """Verify an admission-bound OTP code and stamp the admission.
+
+    Attempts persist on failure (the session commits before the 400).
+    A successful verify consumes the code single-use and records the
+    verifying administrator on the admission + tenant audit trail.
+    """
+    factory = get_session_factory()
+    async with factory() as session:
+        try:
+            result = await GuardianOtpService.verify_admission_otp(
+                session, admission_id=admission_id, code=body.code, actor_id=ctx.user_id
+            )
+        except OtpNotFoundError as exc:
+            await session.commit()
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        except OtpError as exc:
+            await session.commit()
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        await session.commit()
+        return result
 
 
 async def _public_institution(slug: str):
@@ -826,3 +900,47 @@ async def upload_admission_family_photo(
         raise HTTPException(status_code=502, detail="Upload failed") from exc
     return {"attachment_key": key, "attachment_name": file.filename, "size_bytes": len(data), "sha256": sha, "content_type": content_type}
 
+
+
+@router.post("/{admission_id}/onboarding-link/send")
+async def send_admission_onboarding_link(
+    admission_id: str,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_SUBMIT])),
+):
+    """Send a secure guardian onboarding link (WhatsApp) for post-enrolment completion.
+
+    The link is bound to the admission + verified guardian phone and expires.
+    It allows the guardian to complete parent-fillable sections only.
+    """
+    factory = get_session_factory()
+    async with factory() as session:
+        try:
+            result = await send_onboarding_link(session, admission_id=admission_id, actor_id=ctx.user_id)
+        except OnboardingLinkError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        await session.commit()
+        return result
+
+
+@public_router.get("/onboard/{token}")
+@limiter.limit("30/minute", key_func=get_ip_key)
+async def public_onboarding_get(token: str, request: Request):
+    try:
+        return await resolve_public_admission(token)
+    except OnboardingLinkError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+
+
+@public_router.put("/onboard/{token}")
+@limiter.limit("20/minute", key_func=get_ip_key)
+async def public_onboarding_update(token: str, request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid payload")
+    try:
+        return await apply_public_update(token, body)
+    except OnboardingLinkError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc

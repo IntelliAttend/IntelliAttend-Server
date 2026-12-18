@@ -346,6 +346,34 @@ class WorkflowEngine:
         if transition.requires_comment and not (comment or "").strip():
             raise WorkflowError(f"Action {action!r} requires a comment")
 
+        # Admission approval OTP gate: the generic workflow route must not
+        # bypass the guardian-phone verification the admissions service
+        # enforces. The check is a no-op unless the institution requires it.
+        if instance.workflow_code == "admission.approval" and action == "approve":
+            from app.models.admission import Admission
+            from app.services.guardian_otp import (
+                GuardianOtpRequiredError,
+                GuardianOtpService,
+            )
+
+            admission = (
+                await session.execute(
+                    scope_select(
+                        select(Admission).where(Admission.id == instance.entity_id), Admission
+                    )
+                )
+            ).scalar_one_or_none()
+            if admission is None:
+                raise WorkflowNotFoundError(
+                    f"No admission {instance.entity_id!r} for this workflow instance"
+                )
+            try:
+                await GuardianOtpService.assert_guardian_verified_for_approval(
+                    session, admission
+                )
+            except GuardianOtpRequiredError as exc:
+                raise IllegalTransitionError(str(exc)) from exc
+
         stamp = to_utc(now())
         from_state = instance.state
         instance.state = transition.to_state

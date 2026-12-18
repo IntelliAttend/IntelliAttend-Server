@@ -95,6 +95,25 @@ class Permission(str, Enum):
     ADMISSION_CANCEL = "admission:cancel"
     ADMISSION_ENROL = "admission:enrol"
     ADMISSION_DELETE = "admission:delete"
+
+    # ── Employee lifecycle ───────────────────────────────────────────────
+    EMPLOYEE_VIEW = "employee:view"
+    EMPLOYEE_CREATE = "employee:create"
+    EMPLOYEE_UPDATE = "employee:update"
+    EMPLOYEE_DEACTIVATE = "employee:deactivate"
+    EMPLOYEE_REACTIVATE = "employee:reactivate"
+    EMPLOYEE_VIEW_INACTIVE = "employee:view_inactive"
+    EMPLOYEE_ONBOARDING_INVITE = "employee.onboarding:invite"
+    EMPLOYEE_ONBOARDING_REVIEW = "employee.onboarding:review"
+    EMPLOYEE_ONBOARDING_APPROVE = "employee.onboarding:approve"
+    EMPLOYEE_ATTENDANCE_VIEW = "employee.attendance:view"
+    EMPLOYEE_ATTENDANCE_MANAGE = "employee.attendance:manage"
+    EMPLOYEE_REPORT_VIEW = "employee.report:view"
+    EMPLOYEE_REPORT_EXPORT = "employee.report:export"
+    EMPLOYEE_SALARY_VIEW = "employee.salary:view"
+    EMPLOYEE_SALARY_MANAGE = "employee.salary:manage"
+    EMPLOYEE_COMPLIANCE_VIEW = "employee.compliance:view"
+    EMPLOYEE_COMPLIANCE_MANAGE = "employee.compliance:manage"
     PROMOTION_APPROVE = "promotion:approve"
     TC_SUBMIT = "tc:submit"
     TC_CLEAR = "tc:clear"
@@ -231,6 +250,24 @@ PERMISSION_MODULE: dict[Permission, str] = {
     Permission.ADMISSION_CANCEL: "admissions",
     Permission.ADMISSION_ENROL: "admissions",
     Permission.ADMISSION_DELETE: "admissions",
+    # ── employee lifecycle (HR) ──
+    Permission.EMPLOYEE_VIEW: "employees",
+    Permission.EMPLOYEE_CREATE: "employees",
+    Permission.EMPLOYEE_UPDATE: "employees",
+    Permission.EMPLOYEE_DEACTIVATE: "employees",
+    Permission.EMPLOYEE_REACTIVATE: "employees",
+    Permission.EMPLOYEE_VIEW_INACTIVE: "employees",
+    Permission.EMPLOYEE_ONBOARDING_INVITE: "employees",
+    Permission.EMPLOYEE_ONBOARDING_REVIEW: "employees",
+    Permission.EMPLOYEE_ONBOARDING_APPROVE: "employees",
+    Permission.EMPLOYEE_ATTENDANCE_VIEW: "attendance_core",
+    Permission.EMPLOYEE_ATTENDANCE_MANAGE: "attendance_core",
+    Permission.EMPLOYEE_REPORT_VIEW: "employees",
+    Permission.EMPLOYEE_REPORT_EXPORT: "employees",
+    Permission.EMPLOYEE_SALARY_VIEW: "employees",
+    Permission.EMPLOYEE_SALARY_MANAGE: "employees",
+    Permission.EMPLOYEE_COMPLIANCE_VIEW: "employees",
+    Permission.EMPLOYEE_COMPLIANCE_MANAGE: "employees",
     # ── money ──
     Permission.FEE_VIEW: "fees",
     Permission.FEE_MANAGE: "fees",

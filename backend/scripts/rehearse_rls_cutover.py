@@ -461,15 +461,15 @@ def step_policies(conn) -> Step:
 
     problems = []
     if missing_policy:
-        problems.append(f"{len(missing_policy)} table(s) without the tenant policy")
+        problems.append(f"{len(missing_policy)} table(s) without the tenant policy: {sorted(missing_policy)}")
     if old_gate:
-        problems.append(f"{len(old_gate)} table(s) still carrying the old login gate")
+        problems.append(f"{len(old_gate)} table(s) still carrying the old login gate: {sorted(old_gate)}")
     if not_forced:
-        problems.append(f"{len(not_forced)} table(s) without FORCE")
+        problems.append(f"{len(not_forced)} table(s) without FORCE: {sorted(not_forced)}")
     if not_enabled:
         problems.append(
             f"{len(not_enabled)} table(s) with row-level security NOT enabled "
-            "(the policy is decorative)"
+            f"(the policy is decorative): {sorted(not_enabled)}"
         )
 
     return Step(

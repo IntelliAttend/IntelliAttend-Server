@@ -38,7 +38,8 @@ class AuditService:
             action_type,
             resource,
             resource_id,
-            details,
+            # Never log audit detail VALUES: they can carry PII/secrets.
+            sorted(details.keys()) if isinstance(details, dict) else type(details).__name__,
             ip_address,
         )
 

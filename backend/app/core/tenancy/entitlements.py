@@ -58,6 +58,7 @@ class Module(StrEnum):
     FEES = "fees"
     ID_CARDS = "id_cards"
     RFID_ACCESS = "rfid_access"
+    EMPLOYEES = "employees"
 
 
 class Plan(StrEnum):
@@ -194,6 +195,13 @@ CATALOG: dict[Module, ModuleSpec] = {
         ("Admin", "Watchman", "SmartBoard", "BusUnit"),
         ModuleStatus.SHIPPING,
         "Physical card inventory, UID assignment, adaptive zone policies and tap ledger.",
+    ),
+    Module.EMPLOYEES: ModuleSpec(
+        Module.EMPLOYEES,
+        frozenset({Module.ADMIN_CONSOLE}),
+        ("Admin", "Faculty"),
+        ModuleStatus.SHIPPING,
+        "Employee directory, onboarding invitations, statutory masters and salary records.",
     ),
 }
 
