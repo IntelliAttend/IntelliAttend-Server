@@ -61,7 +61,7 @@ From `IntelliAttend-AdminPanel`, create `.env.local`:
 ```dotenv
 VITE_API_BASE_URL=http://localhost:8000
 VITE_PROXY_TARGET=http://localhost:8000
-VITE_FIREBASE_API_KEY=AIzaSyBazEmYqABDjU9627m5AaVH47piSsB78G8
+VITE_FIREBASE_API_KEY=REPLACE_WITH_FIREBASE_WEB_API_KEY
 VITE_FIREBASE_AUTH_DOMAIN=intelliattend-a2564.firebaseapp.com
 VITE_FIREBASE_PROJECT_ID=intelliattend-a2564
 VITE_FIREBASE_STORAGE_BUCKET=intelliattend-a2564.firebasestorage.app

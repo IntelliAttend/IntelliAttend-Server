@@ -32,7 +32,7 @@ jobs:
         run: |
           set -euo pipefail
           KEY="$FIREBASE_KEY"
-          if [ -z "$KEY" ]; then KEY="AIzaSyCI7bNsb7gDg315QVQT3nDa6_BkYnV5XQE"; fi
+          if [ -z "$KEY" ]; then echo "::error::VITE_FIREBASE_API_KEY_STAGING secret is required"; exit 1; fi
           RESP=$(curl -sS -X POST \
             "https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=$KEY" \
             -H 'Content-Type: application/json' \
@@ -66,11 +66,13 @@ jobs:
       - name: Probe directly inside the container
         env:
           PASSWORD: ${{ secrets.STAGING_ADMIN_PASSWORD }}
+          FIREBASE_KEY: ${{ secrets.VITE_FIREBASE_API_KEY_STAGING }}
         run: |
           set -euo pipefail
           cat > /tmp/incontainer.sh <<'SH'
           set -e
-          KEY="AIzaSyCI7bNsb7gDg315QVQT3nDa6_BkYnV5XQE"
+          KEY="${FIREBASE_KEY:-}"
+          if [ -z "$KEY" ]; then echo "Missing Firebase web API key"; exit 1; fi
           RESP=$(curl -sS -X POST "https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=$KEY" -H 'Content-Type: application/json' -d "{\"email\":\"superadmin@intelliattend.com\",\"password\":\"$PASSWORD\",\"returnSecureToken\":true}")
           TOKEN=$(printf '%s' "$RESP" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("idToken",""))')
           echo "in-container token minted: $([ -n "$TOKEN" ] && echo yes || echo no)"
@@ -83,7 +85,7 @@ jobs:
           SH
           scp $SSH_OPTS /tmp/incontainer.sh "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}:incontainer.sh"
           ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" \
-            "cd /opt/intelliattend-staging && docker compose -f docker-compose.staging.yml --env-file backend/.env.staging cp ~/incontainer.sh api-staging:/tmp/incontainer.sh && docker compose -f docker-compose.staging.yml --env-file backend/.env.staging exec -T -e PASSWORD='$PASSWORD' api-staging bash /tmp/incontainer.sh"
+            "cd /opt/intelliattend-staging && docker compose -f docker-compose.staging.yml --env-file backend/.env.staging cp ~/incontainer.sh api-staging:/tmp/incontainer.sh && docker compose -f docker-compose.staging.yml --env-file backend/.env.staging exec -T -e PASSWORD='$PASSWORD' -e FIREBASE_KEY='$FIREBASE_KEY' api-staging bash /tmp/incontainer.sh"
 
       - name: Cleanup
         if: always()

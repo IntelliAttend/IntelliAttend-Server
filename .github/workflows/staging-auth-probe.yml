@@ -39,7 +39,7 @@ jobs:
           # The AdminPanel secret belongs to another repo; use the public web
           # API key embedded in the deployed staging bundle if unavailable.
           KEY="$FIREBASE_KEY"
-          if [ -z "$KEY" ]; then KEY="AIzaSyCI7bNsb7gDg315QVQT3nDa6_BkYnV5XQE"; fi
+          if [ -z "$KEY" ]; then echo "::error::VITE_FIREBASE_API_KEY_STAGING secret is required"; exit 1; fi
           RESP=$(curl -sS -X POST \
             "https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=$KEY" \
             -H 'Content-Type: application/json' \
