@@ -113,6 +113,14 @@ class Permission(str, Enum):
     EXAM_CONDUCT = "exam:conduct"
     EXAM_EVALUATE = "exam:evaluate"
     EXAM_PUBLISH = "exam:publish"
+    # ── Examination paper management (authoring, not scheduling) ────
+    # The Exam Branch owns templates and papers; faculty contribute only
+    # the academic content of a paper assigned to them.
+    EXAM_TEMPLATE_MANAGE = "exam:template_manage"
+    EXAM_PAPER_MANAGE = "exam:paper_manage"
+    EXAM_PAPER_ASSIGN = "exam:paper_assign"
+    EXAM_PAPER_REVIEW = "exam:paper_review"
+    EXAM_PAPER_CONTRIBUTE = "exam:paper_contribute"
     REPORT_MANAGE = "report:manage"
     REPORT_EXPORT = "report:export"
     DISCIPLINE_VIEW = "discipline:view"
@@ -123,6 +131,17 @@ class Permission(str, Enum):
     INTEGRATION_MANAGE = "integration:manage"
     ACADEMIC_VIEW = "academic:view"
     ACADEMIC_MANAGE = "academic:manage"
+    # Identity cards & physical RFID credentials
+    IDCARD_VIEW = "idcard:view"
+    IDCARD_ISSUE = "idcard:issue"
+    IDCARD_MANAGE = "idcard:manage"
+    RFID_INVENTORY = "rfid:inventory"
+    RFID_ASSIGN = "rfid:assign"
+    RFID_SUSPEND = "rfid:suspend"
+    RFID_REISSUE = "rfid:reissue"
+    RFID_RETIRE = "rfid:retire"
+    RFID_LOOKUP = "rfid:lookup"
+    RFID_SIMULATE = "rfid:simulate"
 
 
 class UserMode(str, Enum):
@@ -227,6 +246,11 @@ PERMISSION_MODULE: dict[Permission, str] = {
     Permission.EXAM_CONDUCT: "examinations",
     Permission.EXAM_EVALUATE: "examinations",
     Permission.EXAM_PUBLISH: "examinations",
+    Permission.EXAM_TEMPLATE_MANAGE: "examinations",
+    Permission.EXAM_PAPER_MANAGE: "examinations",
+    Permission.EXAM_PAPER_ASSIGN: "examinations",
+    Permission.EXAM_PAPER_REVIEW: "examinations",
+    Permission.EXAM_PAPER_CONTRIBUTE: "examinations",
     # ── notifications ──
     Permission.NOTIFICATION_SEND: "notifications",
     Permission.NOTIFICATION_VIEW: "notifications",
@@ -242,4 +266,16 @@ PERMISSION_MODULE: dict[Permission, str] = {
     Permission.PERIMETER_SYNC: "campus_perimeter",
     Permission.PERIMETER_LOOKUP: "campus_perimeter",
     Permission.PERIMETER_MANUAL_EXIT: "campus_perimeter",
+    # ── identity cards ──
+    Permission.IDCARD_VIEW: "id_cards",
+    Permission.IDCARD_ISSUE: "id_cards",
+    Permission.IDCARD_MANAGE: "id_cards",
+    # ── rfid access ──
+    Permission.RFID_INVENTORY: "rfid_access",
+    Permission.RFID_ASSIGN: "rfid_access",
+    Permission.RFID_SUSPEND: "rfid_access",
+    Permission.RFID_REISSUE: "rfid_access",
+    Permission.RFID_RETIRE: "rfid_access",
+    Permission.RFID_LOOKUP: "rfid_access",
+    Permission.RFID_SIMULATE: "rfid_access",
 }

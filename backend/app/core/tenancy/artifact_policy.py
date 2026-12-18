@@ -89,6 +89,20 @@ POLICIES: dict[str, KindPolicy] = {
         module="smartboard", max_bytes=25 * MB, allowed_mime=_DOC | _IMAGE,
         allowed_ext=frozenset({".pdf", ".jpg", ".jpeg", ".png"}),
     ),
+    # Exam template logos/images and question diagrams. Faculty may upload
+    # question images, so the ceiling allows images and PDFs under the
+    # examinations module.
+    "exam_asset": KindPolicy(
+        module="examinations", max_bytes=10 * MB, allowed_mime=_DOC | _IMAGE,
+        allowed_ext=frozenset({".pdf", ".jpg", ".jpeg", ".png", ".webp"}),
+        max_per_entity=20,
+    ),
+    # Server-generated official question-paper PDFs. One per submitted version
+    # (plus explicit regeneration revisions), so no max_per_entity ceiling.
+    "exam_paper_pdf": KindPolicy(
+        module="examinations", max_bytes=25 * MB, allowed_mime=_DOC,
+        allowed_ext=frozenset({".pdf"}),
+    ),
     "onboarding_logo": KindPolicy(
         module="admin_console", max_bytes=5 * MB, allowed_mime=_IMAGE,
         allowed_ext=frozenset({".jpg", ".jpeg", ".png", ".webp"}),
@@ -117,6 +131,7 @@ ALLOWED_ENTITY_TYPES = frozenset(
         "leave_request", "resource", "admission", "exit_document", "fee_refund",
         "authority_document", "media_push", "promo", "report_export",
         "board_notice", "diagnostic_bundle", "onboarding",
+        "exam_template", "exam_paper", "exam_paper_version",
     }
 )
 

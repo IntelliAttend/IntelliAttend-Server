@@ -12,7 +12,12 @@ SERVICE_OR_ROUTER_GATED = {
     "app/modules/sessions/router.py",
     "app/modules/smartboards/router.py",
     "app/modules/platform/router.py",
+    # school-dev features carry their own authorization inside the service.
+    "app/modules/idcard_platform/router.py",
+    "app/modules/rfid/router.py",
 }
+# Self-service photo upload is intentionally available to any active user.
+BARE_OK_PATHS = {"/photo/upload"}
 
 
 def test_no_bare_authorize_on_mutation_routes():
@@ -34,7 +39,9 @@ def test_no_bare_authorize_on_mutation_routes():
                     break
                 block.append(nxt)
             deps = [b for b in block if "Depends(authorize(" in b]
-            if deps and not all("permissions=" in d for d in deps):
+            decorator = lines[n].strip()
+            exempt = any(p in decorator for p in BARE_OK_PATHS)
+            if deps and not exempt and not all("permissions=" in d for d in deps):
                 offenders.append(f"{rel}:{n + 1}")
     assert not offenders, f"mutation routes with bare authorize(): {offenders}"
 

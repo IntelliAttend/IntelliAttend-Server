@@ -85,9 +85,10 @@ def main() -> None:
     env.setdefault("JWT_SECRET", "bootstrap-only-not-a-real-secret")
     env.setdefault("FIREBASE_PROJECT_ID", "bootstrap")
     env.setdefault("QR_SECRET_KEY", "bootstrap-only-not-a-real-secret")
-    # The snapshot already contains every migration's schema changes, so stamp
-    # head directly; replaying 0002+ would try to recreate existing tables.
-    for command in (("stamp", "head"), ("upgrade", "head")):
+    # The snapshot predates the examination module. Stamp at the merge point it
+    # actually represents so `upgrade head` replays the missing exam chain;
+    # replaying from 0002+ would try to recreate tables already in the snapshot.
+    for command in (("stamp", "0120_merge_idcard_schooldev"), ("upgrade", "head")):
         subprocess.run(
             [sys.executable, "-m", "alembic", *command],
             cwd=BACKEND, env=env, check=True,

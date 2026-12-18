@@ -27,6 +27,7 @@ class PlatformAuditEvent(Base):
         String(20), ForeignKey("institutions.id", ondelete="SET NULL"), nullable=True, index=True
     )
     action: Mapped[str] = mapped_column(String(60), nullable=False, index=True)
+    reason: Mapped[str | None] = mapped_column(String(200), nullable=True)
     detail: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, default=dict, server_default=text("'{}'")
     )

@@ -35,6 +35,7 @@ from firebase_admin import auth as firebase_auth
 from pydantic import BaseModel, Field
 from sqlalchemy import Select, select
 
+from app.core.config import settings
 from app.core.constants import UserRole
 from app.core.rbac.permissions import Permission
 from app.core.rbac.policies import ROLE_PERMISSIONS
@@ -76,7 +77,14 @@ class AuthContext(BaseModel):
     #: Reach of the effective role, resolved from the institution's own role
     #: definitions. None means "use the legacy role-based mapping".
     scope_class: str | None = None
+    #: Capability persona, resolved from the institution's own role definition
+    #: when one exists (e.g. "exam_cell"). None means "derive from role".
+    persona: str | None = None
     auth_status: str = "active"
+    #: Firebase ``auth_time`` (Unix seconds) of the last interactive
+    #: authentication. Used for recent-authentication checks (e.g. reopening a
+    #: submitted paper). Never derived from ``iat``.
+    auth_time: int | None = None
 
     model_config = {"from_attributes": True}
 
@@ -363,30 +371,71 @@ def authorize(
         # `platform_admins` — never from `users` — so school data cannot name a
         # super admin. Claim `platform_admin` must be present AND the row must
         # be active. No tenant context exists for these requests (I5).
-        if decoded.get("platform_admin"):
+        operator = None
+        from_claim = bool(decoded.get("platform_admin"))
+        if from_claim:
             from app.core.tenancy.platform_auth import resolve_platform_admin
 
-            resolved_platform_admin = await resolve_platform_admin(uid)
-            if resolved_platform_admin is None:
+            operator = await resolve_platform_admin(uid)
+            if operator is None:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail={"error_code": "PLATFORM_REQUIRED"},
                 )
-            from app.core.config import settings
+        elif (
+            settings.ENVIRONMENT.lower() in {"development", "local", "dev"}
+            and request.url.path.startswith("/api/v1/platform")
+        ):
+            # Local dev has a placeholder Firebase service account, so the
+            # `platform_admin` custom claim cannot be issued. A verified
+            # Firebase UID that matches an active platform_admins row is the
+            # dev-only equivalent. School `users` are never consulted here,
+            # and the lookup only runs for platform routes: school-side
+            # requests never need it, so they keep the exact authorize path
+            # production uses (and tests that stub get_session_factory for
+            # their own endpoint are not disturbed by this lookup).
+            from sqlalchemy.exc import OperationalError, ProgrammingError
 
+            from app.core.database import get_session_factory
+            from app.models.platform_admin import PlatformAdmin
+
+            factory = get_session_factory()
+            try:
+                async with factory() as session:
+                    operator = (
+                        await session.execute(
+                            select(PlatformAdmin).where(
+                                PlatformAdmin.firebase_uid == uid,
+                                PlatformAdmin.status == "active",
+                            )
+                        )
+                    ).scalar_one_or_none()
+            except (OperationalError, ProgrammingError):
+                # Dev/test databases may not create `platform_admins` at all
+                # (e.g. the in-memory SQLite suite). Without the table no
+                # platform operator can exist, so treat it as "not found" and
+                # fall through to the normal school-user path instead of
+                # failing every dev-env request.
+                operator = None
+        if operator is not None:
+            # Second factor is a production gate on a real platform token. The
+            # dev fallback exists precisely because the local placeholder
+            # service account cannot issue the claim (or an MFA claim), so it
+            # must not be held to the production MFA requirement.
             # The enroll endpoint itself must stay reachable, or a
             # non-enrolled operator can never enroll (deadlock).
             is_enroll_path = request.url.path == "/api/v1/platform/me/mfa/enroll"
             if (
-                settings.PLATFORM_REQUIRE_MFA
+                from_claim
+                and settings.PLATFORM_REQUIRE_MFA
                 and not is_enroll_path
-                and not bool(getattr(resolved_platform_admin, "mfa_enrolled", False))
+                and not bool(getattr(operator, "mfa_enrolled", False))
             ):
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail={"error_code": "MFA_REQUIRED"},
                 )
-            platform_ctx = await _build_platform_context(resolved_platform_admin, decoded)
+            platform_ctx = await _build_platform_context(operator, decoded)
             request.state.user_id = platform_ctx.user_id
             request.state.user_role = platform_ctx.role
             request.state.user_institution_id = None
@@ -583,6 +632,31 @@ def authorize(
     return dependency
 
 
+def require_any_permission(*permissions: Permission):
+    """Dependency: allow when the resolved permission set contains ANY of these.
+
+    Unlike ``authorize(permissions=[...])`` (all-of), this backs the broad
+    admin route families where several roles legitimately hold one of a set
+    of permissions, and tenant-defined roles must be honoured. The check runs
+    against the resolved ``AuthContext.permissions`` (institution roles,
+    grants and module ceiling), never against the legacy role name.
+    """
+    wanted = {p.value for p in permissions}
+
+    async def dependency(ctx: AuthContext = Depends(authorize())) -> AuthContext:
+        if not wanted.intersection(ctx.permissions):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "error_code": "INSUFFICIENT_PERMISSIONS",
+                    "message": f"Requires any of: {sorted(wanted)}",
+                },
+            )
+        return ctx
+
+    return dependency
+
+
 # ═══════════════════════════════════════════════════════════════════════════
 # Internal helpers
 # ═══════════════════════════════════════════════════════════════════════════
@@ -600,6 +674,7 @@ async def _build_platform_context(platform_admin: Any, decoded: dict) -> AuthCon
         department_id=None,
         auth_status=platform_admin.status,
         permissions=[],
+        auth_time=_auth_time_of(decoded),
     )
 
 
@@ -650,6 +725,13 @@ async def _resolve_permissions(
             )
         if ctx is not None and access.roles:
             ctx.scope_class = access.roles[0].scope_class
+            # The resolved institution role is the authority, so its persona
+            # (e.g. "exam_cell") drives persona capabilities — not the legacy
+            # users.role. Left None when the tenant has not defined its own
+            # roles, so legacy behaviour is unchanged.
+            first_role = access.roles[0].role_key
+            if first_role:
+                ctx.persona = first_role
         return sorted(access.permissions)
     except Exception:
         # Fail closed. A resolver failure must never widen access.
@@ -659,6 +741,22 @@ async def _resolve_permissions(
             getattr(user, "id", None),
         )
         return []
+
+
+def _auth_time_of(decoded: dict[str, Any]) -> int | None:
+    """The verified Firebase ``auth_time`` claim as an int.
+
+    Deliberately does **not** fall back to ``iat``: token issue time changes on
+    every refresh and must never stand in for a real recent authentication.
+    """
+
+    raw = decoded.get("auth_time")
+    if raw is None:
+        return None
+    try:
+        return int(float(raw))
+    except (TypeError, ValueError):
+        return None
 
 
 async def _build_auth_context(user: Any, decoded: dict) -> AuthContext:
@@ -677,6 +775,7 @@ async def _build_auth_context(user: Any, decoded: dict) -> AuthContext:
         department_id=getattr(user, "department_id", None),
         auth_status=user.auth_status or "active",
         permissions=[p.value for p in ROLE_PERMISSIONS.get(user.role, [])],
+        auth_time=_auth_time_of(decoded),
     )
 
     # Role-specific enrichment
@@ -745,8 +844,9 @@ async def _verify_firebase_token(token: str) -> dict[str, Any]:
 
     try:
         # check_revoked makes Firebase-side sign-out/password changes usable,
-        # but the Auth emulator does not implement revocation checks. The
-        # server-side stamp below still revokes tokens in dev/emulator mode.
+        # but the Auth emulator implements neither revocation nor real signing;
+        # the server-side stamp still revokes tokens there. Clock skew is the
+        # institution's own setting (from school-dev).
         from app.core.config import settings
 
         emulator = bool(
@@ -755,7 +855,11 @@ async def _verify_firebase_token(token: str) -> dict[str, Any]:
         if emulator:
             return await anyio.to_thread.run_sync(firebase_auth.verify_id_token, token)
         return await anyio.to_thread.run_sync(
-            firebase_auth.verify_id_token, token, check_revoked=True
+            lambda: firebase_auth.verify_id_token(
+                token,
+                check_revoked=True,
+                clock_skew_seconds=settings.FIREBASE_CLOCK_SKEW_SECONDS,
+            )
         )
     except ValueError as exc:
         raise HTTPException(

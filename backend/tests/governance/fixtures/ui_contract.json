@@ -14,7 +14,9 @@
     "syllabus": ["/syllabus"],
     "leaves": ["/leaves"],
     "resources": ["/resources"],
-    "fees": ["/fees"]
+    "fees": ["/fees"],
+    "id_cards": ["/id-cards"],
+    "rfid_access": ["/rfid"]
   },
   "path_capabilities": {
     "/attendance": "attendance.view",
@@ -37,6 +39,16 @@
     "/notifications": "notify.send",
     "/leaves": "leave.approve",
     "/settings": "settings.edit",
-    "/users": "user.manage"
+    "/users": "user.manage",
+    "/id-cards": "idcard.view",
+    "/id-cards/issue": "idcard.issue",
+    "/id-cards/manage": "idcard.manage",
+    "/rfid": "rfid.inventory",
+    "/rfid/assign": "rfid.assign",
+    "/rfid/suspend": "rfid.suspend",
+    "/rfid/reissue": "rfid.reissue",
+    "/rfid/retire": "rfid.retire",
+    "/rfid/lookup": "rfid.lookup",
+    "/rfid/simulate": "rfid.simulate"
   }
 }

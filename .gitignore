@@ -121,3 +121,15 @@ __pycache__/
 
 # Local development stack logs (scripts/dev_stack.py)
 .devlogs/
+
+# Database dumps — contain real PII, never commit.
+backup/clones/
+backup/*.dump
+backup/intelliattend_prod_*.dump
+backend/backup/
+
+# Local artifact storage (STORAGE_ADAPTER=local)
+backend/local-storage/
+
+# Local virtualenv symlink (the real venv/ target is ignored above)
+/.venv

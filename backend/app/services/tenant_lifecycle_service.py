@@ -212,6 +212,21 @@ async def _has_open_support(session: AsyncSession, institution_id: str) -> bool:
     import json
 
     from app.models.platform_audit import PlatformAuditEvent
+    from app.models.support_session import PlatformSupportSession
+
+    # Support requests/approvals live in their own table. Anything that has
+    # not been closed is open, whether it is still pending tenant approval
+    # or already active.
+    open_sessions = await session.scalar(
+        select(func.count())
+        .select_from(PlatformSupportSession)
+        .where(
+            PlatformSupportSession.institution_id == institution_id,
+            PlatformSupportSession.status != "CLOSED",
+        )
+    )
+    if open_sessions:
+        return True
 
     rows = (
         await session.execute(

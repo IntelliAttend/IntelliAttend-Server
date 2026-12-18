@@ -42,6 +42,11 @@ class StudentResponse(BaseModel):
     btech_cgpa: float | None = Field(None, ge=0, le=10)
     backlogs_count: int | None = Field(None, ge=0, le=200)
 
+    # Optional ID-card fields (flower_new_one theme)
+    photo_url: str | None = None
+    village: str | None = None
+    category: str | None = None
+
     class Config:
         from_attributes = True
 
@@ -87,6 +92,11 @@ class CreateStudentRequest(BaseModel):
     def _emails_valid(cls, value):
         return email_format(value)
 
+    # Optional ID-card fields (flower_new_one theme)
+    photo_url: str | None = None
+    village: str | None = None
+    category: str | None = None
+
 
 class UpdateStudentRequest(BaseModel):
     # ADMIN-004: send back the updated_at you loaded to detect stale saves.
@@ -128,6 +138,11 @@ class UpdateStudentRequest(BaseModel):
     @classmethod
     def _emails_valid(cls, value):
         return email_format(value)
+
+    # Optional ID-card fields (flower_new_one theme)
+    photo_url: str | None = None
+    village: str | None = None
+    category: str | None = None
 
 
 class ToggleStatusRequest(BaseModel):

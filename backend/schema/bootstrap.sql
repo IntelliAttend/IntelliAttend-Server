@@ -3449,7 +3449,8 @@ CREATE TABLE public.platform_audit_events (
     institution_id character varying(20),
     action character varying(60) NOT NULL,
     detail jsonb DEFAULT '{}'::jsonb NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    reason character varying(200)
 );
 
 ALTER TABLE ONLY public.platform_audit_events FORCE ROW LEVEL SECURITY;

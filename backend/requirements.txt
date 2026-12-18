@@ -36,6 +36,8 @@ charset-normalizer==3.5.2
     # via requests
 click==8.5.1
     # via uvicorn
+colorama==0.4.6
+    # via qrcode
 cryptography==50.0.2
     # via
     #   firebase-admin
@@ -205,6 +207,8 @@ packaging==26.3
     # via
     #   limits
     #   opentelemetry-instrumentation
+pillow==13.0.0
+    # via -r requirements.in
 prometheus-client==0.26.0
     # via
     #   -r requirements.in
@@ -244,6 +248,10 @@ pyjwt==2.15.1
     # via
     #   -r requirements.in
     #   firebase-admin
+pypdf==6.21.4
+    # via -r requirements.in
+playwright==1.65.3
+    # via -r requirements.in
 python-dateutil==2.9.0.post0
     # via
     #   -r requirements.in
@@ -257,6 +265,8 @@ python-multipart==0.0.33
     # via -r requirements.in
 pyyaml==6.0.3
     # via uvicorn
+qrcode==8.2
+    # via -r requirements.in
 redis==8.1.0
     # via -r requirements.in
 requests==2.34.2

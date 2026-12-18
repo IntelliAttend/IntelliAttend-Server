@@ -78,6 +78,11 @@ class StudentProfile(Base):
     btech_cgpa: Mapped[float] = mapped_column(Float, nullable=True)
     backlogs_count: Mapped[int] = mapped_column(SmallInteger, nullable=True)
 
+    # ── ID card (flower_new_one) — optional, additive ───────────────
+    photo_url: Mapped[str] = mapped_column(String(512), nullable=True)
+    village: Mapped[str] = mapped_column(String(120), nullable=True)
+    category: Mapped[str] = mapped_column(String(60), nullable=True)
+
     deleted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)

@@ -3,7 +3,7 @@ from datetime import UTC
 
 from sqlalchemy import func, select
 
-from app.core.database import get_session_factory
+from app.core.database import bind_session_tenant, get_session_factory
 from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.models.attendance_session import AttendanceSummary
 from app.models.department import Department, Section
@@ -32,10 +32,15 @@ class StudentService:
                     User.name,
                     User.email,
                     User.auth_status,
+                    User.phone,
                     StudentProfile.roll_number,
                     StudentProfile.section_id,
                     StudentProfile.department_id,
                     StudentProfile.year,
+                    StudentProfile.father_name,
+                    StudentProfile.photo_url,
+                    StudentProfile.village,
+                    StudentProfile.category,
                     Department.name.label("department_name"),
                     Section.name.label("section_name"),
                 ), User)
@@ -76,6 +81,11 @@ class StudentService:
                     "section": row.section_name,
                     "year": row.year,
                     "status": row.auth_status or "pending",
+                    "phone": row.phone,
+                    "father_name": row.father_name,
+                    "photo_url": row.photo_url,
+                    "village": row.village,
+                    "category": row.category,
                 }
                 for row in rows
             ]
@@ -117,6 +127,9 @@ class StudentService:
                     StudentProfile.diploma_passout_year,
                     StudentProfile.btech_cgpa,
                     StudentProfile.backlogs_count,
+                    StudentProfile.photo_url,
+                    StudentProfile.village,
+                    StudentProfile.category,
                     Department.name.label("department_name"),
                     Section.name.label("section_name"),
                 ), User)
@@ -182,6 +195,9 @@ class StudentService:
                 "diploma_passout_year": row.diploma_passout_year,
                 "btech_cgpa": row.btech_cgpa,
                 "backlogs_count": row.backlogs_count,
+                "photo_url": row.photo_url,
+                "village": row.village,
+                "category": row.category,
                 "enrollments": [
                     {
                         "course_code": e.course_code,
@@ -243,6 +259,7 @@ class StudentService:
                     id=user_id,
                     email=email,
                     role="student",
+                    institution_id=institution_id or None,
                     firebase_uid=fb_uid,
                     name=data["name"],
                     phone=data.get("phone"),
@@ -288,6 +305,9 @@ class StudentService:
                     diploma_passout_year=data.get("diploma_passout_year"),
                     btech_cgpa=data.get("btech_cgpa"),
                     backlogs_count=data.get("backlogs_count"),
+                    photo_url=data.get("photo_url"),
+                    village=data.get("village"),
+                    category=data.get("category"),
                 )
                 stamp_if_context(sp)
                 session.add(sp)
@@ -300,11 +320,74 @@ class StudentService:
                         logger.exception("could not roll back Firebase user %s", fb_uid)
                 raise
 
+            # Admission → identity card. This session came from the factory
+            # directly (no request TenantContext), so bind it to the student's
+            # tenant before any RLS-protected card write. The student is already
+            # committed: a provisioning failure must never roll back admission.
+            await bind_session_tenant(session, user.institution_id)
+            await StudentService._issue_card_after_admission(session, user)
+
         logger.info("Created student %s (%s)", user_id, roll)
         return {
             "id": user_id, "roll_number": roll, "name": data["name"],
             "email": email, "temporary_password": temp_password,
         }
+
+    @staticmethod
+    async def _issue_card_after_admission(session, user: User) -> None:
+        """Best-effort automatic order + issue through the shared card engine."""
+        try:
+            from sqlalchemy import select
+
+            from app.models.id_card import IdCardTemplate
+            from app.modules.id_cards.config import IdCardConfig
+            from app.modules.id_cards.engine import IdentityCardEngine
+            from app.modules.id_cards.schemas import OrderCreate
+            from app.modules.id_cards.service import get_config
+
+            institution_id = user.institution_id
+            if not institution_id:
+                return
+            config = await get_config(session, institution_id)
+            audience = (
+                "student_floral"
+                if "student_floral" in config.enabled_audiences
+                else config.enabled_audiences[0]
+            )
+            template = (
+                await session.execute(
+                    select(IdCardTemplate)
+                    .where(
+                        IdCardTemplate.institution_id == institution_id,
+                        IdCardTemplate.audience == audience,
+                        IdCardTemplate.enabled.is_(True),
+                    )
+                    .order_by(IdCardTemplate.version.desc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if template is None:
+                logger.info("No %s card template for %s; card not auto-issued", audience, institution_id)
+                return
+
+            order = await IdentityCardEngine.book_order(
+                session,
+                institution_id,
+                OrderCreate(
+                    template_id=template.id,
+                    person_id=user.id,
+                    person_role="student",
+                    source="ADMISSION",
+                    created_by=None,
+                ),
+                config,
+            )
+            await IdentityCardEngine.issue(session, institution_id, order.id, config=config)
+            await session.commit()
+            logger.info("Auto-issued admission card for %s (order %s)", user.id, order.id_code)
+        except Exception as exc:  # admission is already committed — never fail it
+            await session.rollback()
+            logger.warning("Admission card auto-issue skipped for %s: %s", user.id, exc)
 
     @staticmethod
     async def update_student(student_id: str, data: dict) -> None:
@@ -375,6 +458,9 @@ class StudentService:
                     "diploma_passout_year",
                     "btech_cgpa",
                     "backlogs_count",
+                    "photo_url",
+                    "village",
+                    "category",
                 ]:
                     if field in data:
                         setattr(sp, field, data[field])

@@ -73,6 +73,11 @@ class Settings(BaseSettings):
     # Not a secret — shipped in every SmartBoard client. Also aliased as
     # FIREBASE_API_KEY in the running container for backward compatibility.
     FIREBASE_WEB_API_KEY: str = ""
+    # Clock-skew tolerance (seconds) when verifying Firebase ID tokens. Local
+    # dev machines can drift a few seconds from Google's clocks, which makes
+    # otherwise valid tokens fail with "Token used too early". Production keeps
+    # the strict default of 0; dev stacks can raise it via env.
+    FIREBASE_CLOCK_SKEW_SECONDS: int = 0
 
     # Logging & Observability
     LOG_LEVEL: str = "INFO"
@@ -190,6 +195,19 @@ class Settings(BaseSettings):
     CLAMAV_PORT: int = 3310
     CLAMAV_TIMEOUT_SECONDS: int = 30
 
+    # Official question-paper PDF generation (headless Chromium via Playwright)
+    PDF_ENABLED: bool = True
+    # Playwright channel: "chrome" uses an installed Google Chrome; empty uses
+    # Playwright's bundled Chromium (installed with `playwright install chromium`).
+    PDF_BROWSER_CHANNEL: str = "chrome"
+    PDF_BROWSER_EXECUTABLE: str = ""
+    PDF_RENDER_TIMEOUT_SECONDS: int = 90
+    PDF_MAX_PAGES: int = 200
+    # Optional override for the vendored KaTeX/branding asset directory.
+    PDF_ASSETS_DIR: str = ""
+    # Off by default: never fetch arbitrary remote URLs while rendering.
+    PDF_ALLOW_REMOTE_IMAGES: bool = False
+
     # WhatsApp (OpenWA Gateway)
     OPENWA_ENABLED: bool = False
     OPENWA_API_URL: str = "http://localhost:2785"
@@ -219,6 +237,12 @@ class Settings(BaseSettings):
     # Public base URL used to build board-facing absolute URLs (e.g. promo posters).
     # Falls back to the request's own base URL when empty.
     PUBLIC_BASE_URL: str = ""
+
+    # Absolute URL of the public ID-card verification page embedded in card QR
+    # codes (e.g. https://panel.example.com/verify). When empty, the platform QR
+    # configuration's `verification_url` is used, and local development falls
+    # back to the Vite dev server.
+    ID_CARD_VERIFY_URL: str = ""
 
     # Board
     BOARD_TOKEN_EXPIRY_HOURS: int = 4
