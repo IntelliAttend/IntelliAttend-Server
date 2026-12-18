@@ -7,6 +7,7 @@ Revises: e7a8b9c0d1e2
 from __future__ import annotations
 
 import sqlalchemy as sa
+
 from alembic import op
 
 revision = "e8a9b0c1d2e3"
@@ -22,6 +23,7 @@ TABLES = (
     "employee_master_options",
     "employee_salary_structures",
     "employee_statutory_configs",
+    "phone_otp_challenges",
 )
 
 
