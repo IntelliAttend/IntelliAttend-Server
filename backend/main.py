@@ -573,12 +573,9 @@ from app.api.v1 import (
 from app.api.v1.board_context import router as board_context_router
 from app.api.v1.board_update import router as board_update_router
 from app.api.v1.permissions import router as permissions_router
-from app.modules.access.router import router as access_router
 from app.modules.academics.router import router as academics_router
+from app.modules.access.router import router as access_router
 from app.modules.accounts.router import router as accounts_router
-from app.modules.stores.router import router as stores_router
-from app.modules.student_expenses.router import portal_users_router as student_expenses_portal_users_router
-from app.modules.student_expenses.router import router as student_expenses_router
 from app.modules.admin_reports.authority_documents_router import (
     router as authority_documents_router,
 )
@@ -601,6 +598,7 @@ from app.modules.admin_reports.holidays_router import router as holidays_router
 from app.modules.admin_reports.router import router as admin_reports_router
 from app.modules.admissions.router import router as admissions_router
 from app.modules.allocation.router import router as v2_allocation_router
+from app.modules.artifacts.router import router as artifacts_router
 from app.modules.dashboard.router import router as v2_dashboard_router
 from app.modules.departments.router import router as v2_departments_router
 from app.modules.discipline.router import router as discipline_router
@@ -621,7 +619,6 @@ from app.modules.kitchen.router import router as kitchen_router
 from app.modules.leaves.admin_router import router as v2_admin_leaves_router
 from app.modules.leaves.faculty_router import router as faculty_leaves_router
 from app.modules.leaves.student_router import router as student_leaves_router
-from app.modules.artifacts.router import router as artifacts_router
 from app.modules.me.router import router as me_router
 from app.modules.media_push.router import router as v2_media_push_router
 from app.modules.messaging.router import router as messaging_router
@@ -637,6 +634,11 @@ from app.modules.sections.router import router as v2_sections_router
 from app.modules.sessions.router import router as v2_sessions_router
 from app.modules.settings.router import router as v2_settings_router
 from app.modules.smartboards.router import router as v2_smartboards_router
+from app.modules.stores.router import router as stores_router
+from app.modules.student_expenses.router import (
+    portal_users_router as student_expenses_portal_users_router,
+)
+from app.modules.student_expenses.router import router as student_expenses_router
 from app.modules.student_resources.router import router as student_resource_router
 from app.modules.students.router import router as v2_students_router
 from app.modules.subjects.router import router as v2_subjects_router

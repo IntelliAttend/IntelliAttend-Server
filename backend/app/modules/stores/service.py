@@ -1659,7 +1659,10 @@ class StoresService:
 
     @staticmethod
     async def export_documents(tenant_id: str, filters: dict | None, format: str) -> bytes:
-        from app.modules.stores.exports import export_store_documents_excel, export_store_documents_pdf
+        from app.modules.stores.exports import (
+            export_store_documents_excel,
+            export_store_documents_pdf,
+        )
 
         export_filters = dict(filters or {})
         export_filters.update({"page": 1, "page_size": 200})
@@ -2009,7 +2012,8 @@ class StoresService:
                     .limit(20)
                 )
             ).all()
-            from app.models import StockLocation, StoreDocumentItem as _Lines
+            from app.models import StockLocation
+            from app.models import StoreDocumentItem as _Lines
 
             recent_rows = (
                 await session.execute(

@@ -3,7 +3,6 @@ from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-
 MEAL_TYPE_PATTERN = (
     r"^(BREAKFAST|MORNING_SNACK|LUNCH|EVENING_SNACK|DINNER|SPECIAL_SNACK)$"
 )

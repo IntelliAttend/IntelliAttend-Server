@@ -19,6 +19,8 @@ from app.core.database import get_session_factory
 from app.models.hostel import Hostel, HostelRoom, HostelSeat
 from app.models.inventory import StockLocation, Supplier, Unit, UnitConversion
 from app.models.kitchen import (
+    MEAL_TYPES,
+    SNACK_MEAL_TYPES,
     DailyMealCount,
     HostelMember,
     Ingredient,
@@ -34,12 +36,10 @@ from app.models.kitchen import (
     KitchenStockLedger,
     KitchenWastage,
     KitchenWastageItem,
-    MEAL_TYPES,
-    SNACK_MEAL_TYPES,
-    MealSession,
     MealPlan,
     MealPlanItem,
     MealPlanRequirement,
+    MealSession,
     Menu,
     MenuItem,
     PurchasePlan,

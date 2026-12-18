@@ -1765,15 +1765,14 @@ class AccountsService:
         }
         names: dict[str, str] = {}
         if actor_ids:
-            names = {
-                user_id: name
-                for user_id, name in (
+            names = dict(
+                (
                     await session.execute(
                         scope_select(select(User.id, User.name), User)
                         .where(User.institution_id == tenant_id, User.id.in_(actor_ids))
                     )
                 ).all()
-            }
+            )
         return {
             "id": row.id,
             "voucher_no": row.voucher_no,
@@ -2646,9 +2645,8 @@ class AccountsService:
             if ids:
                 payee_ids = {row.payee_type_id for row in rows if row.payee_type_id}
                 if payee_ids:
-                    payees = {
-                        payee_id: payee_name
-                        for payee_id, payee_name in (
+                    payees = dict(
+                        (
                             await session.execute(
                                 select(PayeeType.id, PayeeType.name).where(
                                     PayeeType.institution_id == tenant_id,
@@ -2656,7 +2654,7 @@ class AccountsService:
                                 )
                             )
                         ).all()
-                    }
+                    )
                 line_rows = (
                     await session.execute(
                         select(
@@ -2688,7 +2686,7 @@ class AccountsService:
                         .group_by(Artifact.entity_id)
                     )
                 ).all()
-                attachments = {entity_id: count for entity_id, count in attachment_rows}
+                attachments = dict(attachment_rows)
                 cheque_rows = (
                     await session.execute(
                         select(Cheque)
@@ -2732,9 +2730,8 @@ class AccountsService:
                 }
                 actor_ids = {row.created_by for row in rows if row.created_by}
                 if actor_ids:
-                    names = {
-                        user_id: name
-                        for user_id, name in (
+                    names = dict(
+                        (
                             await session.execute(
                                 scope_select(select(User.id, User.name), User).where(
                                     User.institution_id == tenant_id,
@@ -2742,7 +2739,7 @@ class AccountsService:
                                 )
                             )
                         ).all()
-                    }
+                    )
 
             by_voucher: dict[str, list[Any]] = {}
             for line, account_name, account_code, account_type, bank_name, head_name in line_rows:
@@ -3050,7 +3047,7 @@ class AccountsService:
 
     @staticmethod
     async def cancel_voucher(tenant_id: str, actor_id: str, voucher_id: str, reason: str | None) -> dict:
-        from app.models import Cheque, FuelEntry, LedgerEntry, Voucher, VehicleExpense
+        from app.models import Cheque, FuelEntry, LedgerEntry, VehicleExpense, Voucher
 
         factory = get_session_factory()
         async with factory() as session:
@@ -3501,7 +3498,7 @@ class AccountsService:
 
     @staticmethod
     async def dashboard(tenant_id: str, filters: dict | None = None) -> dict:
-        from app.models import AccountHead, Cheque, LedgerEntry, Voucher, VehicleExpense
+        from app.models import AccountHead, Cheque, LedgerEntry, VehicleExpense, Voucher
 
         filters = filters or {}
         factory = get_session_factory()
@@ -7786,9 +7783,8 @@ class AccountsService:
             if payee_ids:
                 from app.models import PayeeType
 
-                payee_names = {
-                    payee_id: name
-                    for payee_id, name in (
+                payee_names = dict(
+                    (
                         await session.execute(
                             select(PayeeType.id, PayeeType.name).where(
                                 PayeeType.institution_id == tenant_id,
@@ -7796,7 +7792,7 @@ class AccountsService:
                             )
                         )
                     ).all()
-                }
+                )
 
             items = []
             for (

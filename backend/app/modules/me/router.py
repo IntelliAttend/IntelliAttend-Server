@@ -9,7 +9,6 @@ operators get modules + empty capabilities (their surface is /platform).
 import logging
 from datetime import UTC, datetime
 
-
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 

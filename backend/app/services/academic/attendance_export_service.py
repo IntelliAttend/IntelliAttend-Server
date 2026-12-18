@@ -23,10 +23,10 @@ from sqlalchemy import func, or_, select
 from app.core.database import get_session_factory
 from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.models.attendance_session import AttendanceRecord, AttendanceSession
-from app.models.institution import Institution
 from app.models.calendar_day import CalendarDay
 from app.models.department import Section
 from app.models.enrollment import Enrollment
+from app.models.institution import Institution
 from app.models.student_profile import StudentProfile
 from app.models.user import User
 from app.modules.admin_reports.date_utils import local_date_to_utc_range, utc_to_local_date

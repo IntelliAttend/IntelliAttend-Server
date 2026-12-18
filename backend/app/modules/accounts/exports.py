@@ -50,8 +50,9 @@ def _logo_png_bytes() -> bytes | None:
         return _LOGO_CACHE.get("png")
     _LOGO_CACHE = {}
     try:
-        from PIL import Image
         import io as _io
+
+        from PIL import Image
 
         candidates = [
             pathlib.Path(__file__).resolve().parents[3] / "IntelliAttend-AdminPanel" / "src" / "assets" / "logo_square.png",
@@ -82,8 +83,9 @@ def _jpeg_xobject_stream() -> tuple[bytes, int, int] | None:
     if not png:
         return None
     try:
-        from PIL import Image
         import io as _io
+
+        from PIL import Image
 
         img = Image.open(_io.BytesIO(png)).convert("RGBA")
         # Downscale for watermark/header use; keep aspect.
@@ -110,8 +112,9 @@ def _color_logo_stream() -> tuple[bytes, int, int] | None:
     if _LOGO_CACHE and "color_bytes" in _LOGO_CACHE:
         return _LOGO_CACHE["color_bytes"], _LOGO_CACHE["color_w"], _LOGO_CACHE["color_h"]  # type: ignore[return-value]
     try:
-        from PIL import Image
         import io as _io
+
+        from PIL import Image
 
         candidates = [
             pathlib.Path(__file__).resolve().parents[3] / "IntelliAttend-AdminPanel" / "src" / "assets" / "logo_square.png",
@@ -153,9 +156,10 @@ def _institution_logo_stream(institution: Any) -> tuple[bytes, int, int] | None:
     if _LOGO_CACHE and cache_key in _LOGO_CACHE:
         return _LOGO_CACHE[f"{cache_key}_bytes"], _LOGO_CACHE[f"{cache_key}_w"], _LOGO_CACHE[f"{cache_key}_h"]  # type: ignore[return-value]
     try:
-        from PIL import Image
         import io as _io
         import urllib.request
+
+        from PIL import Image
 
         raw: bytes | None = None
         if str(url).startswith(("http://", "https://")):
@@ -547,9 +551,9 @@ def _pdf_text(value: Any) -> str:
 
 # Helvetica AFM character widths (per 1000 units) for accurate text measuring.
 _HELVETICA_WIDTHS = {
-    **{c: w for c, w in zip("ABCDEFGHIJKLMNOPQRSTUVWXYZ", (667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611))},
-    **{c: w for c, w in zip("abcdefghijklmnopqrstuvwxyz", (556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500))},
-    **{c: 556 for c in "0123456789"},
+    **dict(zip("ABCDEFGHIJKLMNOPQRSTUVWXYZ", (667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611))),
+    **dict(zip("abcdefghijklmnopqrstuvwxyz", (556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500))),
+    **dict.fromkeys("0123456789", 556),
     " ": 278, ".": 278, ",": 278, ":": 278, "-": 333, "_": 556, "/": 278, "(": 333, ")": 333,
     "|": 260, "+": 584, "=": 584, "%": 889, "?": 556, "!": 278, "'": 222, '"': 355, "#": 556,
     "&": 667, "*": 389, "@": 975, "\u2022": 350,

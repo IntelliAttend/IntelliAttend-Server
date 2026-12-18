@@ -1,3 +1,4 @@
+from app.models.academic_term import AcademicTerm
 from app.models.accounts import (
     Account,
     AccountHead,
@@ -19,7 +20,6 @@ from app.models.accounts import (
     VoucherLine,
     VoucherSequence,
 )
-from app.models.academic_term import AcademicTerm
 from app.models.admission import Admission
 from app.models.admission_batch import AdmissionBatch
 from app.models.artifact import Artifact, ArtifactUsage
@@ -88,15 +88,15 @@ from app.models.hostel import (
     HostelFloor,
     HostelGuestAllocation,
     HostelGuestRecord,
-    HostelRoom,
-    HostelSeat,
-    HostelSeatBlock,
     HostelItem,
     HostelItemInventory,
     HostelPlan,
     HostelPlanItem,
     HostelPlanPurchase,
     HostelPlanPurchaseItem,
+    HostelRoom,
+    HostelSeat,
+    HostelSeatBlock,
     RoomCategory,
 )
 from app.models.institution import Institution
@@ -134,10 +134,10 @@ from app.models.kitchen import (
     KitchenStockLedger,
     KitchenWastage,
     KitchenWastageItem,
-    MealSession,
     MealPlan,
     MealPlanItem,
     MealPlanRequirement,
+    MealSession,
     Menu,
     MenuItem,
     PurchasePlan,
@@ -187,8 +187,8 @@ from app.models.stores import (
     StoreDocument,
     StoreDocumentItem,
     StoreItem,
-    StoreTaxRate,
     StoresAuditEvent,
+    StoreTaxRate,
 )
 from app.models.student_expenses import (
     ExpenseCategory,
@@ -197,8 +197,8 @@ from app.models.student_expenses import (
     StudentExpenseAccount,
     StudentExpenseItem,
     StudentExpenseLedger,
-    StudentExpenseTransaction,
     StudentExpensesAuditEvent,
+    StudentExpenseTransaction,
     StudentPayback,
 )
 from app.models.student_profile import StudentProfile

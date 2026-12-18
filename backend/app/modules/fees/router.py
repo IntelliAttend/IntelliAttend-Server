@@ -132,19 +132,19 @@ async def collect(
     body: FeeCollectRequest,
     ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_COLLECT])),
 ):
-    collect_args = dict(
-        student_id=body.student_id,
-        amount=body.amount,
-        mode=body.mode,
-        head_id=body.head_id,
-        agreement_id=body.agreement_id,
-        reference=body.reference,
-        received_from=body.received_from,
-        received_by=ctx.user_id,
-        period_label=body.period_label,
-        remarks=body.remarks,
-        campus_id=body.campus_id,
-    )
+    collect_args = {
+        "student_id": body.student_id,
+        "amount": body.amount,
+        "mode": body.mode,
+        "head_id": body.head_id,
+        "agreement_id": body.agreement_id,
+        "reference": body.reference,
+        "received_from": body.received_from,
+        "received_by": ctx.user_id,
+        "period_label": body.period_label,
+        "remarks": body.remarks,
+        "campus_id": body.campus_id,
+    }
     try:
         # A cheque-mode receipt with structured cheque details also registers the
         # cheque for clearance in the SAME transaction: either both land or neither.

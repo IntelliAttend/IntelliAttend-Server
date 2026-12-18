@@ -894,10 +894,10 @@ def _render_xlsx(result: dict[str, Any]) -> bytes:
         raise ReportError("openpyxl is required for xlsx rendering") from exc
 
     from app.modules.accounts.exports import (
-        apply_branded_excel_header,
         _excel_footer,
         _excel_page_setup,
         _excel_total_row,
+        apply_branded_excel_header,
     )
 
     workbook = Workbook()
@@ -929,7 +929,8 @@ def _render_xlsx(result: dict[str, Any]) -> bytes:
         widths=widths,
     )
 
-    from openpyxl.styles import Alignment as _Alignment, Font as _Font
+    from openpyxl.styles import Alignment as _Alignment
+    from openpyxl.styles import Font as _Font
 
     row_index = first_row - 1
     for row in rows:
