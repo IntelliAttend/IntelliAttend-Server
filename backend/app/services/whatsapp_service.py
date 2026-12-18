@@ -10,6 +10,7 @@ Set OPENWA_ENABLED=True and configure OPENWA_API_URL / OPENWA_API_KEY / OPENWA_S
 """
 
 import asyncio
+import hashlib
 import logging
 import re
 import time as _time
@@ -25,6 +26,13 @@ from app.core.tenancy.repository import scope_select
 from app.core.time import current_timezone
 
 logger = logging.getLogger(__name__)
+
+
+def _log_chat(chat_id: str | None) -> str:
+    """Non-reversible reference for a WhatsApp id (it embeds a phone number)."""
+    if not chat_id:
+        return "-"
+    return "chat#" + hashlib.sha256(str(chat_id).encode("utf-8")).hexdigest()[:10]
 
 OPENWA_HEADERS = {
     "Content-Type": "application/json",
@@ -72,7 +80,7 @@ async def send_text(
     responses; a 409 "session not connected" fails fast.
     """
     if not settings.OPENWA_ENABLED:
-        logger.debug("WhatsApp disabled — skipping send to %s", chat_id)
+        logger.debug("WhatsApp disabled — skipping send to %s", _log_chat(chat_id))
         return None
 
     url = f"{_api_url()}/api/sessions/{settings.OPENWA_SESSION_ID}/messages/send-text"
@@ -95,7 +103,7 @@ async def send_text(
                 ):
                     logger.warning(
                         "OpenWA transient 409 sending to %s — retrying once (idempotency key set)",
-                        chat_id,
+                        _log_chat(chat_id),
                     )
                     await asyncio.sleep(1)
                     continue
@@ -103,7 +111,7 @@ async def send_text(
                 result: dict[str, Any] = resp.json()
                 logger.info(
                     "OpenWA send-text accepted for %s in %.2fs (status=%s)",
-                    chat_id,
+                    _log_chat(chat_id),
                     _time.monotonic() - started,
                     resp.status_code,
                 )
@@ -111,9 +119,9 @@ async def send_text(
         except httpx.HTTPStatusError as exc:
             body = (exc.response.text or "")[:300]
             logger.error(
-                "OpenWA HTTP %s sending to %s in %.2fs: %s",
+"OpenWA HTTP %s sending to %s in %.2fs",
                 exc.response.status_code,
-                chat_id,
+                _log_chat(chat_id),
                 _time.monotonic() - started,
                 body,
             )
@@ -121,7 +129,7 @@ async def send_text(
         except httpx.TimeoutException as exc:
             logger.error(
                 "OpenWA timeout sending to %s in %.2fs: %s",
-                chat_id,
+                _log_chat(chat_id),
                 _time.monotonic() - started,
                 exc,
             )
@@ -129,7 +137,7 @@ async def send_text(
         except Exception as exc:
             logger.error(
                 "OpenWA send failed for %s in %.2fs: %s",
-                chat_id,
+                _log_chat(chat_id),
                 _time.monotonic() - started,
                 exc,
             )

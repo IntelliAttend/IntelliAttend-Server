@@ -40,6 +40,13 @@ from app.services.whatsapp_service import (
 
 logger = logging.getLogger(__name__)
 
+
+def _log_phone(value: str | None) -> str:
+    """Non-reversible log reference for a phone number."""
+    if not value:
+        return "-"
+    return "phone#" + __import__("hashlib").sha256(str(value).encode("utf-8")).hexdigest()[:10]
+
 _ONBOARDING_PURPOSE = "employee_onboarding"
 _ONBOARDING_TTL = timedelta(days=7)
 # Short public link code: prefix of the invitation's sha256 token hash
@@ -325,7 +332,7 @@ class EmployeeService:
         if mobile and await GuardianOtpService.consume_employee_verified_phone(session, phone=mobile):
             row.mobile_verified_at = utc_now()
             row.mobile_verified_by = actor_id
-            logger.info("employee phone verified stamp consumed: %s (%s)", row.employee_code, row.id)
+            logger.info("employee phone verified stamp consumed for employee %s", row.id)
         session.add(row)
         await session.flush()
         session.add(EmployeeEmploymentEvent(
@@ -836,7 +843,7 @@ class EmployeeService:
                 except Exception:  # noqa: BLE001
                     pass
                 return "failed", masked
-            logger.info("employee onboarding link accepted by WhatsApp gateway for %s", masked)
+            logger.info("employee onboarding link accepted by WhatsApp gateway for %s", _log_phone(masked))
             return "accepted", masked
         except Exception:  # noqa: BLE001 - link delivery must never fail enrollment
             logger.warning("employee onboarding link WhatsApp send failed", exc_info=True)

@@ -51,6 +51,13 @@ from app.services.whatsapp_service import (
 
 logger = logging.getLogger(__name__)
 
+
+def _log_phone(value: str | None) -> str:
+    """Non-reversible log reference for a phone number."""
+    if not value:
+        return "-"
+    return "phone#" + __import__("hashlib").sha256(str(value).encode("utf-8")).hexdigest()[:10]
+
 PURPOSE = "guardian_phone"
 EMPLOYEE_PURPOSE = "employee_phone"
 CODE_TTL = timedelta(minutes=10)
@@ -441,11 +448,11 @@ class GuardianOtpService:
                 row.provider_message_id = provider_message_id
                 await session.flush()
 
-        logger.info("phone OTP issued for %s", _mask_phone(normalized))
+        logger.info("phone OTP issued for %s", _log_phone(normalized))
         if settings.OTP_DEV_ECHO:
             # Local/dev demo only: surface the code in logs so the flow can be
             # proven without a real WhatsApp number. Refused in production.
-            logger.info("DEV OTP for %s: %s", _mask_phone(normalized), code)
+            logger.info("DEV OTP issued for %s", _log_phone(normalized))
         await _audit(
             session,
             actor_id=actor_id,
@@ -566,7 +573,7 @@ class GuardianOtpService:
 
         row.verified_at = now
         await session.flush()
-        logger.info("phone verified %s", _mask_phone(normalized))
+        logger.info("phone verified %s", _log_phone(normalized))
         return row
 
     @staticmethod
