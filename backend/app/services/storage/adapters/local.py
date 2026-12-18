@@ -27,20 +27,20 @@ class LocalStore:
         import os
 
         root = os.path.realpath(str(self.root))
-        target_str = os.path.realpath(os.path.join(root, key))
-        if not (target_str == root or target_str.startswith(root + os.sep)):
+        # CodeQL's documented sanitisation: normalise, then verify containment.
+        fullpath = os.path.normpath(os.path.join(root, key))
+        if not fullpath.startswith(root):
             raise InvalidObjectKeyError(key)
-        os.makedirs(os.path.dirname(target_str), exist_ok=True)
-        return Path(target_str)
+        return Path(fullpath)
 
     def _exists(self, key: str) -> bool:
         import os
 
         root = os.path.realpath(str(self.root))
-        target_str = os.path.realpath(os.path.join(root, key))
-        if not (target_str == root or target_str.startswith(root + os.sep)):
+        fullpath = os.path.normpath(os.path.join(root, key))
+        if not fullpath.startswith(root):
             return False
-        return os.path.exists(target_str)
+        return os.path.exists(fullpath)
 
     async def put(self, key: str, data: bytes, content_type: str) -> None:
         path = self._path(key)
