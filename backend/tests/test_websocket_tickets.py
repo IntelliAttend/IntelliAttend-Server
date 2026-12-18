@@ -150,3 +150,82 @@ async def test_redemption_rejects_expired_ticket(monkeypatch):
     store = {f"ws_ticket:{ticket}": json.dumps(payload)}
     monkeypatch.setattr(redis_core, "redis_client", _FakeRedis(store))
     assert await unified_ws._redeem_ws_ticket(ticket) is None
+
+
+async def test_ws_ticket_db_fallback_cannot_cross_tenants(two_tenants, db_session, monkeypatch):
+    """The DB fallback in _redeem_ws_ticket must scope User reads to the
+    authenticated ticket's tenant, never fetch a primary key across tenants.
+    Fails on unscoped `session.get(User, ...)` even when a later check rejects.
+    """
+    from sqlalchemy import event
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.api.v1 import unified_ws
+    from app.core import database as db_core
+    from app.core import redis as redis_core
+    from app.models.user import User
+
+    tenant_a, tenant_b = two_tenants
+    user_a = tenant_a.users["admin"]
+    user_b = tenant_b.users["admin"]
+
+    # Ticket belongs to tenant A but carries tenant B's user id.
+    ticket, payload = build_ticket(
+        _ctx(role="admin", user_id=user_b.id, uid="fb-cross", institution_id=tenant_a.institution_id),
+        PURPOSE_WEB, None,
+    )
+    store = {f"ws_ticket:{ticket}": json.dumps(payload)}
+    assert payload["user_id"] == user_b.id
+    assert str(payload["tenant_id"]) == str(tenant_a.institution_id)
+    monkeypatch.setattr(redis_core, "redis_client", _FakeRedis(store))
+
+    class _NoUidHit:
+        async def get_user_by_firebase_uid(self, uid):
+            return None  # force the DB fallback path
+
+    monkeypatch.setattr(unified_ws, "UserRepository", _NoUidHit)
+
+    bind = await db_session.connection()
+    engine = bind.sync_connection.engine
+
+    class _Factory:
+        def __init__(self):
+            self.session = None
+
+        async def __aenter__(self):
+            self.session = AsyncSession(bind=bind, expire_on_commit=False)
+            return self.session
+
+        async def __aexit__(self, *args):
+            await self.session.close()
+
+    monkeypatch.setattr(db_core, "get_session_factory", lambda: _Factory)
+
+    statements = []
+
+    def _assert_scoped(conn, cursor, statement, parameters, context, many):
+        sql = statement.lower()
+        if "from users" in sql:
+            statements.append(sql)
+
+    event.listen(engine, "before_cursor_execute", _assert_scoped)
+    try:
+        principal = await unified_ws._redeem_ws_ticket(ticket)
+        assert principal is None  # tenant B's user is invisible to a tenant A ticket
+        assert statements, f"expected a User SELECT on the DB fallback path (saw {statements[:3]})"
+        for sql in statements:
+            where = sql.split("where", 1)[1] if "where" in sql else ""
+            assert "institution_id" in where, f"User read must be tenant-scoped: {sql[:200]}"
+
+        # Same path with a matching tenant A user still resolves normally.
+        ticket2, payload2 = build_ticket(
+            _ctx(role="admin", user_id=user_a.id, uid="fb-cross-2", institution_id=tenant_a.institution_id),
+            PURPOSE_WEB, None,
+        )
+        store[f"ws_ticket:{ticket2}"] = json.dumps(payload2)
+        principal2 = await unified_ws._redeem_ws_ticket(ticket2)
+        assert principal2 is not None
+        assert str(principal2["user_id"]) == str(user_a.id)
+        assert str(principal2["tenant_id"]) == str(tenant_a.institution_id)
+    finally:
+        event.remove(engine, "before_cursor_execute", _assert_scoped)

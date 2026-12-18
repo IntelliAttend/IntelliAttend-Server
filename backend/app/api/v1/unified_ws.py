@@ -28,6 +28,7 @@ from typing import cast
 from uuid import uuid4
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from sqlalchemy import select
 
 from app.core.tenancy.context import (
     TenantContext,
@@ -129,9 +130,20 @@ async def _redeem_ws_ticket(ticket: str) -> dict | None:
             from app.core.database import get_session_factory
             from app.models.user import User
 
+            # The ticket is minted server-side from the authenticated Firebase
+            # connection. Scope the fallback read to that tenant; never fetch a
+            # tenant-owned row by primary key across the tenant boundary.
+            set_tenant_context(
+                TenantContext(
+                    tenant_id=ticket_tenant,
+                    user_id=ticket_user_id,
+                    role=ticket_role,
+                )
+            )
             factory = get_session_factory()
             async with factory() as s:
-                user_doc = await s.get(User, ticket_user_id)
+                stmt = scope_select(select(User), User).where(User.id == ticket_user_id)
+                user_doc = (await s.execute(stmt)).scalar_one_or_none()
     if not user_doc:
         return None
     if (getattr(user_doc, "role", "") or "") != ticket_role:
