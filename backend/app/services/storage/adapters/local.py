@@ -29,10 +29,12 @@ class LocalStore:
             raise InvalidObjectKeyError(key)
         root = self.root.resolve()
         # codeql[py/path-injection]
+
         target = (root / Path(key)).resolve()
         if not target.is_relative_to(root):
             raise InvalidObjectKeyError(key)
         # codeql[py/path-injection]
+
         target.parent.mkdir(parents=True, exist_ok=True)
         return target
 
@@ -43,6 +45,7 @@ class LocalStore:
     async def get(self, key: str) -> tuple[bytes, str]:
         path = self._path(key)
         # codeql[py/path-injection]
+
         if not path.exists():
             raise ObjectStoreUnavailableError("object not found")
         return await asyncio.to_thread(path.read_bytes), "application/octet-stream"
