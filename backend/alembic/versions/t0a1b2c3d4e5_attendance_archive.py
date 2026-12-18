@@ -1,7 +1,7 @@
 """ATTENDANCE-006: preserve attendance when a deterministic session is reopened.
 
 Revision ID: t0a1b2c3d4e5
-Revises: s9a0b1c2d3e4
+Revises: 0102_drop_legacy_exam_check
 """
 
 from __future__ import annotations
@@ -10,7 +10,10 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "t0a1b2c3d4e5"
-down_revision = "s9a0b1c2d3e4"
+# school-dev's live head (ID-card/RFID + examination line). Our four new
+# migrations are reparented so staging upgrades FORWARD from 0102 only —
+# never replays the old baseline over existing tables.
+down_revision = "0102_drop_legacy_exam_check"
 branch_labels = None
 depends_on = None
 
