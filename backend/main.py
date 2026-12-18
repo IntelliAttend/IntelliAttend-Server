@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 
 # from fastapi.middleware.gzip import GZipMiddleware
@@ -324,6 +325,28 @@ async def http_exception_handler(request: Request, exc: HTTPException):
             "message": exc.detail
             if isinstance(exc.detail, str)
             else exc.detail.get("message", str(exc.detail)),
+            "trace_id": request_trace_id.get(),
+        },
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def request_validation_exception_handler(request: Request, exc: RequestValidationError):
+    """Return clean validation errors without leaking raw input internals."""
+    errors = []
+    for e in exc.errors():
+        errors.append({
+            "loc": e.get("loc"),
+            "msg": e.get("msg"),
+            "type": e.get("type"),
+        })
+    return JSONResponse(
+        status_code=422,
+        content={
+            "success": False,
+            "error_code": "VALIDATION_ERROR",
+            "message": "Invalid request",
+            "errors": errors,
             "trace_id": request_trace_id.get(),
         },
     )
@@ -655,6 +678,7 @@ from app.modules.admin_reports.holidays_router import router as holidays_router
 from app.modules.admin_reports.router import router as admin_reports_router
 from app.modules.admissions.router import public_router as admissions_public_router
 from app.modules.admissions.router import router as admissions_router
+from app.modules.employees.router import router as employees_router
 from app.modules.allocation.router import router as v2_allocation_router
 from app.modules.artifacts.router import router as artifacts_router
 from app.modules.campuses.router import router as campuses_router
@@ -1181,6 +1205,7 @@ app.include_router(
 # Public admissions portal: intentionally NO auth/module gates (unauthenticated
 # by design, rate-limited in the handlers, tenant resolved by slug).
 app.include_router(admissions_public_router)
+app.include_router(employees_router)
 app.include_router(fees_router, dependencies=[*_G_FEES, Depends(_gated_no_impersonation())])
 app.include_router(exit_router, dependencies=_G_CORE)
 app.include_router(exams_router, dependencies=_G_EXAMS)

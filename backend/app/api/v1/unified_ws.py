@@ -28,7 +28,8 @@ from datetime import UTC, datetime
 from typing import cast
 from uuid import uuid4
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
+from pydantic import BaseModel
 
 from app.core.security import decode_token
 from app.core.tenancy.context import (
@@ -47,6 +48,51 @@ from app.services.system.websocket_manager import manager
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+
+
+class WSTicketRequest(BaseModel):
+    session_id: str | None = None
+
+
+@router.post("/api/v1/ws/ticket")
+async def create_ws_ticket(body: WSTicketRequest, request: Request):
+    """Issue a short-lived WS ticket so clients don't pass JWTs in URLs."""
+    from app.api.deps import get_current_user
+    from app.core.runtime_state import runtime_state_store
+    import uuid as _uuid
+
+    # Reuse existing auth dependency logic via request state when available.
+    user = getattr(getattr(request, "state", None), "user", None)
+    if user is None:
+        # Fallback: require standard auth by resolving from Authorization header.
+        from app.core.database import get_db
+        from app.core.auth import get_current_user_from_request
+        # best-effort: try to read bearer from header
+        auth = request.headers.get("authorization") or request.headers.get("Authorization")
+        if not auth or not auth.lower().startswith("bearer "):
+            raise HTTPException(status_code=401, detail="Not authenticated")
+        token = auth.split(" ", 1)[1].strip()
+        # Minimal firebase verify path
+        from firebase_admin import auth as firebase_auth
+        decoded = firebase_auth.verify_id_token(token)
+        user_id = decoded.get("uid", "")
+        role = decoded.get("role", "")
+    else:
+        user_id = getattr(user, "id", "")
+        role = getattr(user, "role", "")
+
+    ticket = _uuid.uuid4().hex[:16]
+    ticket_data = json.dumps({
+        "user_id": user_id,
+        "role": role or "user",
+        "session_id": body.session_id or "",
+    })
+    try:
+        await runtime_state_store.set_raw(f"ws_ticket:{ticket}", ticket_data, ttl=120)
+    except Exception as e:
+        logger.warning("Redis error for WS ticket: %s", e)
+        raise HTTPException(status_code=503, detail={"error": "service_unavailable", "message": "Ticket service unavailable. Try again."})
+    return {"ticket": ticket, "expires_in": 120}
 
 
 @router.websocket("/api/v1/websocket/section/{section_id}")

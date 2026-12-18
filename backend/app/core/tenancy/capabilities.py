@@ -54,6 +54,9 @@ class Capability(StrEnum):
     LEAVE_APPROVE = "leave.approve"
     SETTINGS_EDIT = "settings.edit"
     USER_MANAGE = "user.manage"
+    EMPLOYEE_VIEW = "employee.view"
+    EMPLOYEE_MANAGE = "employee.manage"
+    EMPLOYEE_ONBOARDING = "employee.onboarding"
 
 
 #: Each coarse capability is the alias of exactly one enforcement
@@ -80,6 +83,9 @@ CAPABILITY_PERMISSION: dict[Capability, Permission] = {
     Capability.LEAVE_APPROVE: Permission.LEAVE_APPROVE,
     Capability.SETTINGS_EDIT: Permission.CONFIG_UPDATE,
     Capability.USER_MANAGE: Permission.USER_UPDATE,
+    Capability.EMPLOYEE_VIEW: Permission.EMPLOYEE_VIEW,
+    Capability.EMPLOYEE_MANAGE: Permission.EMPLOYEE_UPDATE,
+    Capability.EMPLOYEE_ONBOARDING: Permission.EMPLOYEE_ONBOARDING_APPROVE,
 }
 
 
@@ -123,6 +129,9 @@ TEMPLATES: dict[str, dict[str, frozenset[Capability]]] = {
                 Capability.USER_MANAGE,
                 Capability.SETTINGS_EDIT,
                 Capability.REPORT_VIEW,
+                Capability.EMPLOYEE_VIEW,
+                Capability.EMPLOYEE_MANAGE,
+                Capability.EMPLOYEE_ONBOARDING,
             }
         ),
         "hod": frozenset(
@@ -162,6 +171,9 @@ TEMPLATES["committee"] = {
             Capability.USER_MANAGE,
             Capability.SETTINGS_EDIT,
             Capability.REPORT_VIEW,
+            Capability.EMPLOYEE_VIEW,
+            Capability.EMPLOYEE_MANAGE,
+            Capability.EMPLOYEE_ONBOARDING,
         }
     ),
     "registrar": frozenset({Capability.ADMISSIONS_VERIFY, Capability.OFFICE_WORKFLOW}),

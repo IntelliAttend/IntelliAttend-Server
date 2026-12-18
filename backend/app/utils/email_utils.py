@@ -75,6 +75,32 @@ async def send_otp_email(
         return False
 
 
+async def send_email(recipient_email: str, subject: str, html_body: str) -> bool:
+    """Generic institutional email (invite links etc.) via configured SMTP.
+
+    Returns False when SMTP is not configured or sending fails — callers
+    must surface that honestly (e.g. fall back to copy/print sharing).
+    """
+    if not settings.SMTP_USER or not settings.SMTP_PASSWORD or not settings.SMTP_HOST:
+        logger.warning("SMTP not configured; email to %s not sent", recipient_email)
+        return False
+    message = MIMEMultipart("alternative")
+    message["Subject"] = subject
+    message["From"] = f"IntelliAttend <{settings.SMTP_USER}>"
+    message["To"] = recipient_email
+    message.attach(MIMEText(html_body, "html"))
+    try:
+        with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT) as server:
+            server.starttls()
+            server.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
+            server.sendmail(settings.SMTP_USER, recipient_email, message.as_string())
+        logger.info("email sent to %s", recipient_email)
+        return True
+    except Exception as e:  # noqa: BLE001
+        logger.error("Failed to send email to %s: %s", recipient_email, e)
+        return False
+
+
 async def send_security_alert_email(
     recipient_email: str, event_type: str, user_id: str, device_info: dict, to_admin: bool = False
 ):

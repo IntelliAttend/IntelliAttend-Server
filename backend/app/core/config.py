@@ -157,6 +157,10 @@ class Settings(BaseSettings):
     EMAIL_ENABLED: bool = False
     OTP_DEBUG_EMAIL: str = ""
 
+    # Employee enrollment: joining date is server-generated (enrollment date),
+    # never entered by an administrator.
+    EMPLOYEE_DJ_AUTO: bool = True
+
     # Version Check
     MINIMUM_REQUIRED_VERSION: str = "1.0.0"
     LATEST_VERSION: str = "1.0.0"
@@ -207,6 +211,9 @@ class Settings(BaseSettings):
     OTP_DEV_ECHO: bool = False
     # Prepended to 10-digit stored phone numbers when building WhatsApp JIDs.
     WHATSAPP_DEFAULT_COUNTRY_CODE: str = "91"
+
+    # Public frontend base URL used when building links sent to guardians (WhatsApp onboarding).
+    PUBLIC_APP_URL: str = "http://localhost:5173"
 
     # WebSocket
     WS_BASE_URL: str = "ws://localhost:8000"
@@ -356,6 +363,13 @@ class Settings(BaseSettings):
             raise ValueError(
                 "DEBUG must be False in production. Debug responses leak "
                 "tracebacks, file paths and settings to whoever asks."
+            )
+
+        if self.OTP_DEV_ECHO:
+            raise ValueError(
+                "OTP_DEV_ECHO must be False in production. It returns the "
+                "guardian WhatsApp OTP in the API response to anyone who "
+                "can call the send endpoint."
             )
 
         if self.WS_BASE_URL and not self.WS_BASE_URL.lower().startswith("wss://"):

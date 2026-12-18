@@ -392,6 +392,18 @@ REGISTRY: dict[str, SettingSpec] = {
             validator=_validate_prefix,
         ),
         SettingSpec(
+            key="guardian_phone_otp_required",
+            value_type=SettingType.BOOLEAN,
+            default=False,
+            description=(
+                "When true, an admission cannot be approved until the guardian "
+                "phone on the admission has been verified by WhatsApp OTP. "
+                "Off by default so institutions that do not use WhatsApp are "
+                "unaffected; turn it on in Institution Setup once the OpenWA "
+                "gateway session is paired."
+            ),
+        ),
+        SettingSpec(
             key="receipt_number_prefix",
             value_type=SettingType.STRING,
             default="RCPT",
