@@ -76,19 +76,30 @@ def client(engine, session, monkeypatch):
     import main as app_module
     from app.models.user import User
 
-    class _Factory:
-        def __call__(self):
-            return self
+    class _SessionScope:
+        """One independent session scope per `factory()` call.
+
+        The old factory returned `self`, so a nested `async with factory()`
+        (authorization resolving a tenant while a route owns a session)
+        overwrote `self._s`; the outer exit then committed/closed the inner
+        session and detached every ORM object loaded there. That produced the
+        intermittent `identity map is no longer valid` 500 on repeat requests.
+        """
+
         async def __aenter__(self):
-            # return a fresh session bound to same engine for each request
             self._s = AsyncSession(engine, expire_on_commit=False)
             return self._s
+
         async def __aexit__(self, exc_type, *args):
             if exc_type:
                 await self._s.rollback()
             else:
                 await self._s.commit()
             await self._s.close()
+
+    class _Factory:
+        def __call__(self):
+            return _SessionScope()
 
     factory = _Factory()
     monkeypatch.setattr("app.core.database.get_session_factory", lambda: factory)
