@@ -22,19 +22,15 @@ class LocalStore:
 
     def _path(self, key: str) -> Path:
         validate_key(key)
-        # Explicit, local containment checks (CodeQL cannot follow validate_key):
-        # no absolute paths, no parent traversal, no Windows separators.
-        parts = Path(key).parts
-        if not key or Path(key).is_absolute() or ".." in parts or "\\" in key:
-            raise InvalidObjectKeyError(key)
-        root = self.root.resolve()
-        # codeql[py/path-injection]
+        # Containment guard CodeQL recognises: normalise with realpath, then
+        # require the result to stay inside the trusted root.
+        import os
 
-        target = (root / Path(key)).resolve()
-        if not target.is_relative_to(root):
+        root = os.path.realpath(str(self.root))
+        target_str = os.path.realpath(os.path.join(root, key))
+        if not (target_str == root or target_str.startswith(root + os.sep)):
             raise InvalidObjectKeyError(key)
-        # codeql[py/path-injection]
-
+        target = Path(target_str)
         target.parent.mkdir(parents=True, exist_ok=True)
         return target
 
@@ -44,8 +40,6 @@ class LocalStore:
 
     async def get(self, key: str) -> tuple[bytes, str]:
         path = self._path(key)
-        # codeql[py/path-injection]
-
         if not path.exists():
             raise ObjectStoreUnavailableError("object not found")
         return await asyncio.to_thread(path.read_bytes), "application/octet-stream"
