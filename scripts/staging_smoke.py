@@ -8,9 +8,10 @@ Run after every staging deploy (wired into deploy-staging.yml):
 
 What it proves before code may be promoted to school-main:
   1. App boots and answers /api/v1/health
-  2. Database reachable and real (/api/v1/health/db)
-  3. Redis + Postgres ready (readiness endpoint)   ← prod parity check
-  4. OpenAPI still exposes the routes every client depends on (contract)
+  2. Sensitive diagnostics (/health/db) are platform-admin gated — SECURITY-001
+  3. Redis + Postgres ready (readiness endpoint)   ← prod parity check, also
+     proves the database is reachable without exposing /health/db details
+  4. OpenAPI/Swagger are disabled outside development — SECURITY-002
   5. Protected endpoints reject anonymous callers with 401/403 — NOT 500
   6. Unknown routes 404 (router table intact, no catch-all masking)
 
@@ -24,19 +25,6 @@ import ssl
 import sys
 import urllib.error
 import urllib.request
-
-# ── Contract: routes that MUST exist (old mobile apps / SmartBoards depend) ──
-REQUIRED_OPENAPI_FRAGMENTS = [
-    "/api/v1/auth",  # login/OTP — every client
-    "/api/v1/board",  # SmartBoard surface (provisioning, updates)
-    "/api/v1/session",  # attendance sessions
-    "/api/v2/admin/students",  # admin panel
-    "/api/v2/admin/faculties",
-    "/api/v2/admin/timetable-slots",
-    "/api/v2/admin/leaves",
-    "/api/v2/admin/smartboards",
-    "/api/v2/admin/sections",
-]
 
 # ── Endpoints that must exist AND reject anonymous callers (401/403, never 5xx) ──
 PROTECTED_GETS = [
@@ -116,18 +104,15 @@ def main() -> int:
         str(data)[:120],
     )
 
-    # ── 2. Database ─────────────────────────────────────────────────────────
+    # ── 2. Sensitive diagnostics are gated ──────────────────────────────────
+    # SECURITY-001: /health/db reveals dependency details and is behind the
+    # platform-admin gate. An anonymous 200 would be a regression. Database
+    # reachability is still proven by the readiness probe in section 3.
     status, body = fetch(base, "/api/v1/health/db", ctx)
-    data = json_body(body)
     check(
-        "database: /api/v1/health/db reachable",
-        status == 200,
+        "database: /api/v1/health/db platform-admin gated",
+        status in (401, 403),
         f"got {status} {body[:120]}",
-    )
-    check(
-        "database: live query succeeded",
-        isinstance(data, dict) and data.get("status") == "ok",
-        f"db={data.get('database') if isinstance(data, dict) else body[:120]}",
     )
 
     # ── 3. Readiness: postgres + redis (prod-parity) ───────────────────────
@@ -146,24 +131,16 @@ def main() -> int:
         ready_detail = f"{path}: {status}"
     check("readiness: postgres AND redis ready", ready_ok, ready_detail)
 
-    # ── 4. OpenAPI contract ────────────────────────────────────────────────
-    status, body = fetch(base, "/openapi.json", ctx)
-    check("openapi: served", status == 200, f"got {status}")
-    spec = json_body(body) if status == 200 else None
-    if isinstance(spec, dict):
-        paths = " ".join(spec.get("paths", {}).keys())
-        for fragment in REQUIRED_OPENAPI_FRAGMENTS:
-            check(
-                f"contract: route exists {fragment}",
-                fragment in paths,
-                "missing from openapi" if fragment not in paths else "",
-            )
-    else:
-        check("openapi: valid JSON", False, "could not parse spec")
+    # ── 4. Schema is not advertised outside development ───────────────────
+    # SECURITY-002: /openapi.json and /docs are development conveniences. A
+    # 200 here on staging is a security regression, not a healthy contract.
+    # Route existence is still proven by the anonymous probes in section 6.
+    status, _ = fetch(base, "/openapi.json", ctx)
+    check("openapi: disabled outside development", status == 404, f"got {status}")
 
     # ── 5. Swagger UI ──────────────────────────────────────────────────────
     status, _ = fetch(base, "/docs", ctx)
-    check("docs: /docs returns 200", status == 200, f"got {status}")
+    check("docs: disabled outside development", status == 404, f"got {status}")
 
     # ── 6. Protected routes: 401/403, never 5xx / 200 ──────────────────────
     for path in PROTECTED_GETS:
