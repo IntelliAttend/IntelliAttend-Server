@@ -9,12 +9,16 @@ import re
 from datetime import date
 from typing import Any
 
+from app.core.time import today as tenant_today
+
 EMAIL_PATTERN = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]{2,}$")
 
 
 def past_date(value: Any) -> Any:
     """Reject a future date of birth. ``None`` is allowed (not supplied)."""
-    if isinstance(value, date) and not isinstance(value, bool) and value > date.today():
+    # A server-local date.today() can reject a birthdate that is still in the
+    # past in the institution's own timezone; use the tenant-local clock.
+    if isinstance(value, date) and not isinstance(value, bool) and value > tenant_today():
         raise ValueError("Date of birth cannot be in the future")
     return value
 
