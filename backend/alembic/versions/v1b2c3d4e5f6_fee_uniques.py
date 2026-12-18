@@ -30,8 +30,30 @@ _CONSTRAINTS = [
 
 
 def upgrade() -> None:
+    # Name-agnostic: skip if an equivalent unique constraint already exists on
+    # the same columns (different deployments use different legacy names).
     for name, table, columns in _CONSTRAINTS:
-        op.create_unique_constraint(name, table, columns)
+        cols = ", ".join(f"'{c}'" for c in columns)
+        op.execute(
+            f"""
+            DO $$
+            BEGIN
+              IF NOT EXISTS (
+                SELECT 1 FROM pg_constraint con
+                WHERE con.conrelid = '{table}'::regclass
+                  AND con.contype = 'u'
+                  AND (
+                    SELECT array_agg(att.attname ORDER BY x.n)
+                    FROM unnest(con.conkey) WITH ORDINALITY AS x(attnum, n)
+                    JOIN pg_attribute att ON att.attrelid = con.conrelid AND att.attnum = x.attnum
+                  ) = ARRAY[{cols}]::name[]
+              ) THEN
+                ALTER TABLE {table} ADD CONSTRAINT {name}
+                  UNIQUE ({', '.join(columns)});
+              END IF;
+            END $$;
+            """
+        )
 
 
 def downgrade() -> None:

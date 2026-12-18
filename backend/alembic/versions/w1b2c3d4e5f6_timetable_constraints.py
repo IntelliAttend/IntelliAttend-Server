@@ -6,7 +6,6 @@ Revises: v1b2c3d4e5f6
 
 from __future__ import annotations
 
-import sqlalchemy as sa
 from alembic import op
 
 revision = "w1b2c3d4e5f6"
@@ -16,15 +15,36 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.create_unique_constraint(
-        "uq_timetable_section_day_start",
-        "timetable_slots",
-        ["institution_id", "section_id", "day_of_week", "start_time"],
-    )
-    op.create_check_constraint(
-        "ck_timetable_end_after_start",
-        "timetable_slots",
-        "end_time > start_time",
+    # Some deployments already ship an equivalent check/unique under a
+    # different name; don't fail on those.
+    op.execute(
+        """
+        DO $$
+        BEGIN
+          IF NOT EXISTS (
+            SELECT 1 FROM pg_constraint
+            WHERE conrelid = 'public.timetable_slots'::regclass
+              AND contype = 'c'
+              AND pg_get_constraintdef(oid) ILIKE '%start_time < end_time%'
+          ) THEN
+            ALTER TABLE timetable_slots ADD CONSTRAINT ck_timetable_end_after_start
+              CHECK (end_time > start_time);
+          END IF;
+          IF NOT EXISTS (
+            SELECT 1 FROM pg_constraint con
+            WHERE con.conrelid = 'public.timetable_slots'::regclass
+              AND con.contype = 'u'
+              AND (
+                SELECT array_agg(att.attname ORDER BY x.n)
+                FROM unnest(con.conkey) WITH ORDINALITY AS x(attnum, n)
+                JOIN pg_attribute att ON att.attrelid = con.conrelid AND att.attnum = x.attnum
+              ) = ARRAY['institution_id','section_id','day_of_week','start_time']::name[]
+          ) THEN
+            ALTER TABLE timetable_slots ADD CONSTRAINT uq_timetable_section_day_start
+              UNIQUE (institution_id, section_id, day_of_week, start_time);
+          END IF;
+        END $$;
+        """
     )
 
 

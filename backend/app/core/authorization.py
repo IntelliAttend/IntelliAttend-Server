@@ -287,6 +287,7 @@ def authorize(
     permissions: list[Permission] | None = None,
     require_active: bool = True,
     platform_admin: bool = False,
+    any_of: bool = False,
 ) -> Callable:
     """Unified authorization dependency.
 
@@ -540,15 +541,17 @@ def authorize(
         # unchanged until it does.
         ctx.permissions = await _resolve_permissions(user, tenant_context, ctx.permissions, ctx)
 
-        # Step 5: Permission check
+        # Step 5: Permission check. any_of=True is an explicit fallback for
+        # tenants whose role matrix predates a newer, narrower permission.
         if permissions:
-            missing = [p for p in permissions if p.value not in ctx.permissions]
-            if missing:
+            present = [p for p in permissions if p.value in ctx.permissions]
+            denied = not present if any_of else len(present) != len(permissions)
+            if denied:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail={
                         "error_code": "INSUFFICIENT_PERMISSIONS",
-                        "message": f"Missing required permissions: {[p.value for p in missing]}",
+                        "message": f"Missing required permissions: {[p.value for p in permissions]}",
                     },
                 )
 

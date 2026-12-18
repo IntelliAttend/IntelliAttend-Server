@@ -15,6 +15,32 @@ branch_labels = None
 depends_on = None
 
 
+def _drop_unique_by_columns(table: str, columns: tuple[str, ...]) -> None:
+    """Drop whatever legacy name the old unique constraint has (DATABASE-012)."""
+    cols = ", ".join(f"'{c}'" for c in columns)
+    op.execute(
+        f"""
+        DO $$
+        DECLARE c name;
+        BEGIN
+          FOR c IN
+            SELECT con.conname
+            FROM pg_constraint con
+            WHERE con.conrelid = '{table}'::regclass
+              AND con.contype = 'u'
+              AND (
+                SELECT array_agg(att.attname ORDER BY x.n)
+                FROM unnest(con.conkey) WITH ORDINALITY AS x(attnum, n)
+                JOIN pg_attribute att ON att.attrelid = con.conrelid AND att.attnum = x.attnum
+              ) = ARRAY[{cols}]::name[]
+          LOOP
+            EXECUTE format('ALTER TABLE {table} DROP CONSTRAINT %I', c);
+          END LOOP;
+        END $$;
+        """
+    )
+
+
 def upgrade() -> None:
     # Backfill tenant from the owning rows before tightening uniqueness.
     op.execute(
@@ -38,17 +64,16 @@ def upgrade() -> None:
         )
     )
 
-    op.drop_constraint(
-        "uq_attendance_records_session_student",
-        "attendance_records",
-        type_="unique",
-    )
+    _drop_unique_by_columns("attendance_records", ("session_id", "student_id"))
     op.create_unique_constraint(
         "uq_attendance_records_tenant_session_student",
         "attendance_records",
         ["institution_id", "session_id", "student_id"],
     )
-    op.drop_constraint("uq_attendance_summary", "attendance_summary", type_="unique")
+    _drop_unique_by_columns(
+        "attendance_summary",
+        ("student_id", "course_code", "section_id", "academic_year", "semester"),
+    )
     op.create_unique_constraint(
         "uq_attendance_summary_tenant",
         "attendance_summary",
@@ -61,7 +86,7 @@ def downgrade() -> None:
         "uq_attendance_summary_tenant", "attendance_summary", type_="unique"
     )
     op.create_unique_constraint(
-        "uq_attendance_summary",
+        "uq_summary_per_enrollment",
         "attendance_summary",
         ["student_id", "course_code", "section_id", "academic_year", "semester"],
     )
@@ -71,7 +96,5 @@ def downgrade() -> None:
         type_="unique",
     )
     op.create_unique_constraint(
-        "uq_attendance_records_session_student",
-        "attendance_records",
-        ["session_id", "student_id"],
+        "uq_student_session", "attendance_records", ["session_id", "student_id"]
     )
