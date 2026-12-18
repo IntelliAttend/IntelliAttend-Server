@@ -31,6 +31,7 @@ class LocalStore:
         fullpath = os.path.normpath(os.path.join(root, key))
         if not fullpath.startswith(root):
             raise InvalidObjectKeyError(key)
+        os.makedirs(os.path.dirname(fullpath), exist_ok=True)
         return Path(fullpath)
 
     def _exists(self, key: str) -> bool:
