@@ -9,8 +9,10 @@ Requires a self-hosted OpenWA gateway (https://github.com/rmyndharis/OpenWA).
 Set OPENWA_ENABLED=True and configure OPENWA_API_URL / OPENWA_API_KEY / OPENWA_SESSION_ID.
 """
 
+import asyncio
 import logging
 import re
+import time as _time
 from datetime import UTC, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -40,10 +42,34 @@ def _auth_headers() -> dict:
 # ── Low-level OpenWA wrappers ────────────────────────────────────────
 
 
-async def send_text(chat_id: str, text: str) -> dict | None:
+def _is_retryable_409(response: httpx.Response) -> bool:
+    """OpenWA returns 409 for transient page-reload AND for 'session not connected'.
+
+    Only the transient page-reload/in-progress case is safe to retry with the same
+    idempotency key. A disconnected session will not recover within a 1s retry.
+    """
+    try:
+        body = (response.text or "").lower()
+    except Exception:
+        body = ""
+    if "not connected" in body or "not ready" in body or "not logged" in body:
+        return False
+    return True
+
+
+async def send_text(
+    chat_id: str, text: str, *, idempotency_key: str | None = None
+) -> dict | None:
     """Send a plain-text message to a WhatsApp chat (group or individual).
 
-    Returns the OpenWA response dict on success, None on failure.
+    Returns the OpenWA response dict on success, None on failure. A
+    successful return means the gateway *accepted* the message — it is
+    not proof of delivery to the handset.
+
+    With ``idempotency_key`` the OpenWA Idempotency-Key header is sent
+    (same key + same body replays instead of re-sending). A single retry
+    is made only for transient OpenWA 409 "page reloading / in-progress"
+    responses; a 409 "session not connected" fails fast.
     """
     if not settings.OPENWA_ENABLED:
         logger.debug("WhatsApp disabled — skipping send to %s", chat_id)
@@ -51,24 +77,83 @@ async def send_text(chat_id: str, text: str) -> dict | None:
 
     url = f"{_api_url()}/api/sessions/{settings.OPENWA_SESSION_ID}/messages/send-text"
     payload = {"chatId": chat_id, "text": text}
+    headers = _auth_headers()
+    if idempotency_key:
+        headers = {**headers, "Idempotency-Key": idempotency_key}
 
+    timeout = httpx.Timeout(connect=5.0, read=20.0, write=10.0, pool=5.0)
+    attempts = 2 if idempotency_key else 1
+    started = _time.monotonic()
+    for attempt in range(attempts):
+        try:
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                resp = await client.post(url, json=payload, headers=headers)
+                if (
+                    resp.status_code == 409
+                    and attempt + 1 < attempts
+                    and _is_retryable_409(resp)
+                ):
+                    logger.warning(
+                        "OpenWA transient 409 sending to %s — retrying once (idempotency key set)",
+                        chat_id,
+                    )
+                    await asyncio.sleep(1)
+                    continue
+                resp.raise_for_status()
+                result: dict[str, Any] = resp.json()
+                logger.info(
+                    "OpenWA send-text accepted for %s in %.2fs (status=%s)",
+                    chat_id,
+                    _time.monotonic() - started,
+                    resp.status_code,
+                )
+                return result
+        except httpx.HTTPStatusError as exc:
+            body = (exc.response.text or "")[:300]
+            logger.error(
+                "OpenWA HTTP %s sending to %s in %.2fs: %s",
+                exc.response.status_code,
+                chat_id,
+                _time.monotonic() - started,
+                body,
+            )
+            return None
+        except httpx.TimeoutException as exc:
+            logger.error(
+                "OpenWA timeout sending to %s in %.2fs: %s",
+                chat_id,
+                _time.monotonic() - started,
+                exc,
+            )
+            return None
+        except Exception as exc:
+            logger.error(
+                "OpenWA send failed for %s in %.2fs: %s",
+                chat_id,
+                _time.monotonic() - started,
+                exc,
+            )
+            return None
+    return None
+
+
+async def get_session_status() -> dict[str, Any]:
+    """Return OpenWA session status; never raises."""
+    if not settings.OPENWA_ENABLED:
+        return {"enabled": False, "ready": False, "status": "disabled"}
+    url = f"{_api_url()}/api/sessions/{settings.OPENWA_SESSION_ID}"
     try:
-        async with httpx.AsyncClient(timeout=15) as client:
-            resp = await client.post(url, json=payload, headers=_auth_headers())
+        async with httpx.AsyncClient(timeout=httpx.Timeout(connect=3.0, read=5.0, write=3.0, pool=3.0)) as client:
+            resp = await client.get(url, headers=_auth_headers())
             resp.raise_for_status()
-            result: dict[str, Any] = resp.json()
-            return result
-    except httpx.HTTPStatusError as exc:
-        logger.error(
-            "OpenWA HTTP %s sending to %s: %s",
-            exc.response.status_code,
-            chat_id,
-            exc.response.text[:300],
-        )
-        return None
+            data = resp.json()
+            if isinstance(data, dict):
+                status = str(data.get("status") or "").lower()
+                return {"enabled": True, "ready": status == "ready", "status": status or "unknown"}
     except Exception as exc:
-        logger.error("OpenWA send failed for %s: %s", chat_id, exc)
-        return None
+        logger.warning("OpenWA session status check failed: %s", exc)
+        return {"enabled": True, "ready": False, "status": "unreachable"}
+    return {"enabled": True, "ready": False, "status": "unknown"}
 
 
 async def send_image(chat_id: str, image_url: str, caption: str = "") -> dict | None:
@@ -233,7 +318,7 @@ def extract_connected_number(session_info: dict) -> str | None:
         if isinstance(wid, dict):
             num = wid.get("user")
     if not num:
-        num = session_info.get("number")
+        num = session_info.get("number") or session_info.get("phone")
     return str(num) if num else None
 
 

@@ -42,6 +42,7 @@ from app.models.discipline import (
 from app.models.document import StudentDocument
 from app.models.document_series import DocumentSeries
 from app.models.domain_event import DomainEventRecord
+from app.models.employee import Employee, EmployeeEmploymentEvent, EmployeeOnboardingInvitation
 from app.models.enrollment import Enrollment, TimetableSlot
 from app.models.exam import (
     ExamCycle,
@@ -230,6 +231,9 @@ __all__ = [
     "Examination",
     "ExitClearance",
     "ExitDocument",
+    "Employee",
+    "EmployeeEmploymentEvent",
+    "EmployeeOnboardingInvitation",
     "ExitRequest",
     "FeeAdjustment",
     "GradeBand",

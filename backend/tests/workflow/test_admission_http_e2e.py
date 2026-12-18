@@ -182,6 +182,66 @@ def test_admission_http_nested_round_trip(client):
 
 
 
+def test_admission_bound_guardian_otp_http_flow(client, monkeypatch):
+    """Approval-dialog OTP endpoints: send binds to the stored phone,
+    wrong code is a 400, correct code stamps the admission server-side."""
+    import re
+
+    import app.services.guardian_otp as otp_module
+
+    sent: list[tuple[str, str]] = []
+
+    async def _fake_send(jid: str, text: str, **kwargs):
+        sent.append((jid, text))
+        return {"messageId": "true_919000000099@c.us_HTTP"}
+
+    monkeypatch.setattr(otp_module, "send_text", _fake_send)
+    monkeypatch.setattr(otp_module.settings, "OPENWA_ENABLED", True)
+    monkeypatch.setattr(otp_module.settings, "GUARDIAN_OTP_WHATSAPP_ENABLED", True)
+    monkeypatch.setattr(otp_module.settings, "OTP_DEV_ECHO", False)
+
+    created = client.post(
+        "/api/v1/admissions",
+        json={
+            "student_name": "Http Otp Student",
+            "guardian_name": "Http Parent",
+            "guardian_phone": "9000000099",
+        },
+    )
+    assert created.status_code == 200, created.text
+    admission_id = created.json()["id"]
+
+    sent_resp = client.post(f"/api/v1/admissions/{admission_id}/guardian-otp/send", json={})
+    assert sent_resp.status_code == 200, sent_resp.text
+    body = sent_resp.json()
+    assert body["delivery_status"] == "accepted"
+    assert "dev_code" not in body
+    assert "\n" not in body["masked_phone"] and body["masked_phone"].endswith("099")
+    assert sent[0][0] == "919000000099@c.us"
+    code = re.search(r"\b(\d{6})\b", sent[0][1]).group(1)
+
+    wrong = "000000" if code != "000000" else "111111"
+    bad = client.post(
+        f"/api/v1/admissions/{admission_id}/guardian-otp/verify", json={"code": wrong}
+    )
+    assert bad.status_code == 400, bad.text
+
+    ok = client.post(
+        f"/api/v1/admissions/{admission_id}/guardian-otp/verify", json={"code": code}
+    )
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["verified"] is True
+
+    detail = client.get(f"/api/v1/admissions/{admission_id}")
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["guardian_phone_verified_at"] is not None
+    assert detail.json()["guardian_phone_verified_by"] == "u-1"
+
+    # Unknown admission is a 404, not a 400/500.
+    missing = client.post("/api/v1/admissions/nope/guardian-otp/send", json={})
+    assert missing.status_code == 404, missing.text
+
+
 def test_repeat_submit_returns_409_not_500(client):
     """B12: an illegal workflow move over HTTP must surface as 409."""
     created = client.post("/api/v1/admissions", json=_payload())

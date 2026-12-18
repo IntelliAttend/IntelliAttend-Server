@@ -28,6 +28,15 @@ class PhoneOtpChallenge(Base):
     purpose: Mapped[str] = mapped_column(
         String(30), nullable=False, default="guardian_phone", index=True
     )
+    # Admission-bound challenges (issued from the approval dialog) carry the
+    # admission they were issued for; legacy pre-creation challenges are NULL.
+    admission_id: Mapped[str | None] = mapped_column(
+        String(40), ForeignKey("admissions.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    # OpenWA message id returned on accepted send (None until accepted).
+    # An accepted send is not a delivered message — see delivery_status notes
+    # in the guardian OTP service.
+    provider_message_id: Mapped[str | None] = mapped_column(String(160), nullable=True)
     phone: Mapped[str] = mapped_column(
         String(20), nullable=False, index=True, comment="Normalized digits incl. country code."
     )

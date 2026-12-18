@@ -502,11 +502,21 @@ class AttestRequest(BaseModel):
 
 class GuardianOtpSendRequest(BaseModel):
     phone: str = Field(..., min_length=7, max_length=20)
+    # Optional personalisation for the welcome message (pre-admission wizard).
+    # The institution name is always derived server-side from the tenant.
+    parent_name: str | None = Field(None, max_length=120)
+    student_name: str | None = Field(None, max_length=120)
 
 
 class GuardianOtpVerifyRequest(BaseModel):
     phone: str = Field(..., min_length=7, max_length=20)
-    code: str = Field(..., min_length=4, max_length=10)
+    code: str = Field(..., min_length=6, max_length=6)
+
+
+class AdmissionGuardianOtpVerifyRequest(BaseModel):
+    """Verify an OTP issued for one admission (approval dialog)."""
+
+    code: str = Field(..., min_length=6, max_length=6)
 
 
 class AdmissionAct(BaseModel):

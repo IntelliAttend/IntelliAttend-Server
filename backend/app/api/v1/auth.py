@@ -72,6 +72,11 @@ def _cookie_secure(request: Request) -> bool:
     return request.url.scheme == "https"
 
 
+def _cookie_samesite(request: Request) -> str:
+    # SameSite=None requires Secure; on local http dev use Lax.
+    return "none" if _cookie_secure(request) else "lax"
+
+
 @router.post("/session")
 @limiter.limit("20/minute", key_func=get_auth_key)
 async def set_session_cookie(request: Request, body: SessionCookieRequest, response: Response):
@@ -90,7 +95,7 @@ async def set_session_cookie(request: Request, body: SessionCookieRequest, respo
         body.id_token,
         httponly=True,
         secure=_cookie_secure(request),
-        samesite="none",
+        samesite=_cookie_samesite(request),
         path="/",
         max_age=3600,
     )
@@ -103,7 +108,7 @@ async def clear_session_cookie(request: Request, response: Response):
     from app.core.authorization import SESSION_COOKIE
 
     response.delete_cookie(
-        SESSION_COOKIE, path="/", samesite="none", secure=_cookie_secure(request),
+        SESSION_COOKIE, path="/", samesite=_cookie_samesite(request), secure=_cookie_secure(request),
     )
     return {"status": "session_cleared"}
 

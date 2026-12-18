@@ -29,7 +29,7 @@ from app.core.pii import mask_pan
 from app.core.settings import get_setting
 from app.core.tenancy.context import get_tenant_context
 from app.core.tenancy.repository import guard_fetch_or_none, scope_select, stamp_instance
-from app.core.time import now
+from app.core.time import now, utc_now
 from app.core.workflow import WorkflowEngine
 from app.models.academic_term import AcademicTerm
 from app.models.additional_info import StudentAdditionalInfo
@@ -48,7 +48,12 @@ from app.models.office_use import StudentOfficeFlag, StudentOfficeUse
 from app.models.sibling import StudentSibling
 from app.models.student_note import StudentNote
 from app.models.user import User
-from app.services.guardian_otp import GuardianOtpService, consume_verified_phone
+from app.services.guardian_otp import (
+    GuardianOtpRequiredError,
+    GuardianOtpService,
+    consume_verified_phone,
+    guardian_phone_otp_required,
+)
 from app.services.system.document_series_service import DocumentSeriesService
 
 logger = logging.getLogger(__name__)
@@ -253,6 +258,7 @@ class AdmissionService:
             "guardian_relation": row.guardian_relation,
             "guardian_phone": row.guardian_phone,
             "guardian_phone_verified_at": row.guardian_phone_verified_at.isoformat() if row.guardian_phone_verified_at else None,
+            "guardian_phone_verified_by": row.guardian_phone_verified_by,
             "guardian_email": row.guardian_email,
             "previous_school": row.previous_school,
             "previous_class": row.previous_class,
@@ -536,16 +542,9 @@ class AdmissionService:
         session.add(admission)
         await session.flush()
 
-        # Claim a verified guardian-phone OTP (single-use) for this admission.
-        if admission.guardian_phone and await consume_verified_phone(
-            session, phone=admission.guardian_phone
-        ):
-            admission.guardian_phone_verified_at = datetime.now(UTC)
-            await session.flush()
-            logger.info(
-                "guardian phone verified stamp consumed: %s (%s)",
-                admission.application_no, admission.id,
-            )
+        # The verified-OTP claim is deferred until after the legacy mirrors
+        # below: a nested-guardians-only payload carries its phone only in
+        # the mirror, so claiming before mirrors would never stamp it.
 
         # Restored from cbbe94dc: bind uploaded artifacts inside the same
         # transaction. An ArtifactServiceError must abort the enquiry, not
@@ -593,6 +592,18 @@ class AdmissionService:
         await AdmissionService._sync_siblings(session, admission.id, data.get("siblings"), admission.institution_id)
         await AdmissionService._sync_notes(session, admission.id, data.get("notes"), admission.institution_id, recorded_by=created_by)
         AdmissionService._populate_legacy_mirrors(admission, data)
+
+        # Claim a verified guardian-phone OTP (single-use) for this admission,
+        # now that the flat guardian phone is final (flat or nested mirror).
+        if admission.guardian_phone and await consume_verified_phone(
+            session, phone=admission.guardian_phone
+        ):
+            admission.guardian_phone_verified_at = utc_now()
+            admission.guardian_phone_verified_by = created_by
+            logger.info(
+                "guardian phone verified stamp consumed: %s (%s)",
+                admission.application_no, admission.id,
+            )
         await session.flush()
 
         logger.info(
@@ -765,15 +776,8 @@ class AdmissionService:
         admission.quota = data.get("quota")
         admission.term_id = data.get("term_id")
 
-        # A changed guardian phone loses its verified stamp until the new
-        # number is verified (and consumed) again.
-        if admission.guardian_phone != previous_guardian_phone:
-            admission.guardian_phone_verified_at = None
-            if admission.guardian_phone and await consume_verified_phone(
-                session, phone=admission.guardian_phone
-            ):
-                admission.guardian_phone_verified_at = datetime.now(UTC)
-
+        # Verified-stamp re-evaluation is deferred until after the legacy
+        # mirrors below, which may still finalise the guardian phone.
         await AdmissionService._sync_guardians(session, admission.id, data.get("guardians"), admission.institution_id)
         await AdmissionService._sync_addresses(session, admission.id, data.get("addresses"), admission.institution_id)
         await AdmissionService._sync_contacts(session, admission.id, data.get("contacts"), admission.institution_id)
@@ -785,6 +789,17 @@ class AdmissionService:
         await AdmissionService._sync_siblings(session, admission.id, data.get("siblings"), admission.institution_id)
         await AdmissionService._sync_notes(session, admission.id, data.get("notes"), admission.institution_id, recorded_by=actor_id)
         AdmissionService._populate_legacy_mirrors(admission, data)
+
+        # A changed guardian phone loses its verified stamp until the new
+        # number is verified (and consumed) again.
+        if admission.guardian_phone != previous_guardian_phone:
+            admission.guardian_phone_verified_at = None
+            admission.guardian_phone_verified_by = None
+            if admission.guardian_phone and await consume_verified_phone(
+                session, phone=admission.guardian_phone
+            ):
+                admission.guardian_phone_verified_at = utc_now()
+                admission.guardian_phone_verified_by = actor_id
         await session.flush()
         logger.info("admission enquiry updated: %s (%s)", admission.application_no, admission.id)
         return AdmissionService._serialize(admission)
@@ -1433,6 +1448,14 @@ class AdmissionService:
                 raise AdmissionStateError(
                     "Mandatory documents incomplete or unverified: " + ", ".join(missing)
                 )
+            # Guardian-phone OTP gate (per-institution setting): approval is
+            # refused server-side until the stored guardian phone is verified.
+            try:
+                await GuardianOtpService.assert_guardian_verified_for_approval(
+                    session, admission
+                )
+            except GuardianOtpRequiredError as exc:
+                raise AdmissionStateError(str(exc)) from exc
 
         result = await WorkflowEngine.act(
             instance_id=admission.workflow_instance_id,
@@ -1448,10 +1471,10 @@ class AdmissionService:
         admission.state = result["state"]
         if action == "agree_fee":
             admission.fee_structure_id = fee_structure_id
-            admission.fee_selected_at = datetime.now(UTC)
+            admission.fee_selected_at = utc_now()
         if action == "approve":
             admission.approved_by = actor_id
-            admission.approved_at = datetime.now(UTC)
+            admission.approved_at = utc_now()
         await session.flush()
 
         out = AdmissionService._serialize(admission)
@@ -1460,6 +1483,12 @@ class AdmissionService:
         if action in ("submit", "agree_fee", "approve", "reject"):
             out["guardian_notification"] = await AdmissionService._notify_guardian(
                 session, admission, action, comment=comment,
+            )
+        if action == "approve":
+            # Best-effort WhatsApp welcome to the verified guardian phone.
+            # A gateway failure is reported in the result, never rolled back.
+            out["guardian_welcome_whatsapp_sent"] = (
+                await GuardianOtpService.send_admission_welcome(session, admission)
             )
         return out
 
@@ -1505,7 +1534,7 @@ class AdmissionService:
             raise AdmissionStateError(
                 "Enrolled student admissions cannot be deleted; use the withdrawal flow"
             )
-        admission.deleted_at = datetime.now(UTC)
+        admission.deleted_at = utc_now()
         await session.flush()
         logger.info(
             "admission deleted (tombstone): %s (%s) by %s",
@@ -1535,7 +1564,7 @@ class AdmissionService:
             raise AdmissionNotFoundError(f"No admission {admission_id!r}")
         AdmissionService._assert_not_deleted(admission)
         attestations = dict(admission.onboarding_attestations or {})
-        attestations[tab] = {"by": actor_id, "at": datetime.now(UTC).isoformat()}
+        attestations[tab] = {"by": actor_id, "at": utc_now().isoformat()}
         admission.onboarding_attestations = attestations
         await session.flush()
         progress = (
@@ -1594,8 +1623,9 @@ class AdmissionService:
         """Everything that must be true before Enrol, shown as explicit checks.
 
         Only checks whose ``required`` flag is true block enrolment. The
-        guardian OTP check is informational: the platform offers verification
-        but does not force it on institutions that do not use WhatsApp.
+        guardian OTP check follows the per-institution
+        ``guardian_phone_otp_required`` setting: required when that setting
+        is on (approval is gated on it too), informational when it is off.
         """
         admission = (
             await session.execute(
@@ -1627,12 +1657,18 @@ class AdmissionService:
             "Student name, first/last name, guardian name and phone are captured"
             if has_identity else "Student or guardian identity is incomplete",
         )
+        otp_required = await guardian_phone_otp_required(session)
         add(
-            "phone_verified", "Guardian phone verified (optional)",
+            "phone_verified",
+            "Guardian phone verified" if otp_required else "Guardian phone verified (optional)",
             admission.guardian_phone_verified_at is not None,
             "WhatsApp OTP verified" if admission.guardian_phone_verified_at
-            else "Not verified — optional unless your institution requires it",
-            required=False,
+            else (
+                "Not verified — WhatsApp OTP verification is required before approval"
+                if otp_required
+                else "Not verified — optional unless your institution requires it"
+            ),
+            required=otp_required,
         )
 
         checklist = await AdmissionService.checklist(session, admission_id)
@@ -1740,12 +1776,12 @@ class AdmissionService:
         if owning is not None:
             AdmissionService._assert_not_deleted(owning)
         if verified:
-            doc.verified_at = datetime.now(UTC)
+            doc.verified_at = utc_now()
             doc.verified_by = actor_id
         else:
             doc.verified_at = None
             doc.verified_by = None
-        doc.updated_at = datetime.now(UTC)
+        doc.updated_at = utc_now()
         await session.flush()
         return {
             "id": doc.id,
@@ -1896,7 +1932,7 @@ class AdmissionService:
                 f"Application {admission.application_no} for {admission.student_name}: "
                 f"{action}." + (f" {comment}" if comment else "")
             )
-            now = datetime.now(UTC)
+            now = utc_now()
             session.add(StoredNotification(
                 id=str(uuid4()),
                 institution_id=admission.institution_id,
@@ -2219,7 +2255,7 @@ class AdmissionService:
         admission.admission_no = admission_no
         admission.roll_number = roll
         admission.student_id = user_id
-        admission.enrolled_at = datetime.now(UTC)
+        admission.enrolled_at = utc_now()
 
         # Phase 5: the roll series only proposes a number — the person at the
         # enrol dialog confirmed `roll`. Advance it by one so the next
@@ -2317,6 +2353,15 @@ class AdmissionService:
         out["guardian_notification"] = await AdmissionService._notify_guardian(
             session, admission, "enrol",
         )
+        # Best-effort: send secure guardian onboarding link (parent completes remaining details).
+        try:
+            from app.services.admission_onboarding import send_onboarding_link
+            out["guardian_onboarding_link"] = await send_onboarding_link(
+                session, admission_id=admission.id, actor_id=actor_id
+            )
+        except Exception as exc:  # noqa: BLE001 - must never fail enrolment
+            logger.warning("admission onboarding link send failed for %s: %s", admission.id, exc)
+            out["guardian_onboarding_link"] = {"sent": False, "error": str(exc)[:200]}
         return out
 
     @staticmethod
@@ -2336,7 +2381,7 @@ class AdmissionService:
             )
         ).scalars().all()
         for row in existing:
-            row.deleted_at = datetime.now(UTC)
+            row.deleted_at = utc_now()
         await session.flush()
 
         for g in payload or []:
@@ -2373,7 +2418,7 @@ class AdmissionService:
             )
         ).scalars().all()
         for row in existing:
-            row.deleted_at = datetime.now(UTC)
+            row.deleted_at = utc_now()
         await session.flush()
 
         for a in payload or []:
@@ -2447,7 +2492,7 @@ class AdmissionService:
                 ))
             else:
                 existing_note.notes = notes_text
-                existing_note.updated_at = datetime.now(UTC)
+                existing_note.updated_at = utc_now()
             # D4 mirror to legacy flat field
             admission.medical_notes = notes_text
 
@@ -2462,7 +2507,7 @@ class AdmissionService:
                 )
             ).scalars().all()
             for row in existing_obs:
-                row.deleted_at = datetime.now(UTC)
+                row.deleted_at = utc_now()
             for o in obs_payload or []:
                 observed_on = o.get("observed_on")
                 if isinstance(observed_on, str) and observed_on:
@@ -2489,7 +2534,7 @@ class AdmissionService:
                 )
             ).scalars().all()
             for row in existing_ill:
-                row.deleted_at = datetime.now(UTC)
+                row.deleted_at = utc_now()
             for r in illness_payload or []:
                 rec_on = r.get("recorded_on")
                 if isinstance(rec_on, str) and rec_on:
@@ -2553,7 +2598,7 @@ class AdmissionService:
         else:
             for k, v in fields.items():
                 setattr(existing, k, v)
-            existing.updated_at = datetime.now(UTC)
+            existing.updated_at = utc_now()
 
         # flags: soft-delete + reinsert
         flags_payload = payload.get("flags")
@@ -2567,7 +2612,7 @@ class AdmissionService:
                 )
             ).scalars().all()
             for row in old_flags:
-                row.deleted_at = datetime.now(UTC)
+                row.deleted_at = utc_now()
             for f in flags_payload or []:
                 def _d(v):
                     if isinstance(v, str) and v:
@@ -2603,7 +2648,7 @@ class AdmissionService:
             )
         ).scalars().all()
         for row in existing:
-            row.deleted_at = datetime.now(UTC)
+            row.deleted_at = utc_now()
         for d in payload or []:
             def _d(v):
                 if isinstance(v, str) and v:
@@ -2649,7 +2694,7 @@ class AdmissionService:
             )
         ).scalars().all()
         for row in existing:
-            row.deleted_at = datetime.now(UTC)
+            row.deleted_at = utc_now()
         for p in payload or []:
             key = p.get("attachment_key")
             if key is not None and not AdmissionService._valid_attachment_key(
@@ -2683,7 +2728,7 @@ class AdmissionService:
             )
         ).scalars().all()
         for row in existing:
-            row.deleted_at = datetime.now(UTC)
+            row.deleted_at = utc_now()
         await session.flush()
 
         for s in payload or []:
