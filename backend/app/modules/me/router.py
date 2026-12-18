@@ -172,6 +172,7 @@ async def my_context(ctx: AuthContext = Depends(authorize())):
                     "country": inst.country,
                     "contact_email": inst.contact_email,
                     "contact_phone": inst.contact_phone,
+                    "logo_url": inst.logo_url,
                     "fiscal_year_start_month": inst.fiscal_year_start_month,
                     "progression_rule": inst.progression_rule,
                     "address": {
@@ -409,6 +410,7 @@ def _profile_payload(inst) -> dict:
         "country": inst.country,
         "contact_email": inst.contact_email,
         "contact_phone": inst.contact_phone,
+        "logo_url": inst.logo_url,
         "fiscal_year_start_month": inst.fiscal_year_start_month,
         "progression_rule": inst.progression_rule,
         "timezone": inst.timezone,

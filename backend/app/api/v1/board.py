@@ -12,7 +12,7 @@ import time
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel
 from sqlalchemy import select
 from starlette.responses import RedirectResponse
@@ -1456,6 +1456,8 @@ class WSTicketResponse(BaseModel):
     ticket: str
     url: str
     expires_in: int = 120
+    purpose: str = ""
+    role: str = ""
 
 
 @router.post("/websocket/ticket")
@@ -1465,23 +1467,32 @@ async def create_ws_ticket(
     ctx: AuthContext = Depends(authorize()),
 ):
     """
-    Generate a short-lived WebSocket ticket for the SmartBoard.
+    Generate a short-lived, purpose-bound WebSocket ticket for a SmartBoard.
 
     The Flutter client calls this after Firebase auth to obtain a ticket,
-    then uses it to connect to /ws?ticket=<ticket>.
-    Ticket expires in 25 seconds.
+    then uses it to connect to /ws?ticket=<ticket>. Ticket TTL is 120s,
+    single-use. Purpose is always "board" here and requires the board /
+    SMARTBOARD_DISPATCH gate (QE-002 tightening — previously any
+    authenticated user could mint board tickets).
     """
-    import uuid as _uuid
-
-    ticket = _uuid.uuid4().hex[:16]
-    ticket_data = json.dumps(
-        {
-            "user_id": ctx.user_id,
-            "board_id": ctx.user_id,
-            "role": "board",
-            "session_id": body.session_id or "",
-        }
+    from app.core.websocket_tickets import (
+        PURPOSE_BOARD,
+        TicketError,
+        build_ticket,
+        can_request_purpose,
+        encode_ticket,
     )
+
+    if not can_request_purpose(ctx, PURPOSE_BOARD):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not authorized to request a board WebSocket ticket",
+        )
+    try:
+        ticket, ticket_payload = build_ticket(ctx, PURPOSE_BOARD, body.session_id or "")
+    except TicketError as exc:
+        raise HTTPException(status_code=400, detail={"error_code": exc.code}) from exc
+    ticket_data = encode_ticket(ticket_payload)
 
     try:
         await runtime_state_store.set_raw(f"ws_ticket:{ticket}", ticket_data, ttl=120)
@@ -1498,7 +1509,12 @@ async def create_ws_ticket(
     from app.core.config import settings
 
     ws_url = f"{settings.WS_BASE_URL}/ws?ticket={ticket}"
-    return WSTicketResponse(ticket=ticket, url=ws_url)
+    return WSTicketResponse(
+        ticket=ticket,
+        url=ws_url,
+        purpose=ticket_payload["purpose"],
+        role=ticket_payload["role"],
+    )
 
 
 @router.get("/notifications")

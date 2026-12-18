@@ -55,7 +55,7 @@ class AuthService:
         user_agent = request.headers.get("User-Agent", "Unknown") if request else "Unknown"
 
         try:
-            decoded_token = auth.verify_id_token(login_data.token)
+            decoded_token = auth.verify_id_token(login_data.token, check_revoked=True)
         except Exception as e:
             logger.warning("Token verification failed: %s", str(e)[:80])
             raise HTTPException(
@@ -192,7 +192,7 @@ class AuthService:
         No device binding, no token issuance.
         """
         try:
-            decoded_token = auth.verify_id_token(token)
+            decoded_token = auth.verify_id_token(token, check_revoked=True)
         except Exception as e:
             raise HTTPException(status_code=401, detail=f"Invalid Firebase token: {str(e)}")
 

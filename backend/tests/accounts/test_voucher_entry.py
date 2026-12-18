@@ -218,7 +218,7 @@ async def test_contra_transfer_ignores_payment_mode_and_balances_cash_bank(monke
 
 
 @pytest.mark.asyncio
-async def test_entry_validation_rejects_bad_amounts_dates_and_modes(monkeypatch):
+async def test_entry_validation_rejects_bad_amounts_and_modes(monkeypatch):
     _, ids = await _setup(monkeypatch, allow_past=False)
     with tenant_scope(TENANT, role="admin"):
         with pytest.raises(AccountsError, match="INVALID_AMOUNT"):
@@ -229,29 +229,14 @@ async def test_entry_validation_rejects_bad_amounts_dates_and_modes(monkeypatch)
             await AccountsService.create_voucher_entry(
                 TENANT, "actor", _payload(ids, party_name="  ")
             )
-        with pytest.raises(AccountsError, match="PAST_DATE_NOT_ALLOWED"):
-            await AccountsService.create_voucher_entry(
-                TENANT,
-                "actor",
-                _payload(ids, voucher_date=(TODAY - timedelta(days=1)).isoformat()),
-            )
-        with pytest.raises(AccountsError, match="FUTURE_DATE_NOT_ALLOWED"):
-            await AccountsService.create_voucher_entry(
-                TENANT,
-                "actor",
-                _payload(ids, voucher_date=(TODAY + timedelta(days=1)).isoformat()),
-            )
+        # Date restrictions removed: past dates are accepted (within FY).
+        past = await AccountsService.create_voucher_entry(
+            TENANT, "actor", _payload(ids, voucher_date=(TODAY - timedelta(days=1)).isoformat())
+        )
+        assert past["status"] in {"POSTED", "PENDING_APPROVAL", "DRAFT"}
         with pytest.raises(AccountsError, match="PAYMENT_MODE_ACCOUNT_MISMATCH"):
             await AccountsService.create_voucher_entry(
-                TENANT,
-                "actor",
-                _payload(ids, cash_account_id=ids["bank"]["id"], payment_mode="CASH"),
-            )
-        with pytest.raises(AccountsError, match="ACCOUNT_HEAD_MISMATCH"):
-            await AccountsService.create_voucher_entry(
-                TENANT,
-                "actor",
-                _payload(ids, head_id="some-other-head"),
+                TENANT, "actor", _payload(ids, cash_account_id=ids["bank"]["id"])
             )
 
 

@@ -4,15 +4,14 @@ Unified WebSocket — single endpoint for all IntelliAttend clients.
   URL: wss://api.intelliattend.com/ws
 
   Query params:
-    token       — Firebase ID token (all roles) or platform JWT (backward compat)
-    token_type  — "firebase" (default) or "jwt"
-    session_id  — optional for faculty/board, required for smartboard via JWT
+    ticket      — short-lived (120s), single-use, role-preserving ticket from
+                  POST /api/v1/websocket/ticket (purpose=web|board) (QE-002)
+    session_id  — optional for faculty/board
 
-Auth (Firebase path — primary for all clients):
-  Firebase Admin SDK verifies the ID token → looks up user doc → role determines rooms.
-
-Auth (JWT path — backward compat):
-  Platform JWT with role claim → used by legacy clients.
+Auth (ticket path — the ONLY accepted path):
+  Bearer tokens in the URL are never accepted. Redemption re-resolves the
+  principal from the database and requires role+tenant to still match the
+  ticket; role then determines rooms exactly as the old Firebase path did.
 
 Access Matrix:
   Student    → section:{code} (lifecycle events) + user:{id} (private)
@@ -30,7 +29,6 @@ from uuid import uuid4
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
-from app.core.security import decode_token
 from app.core.tenancy.context import (
     TenantContext,
     set_tenant_context,
@@ -49,44 +47,146 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
+
+async def _redeem_ws_ticket(ticket: str) -> dict | None:
+    """Redeem a single-use WS ticket -> resolved principal dict or None.
+
+    QE-002: validates expiry/purpose, re-resolves the principal from the
+    database and requires role + tenant to still match the ticket (fails
+    closed on any mismatch). Ticket values are never logged. Legacy
+    (pre-v2) board tickets skip DB re-resolution for transition
+    compatibility — they are board-purpose only by construction.
+    """
+    from app.core.websocket_tickets import TicketError, validate_ticket_payload
+
+    try:
+        from app.core.redis import redis_client as ws_redis
+    except Exception:
+        return None
+    if not ws_redis:
+        return None
+    try:
+        raw = await ws_redis.getdel(f"ws_ticket:{ticket}")
+    except Exception:
+        return None
+    if not raw:
+        return None
+    try:
+        payload = validate_ticket_payload(json.loads(raw))
+    except (TicketError, ValueError, TypeError):
+        return None
+
+    purpose = payload.get("purpose", "")
+    session_id = payload.get("session_id", "") or ""
+    ticket_user_id = payload.get("user_id", "") or ""
+    ticket_role = payload.get("role", "") or ""
+    board_id = payload.get("board_id") or ticket_user_id
+
+    if payload.get("legacy"):
+        return {
+            "user_id": ticket_user_id,
+            "role": ticket_role,
+            "tenant_id": "",
+            "section_id": None,
+            "faculty_id": ticket_user_id if ticket_role == "faculty" else None,
+            "purpose": purpose,
+            "session_id": session_id,
+            "board_id": board_id,
+        }
+
+    uid = payload.get("uid", "") or ""
+    ticket_tenant = payload.get("tenant_id", "") or ""
+
+    if not ticket_tenant:
+        # Platform principal: must still be an active platform admin.
+        if purpose != "web" or not uid or ticket_role != "super_admin":
+            return None
+        from app.core.tenancy.platform_auth import resolve_platform_admin
+
+        try:
+            admin = await resolve_platform_admin(uid)
+        except Exception:
+            return None
+        if admin is None:
+            return None
+        return {
+            "user_id": ticket_user_id,
+            "role": ticket_role,
+            "tenant_id": "",
+            "section_id": None,
+            "faculty_id": None,
+            "purpose": purpose,
+            "session_id": session_id,
+            "board_id": None,
+        }
+
+    user_repo = UserRepository()
+    user_doc = None
+    with system_context("ws-auth-ticket"):
+        if uid:
+            user_doc = await user_repo.get_user_by_firebase_uid(uid)
+        if not user_doc and ticket_user_id:
+            from app.core.database import get_session_factory
+            from app.models.user import User
+
+            factory = get_session_factory()
+            async with factory() as s:
+                user_doc = await s.get(User, ticket_user_id)
+    if not user_doc:
+        return None
+    if (getattr(user_doc, "role", "") or "") != ticket_role:
+        return None
+    if str(getattr(user_doc, "institution_id", "") or "") != str(ticket_tenant):
+        return None
+    section_id = getattr(user_doc, "section_id", "") or None
+    if ticket_role == "student" and not section_id:
+        return None
+    resolved_id = getattr(user_doc, "id", "") or ticket_user_id
+    return {
+        "user_id": resolved_id,
+        "role": ticket_role,
+        "tenant_id": ticket_tenant,
+        "section_id": section_id,
+        "faculty_id": resolved_id if ticket_role == "faculty" else None,
+        "purpose": purpose,
+        "session_id": session_id,
+        "board_id": board_id if purpose == "board" else None,
+    }
+
+
 @router.websocket("/api/v1/websocket/section/{section_id}")
 async def legacy_section_websocket(websocket: WebSocket, section_id: str):
     """Legacy endpoint: /api/v1/websocket/section/{section_id} (student-only).
 
-    Old mobile clients connect here instead of /ws. Delegates to the unified
-    student flow: verifies Firebase token, joins section + user rooms.
+    Old mobile clients connect here instead of /ws. QE-002: ticket-only
+    auth (purpose="web", role=student) — bearer tokens in the URL are no
+    longer accepted; clients mint via POST /api/v1/websocket/ticket.
     """
-    token = websocket.query_params.get("token")
-    if not token:
+    ticket = websocket.query_params.get("ticket")
+    if not ticket:
         await websocket.accept()
-        await websocket.close(code=1008, reason="Missing token")
-        logger.warning("WS(legacy) AUTH FAILED: missing token")
+        await websocket.close(code=1008, reason="Missing ticket")
+        logger.warning("WS(legacy) AUTH FAILED: missing ticket")
         return
 
     try:
-        from firebase_admin import auth as firebase_auth
-
-        decoded = firebase_auth.verify_id_token(token)
-        uid = decoded.get("uid", "")
-        user_repo = UserRepository()
-        with system_context("ws-auth-legacy"):
-            user_doc = await user_repo.get_user_by_firebase_uid(uid)
-        if user_doc and getattr(user_doc, "institution_id", None):
-            set_tenant_context(
-                TenantContext(
-                    tenant_id=user_doc.institution_id,
-                    user_id=getattr(user_doc, "id", "") or uid,
-                    role=getattr(user_doc, "role", "") or "",
-                )
-            )
-        if not user_doc:
-            await manager.connect(websocket)
-            await websocket.close(code=1008, reason="User not found")
-            logger.warning("WS(legacy) AUTH FAILED: user not found uid=%s", uid)
+        principal = await _redeem_ws_ticket(ticket)
+        if principal is None:
+            await websocket.accept()
+            await websocket.close(code=1008, reason="Invalid or expired ticket")
+            logger.warning("WS(legacy) AUTH FAILED: invalid or expired ticket")
             return
 
-        role = user_doc.role if hasattr(user_doc, "role") else ""
-        user_id = user_doc.id if hasattr(user_doc, "id") else uid
+        user_id = principal["user_id"]
+        role = principal["role"]
+        if principal.get("tenant_id"):
+            set_tenant_context(
+                TenantContext(
+                    tenant_id=principal["tenant_id"],
+                    user_id=user_id,
+                    role=role,
+                )
+            )
 
         if role != "student":
             await manager.connect(websocket)
@@ -100,7 +200,7 @@ async def legacy_section_websocket(websocket: WebSocket, section_id: str):
         # this, a student could name any section and read its live state.
         from app.core.tenancy.websocket_auth import section_is_visible
 
-        own_section_id = getattr(user_doc, "section_id", None)
+        own_section_id = principal.get("section_id")
         if own_section_id is None:
             from sqlalchemy import select
 
@@ -117,7 +217,7 @@ async def legacy_section_websocket(websocket: WebSocket, section_id: str):
                     )
                 ).scalar_one_or_none()
 
-        caller_tenant = getattr(user_doc, "institution_id", None)
+        caller_tenant = principal.get("tenant_id") or None
         if not await section_is_visible(
             section_id, tenant_id=caller_tenant, own_section_id=own_section_id
         ):
@@ -172,121 +272,33 @@ async def legacy_section_websocket(websocket: WebSocket, section_id: str):
 
 @router.websocket("/ws")
 async def unified_websocket(websocket: WebSocket):
+    # QE-002: ticket-only authentication. Bearer tokens in the URL are
+    # never accepted (they leak into logs/history). Clients mint a
+    # short-lived, role-preserving, purpose-bound ticket via
+    # POST /api/v1/websocket/ticket (purpose=web|board) and connect with
+    # ?ticket=… only. Ticket values are never logged.
     ticket = websocket.query_params.get("ticket")
-    token = websocket.query_params.get("token")
-    token_type = websocket.query_params.get("token_type", "firebase")
     query_session_id = websocket.query_params.get("session_id")
 
-    role = None
-    user_id = None
-    section_id = None
-    faculty_id = None
-
-    # ── Ticket auth (short-lived, from POST /api/v1/board/websocket/ticket) ──
-    if ticket:
-        try:
-            from app.core.redis import redis_client as ws_redis
-
-            if ws_redis:
-                raw = await ws_redis.getdel(f"ws_ticket:{ticket}")
-                if raw:
-                    ticket_data = json.loads(raw)
-                    role = ticket_data.get("role", "board")
-                    user_id = ticket_data.get("user_id", "")
-                    sess = ticket_data.get("session_id", "")
-                    if sess:
-                        query_session_id = sess
-                    logger.info("WS AUTH OK via ticket: user=%s role=%s", user_id, role)
-                    # Ticket auth: set faculty_id for faculty role (Firebase path does this below)
-                    if role == "faculty" and user_id:
-                        faculty_id = user_id
-                else:
-                    await websocket.accept()
-                    await websocket.close(code=1008, reason="Invalid or expired ticket")
-                    logger.warning("WS AUTH FAILED: invalid ticket")
-                    return
-            else:
-                await websocket.accept()
-                await websocket.close(code=1008, reason="Ticket auth unavailable")
-                logger.warning("WS AUTH FAILED: Redis unavailable for ticket")
-                return
-        except Exception as e:
-            await websocket.accept()
-            await websocket.close(code=1008, reason=f"Ticket auth error: {str(e)}")
-            logger.warning("WS AUTH FAILED: ticket error: %s", e)
-            return
-    elif token:
-        try:
-            if token_type == "firebase":
-                from firebase_admin import auth as firebase_auth
-
-                decoded = firebase_auth.verify_id_token(token)
-                uid = decoded.get("uid", "")
-                user_repo = UserRepository()
-                with system_context("ws-auth"):
-                    user_doc = await user_repo.get_user_by_firebase_uid(uid)
-                if user_doc and getattr(user_doc, "institution_id", None):
-                    set_tenant_context(
-                        TenantContext(
-                            tenant_id=user_doc.institution_id,
-                            user_id=getattr(user_doc, "id", "") or uid,
-                            role=getattr(user_doc, "role", "") or "",
-                        )
-                    )
-                if not user_doc:
-                    await websocket.accept()
-                    await websocket.close(code=1008, reason="User not found")
-                    logger.warning("WS AUTH FAILED: user not found uid=%s", uid)
-                    return
-
-                role = user_doc.role or ""
-                user_id = user_doc.id or uid
-                section_id = getattr(user_doc, "section_id", "")
-
-                if role == "faculty":
-                    faculty_id = user_doc.id or uid
-
-                if role == "student" and not section_id:
-                    await websocket.accept()
-                    await websocket.close(code=1008, reason="Student has no section assigned")
-                    logger.warning("WS AUTH FAILED: student=%s no section", user_id)
-                    return
-
-            else:
-                payload = decode_token(token)
-                role = payload.get("role")
-                user_id = payload.get("sub")
-
-                if role == "smartboard":
-                    if not query_session_id:
-                        await websocket.accept()
-                        await websocket.close(
-                            code=1008, reason="session_id required for smartboard"
-                        )
-                        logger.warning("WS AUTH FAILED: smartboard missing session_id")
-                        return
-                    if payload.get("sub") != query_session_id:
-                        await websocket.accept()
-                        await websocket.close(code=1008, reason="Token mismatch")
-                        logger.warning("WS AUTH FAILED: token mismatch sub=%s", payload.get("sub"))
-                        return
-                elif role == "faculty":
-                    faculty_id = user_id
-                elif role not in ("admin", "super_admin"):
-                    await websocket.accept()
-                    await websocket.close(code=1008, reason=f"Invalid role: {role}")
-                    logger.warning("WS AUTH FAILED: invalid role=%s", role)
-                    return
-        except Exception as e:
-            await websocket.accept()
-            await websocket.close(code=1008, reason=f"Auth failed: {str(e)}")
-            logger.warning("WS AUTH FAILED: %s", str(e))
-            return
-    else:
+    if not ticket:
         await websocket.accept()
-        await websocket.close(code=1008, reason="Missing token or ticket")
-        logger.warning("WS AUTH FAILED: missing token or ticket")
+        await websocket.close(code=1008, reason="Missing ticket")
+        logger.warning("WS AUTH FAILED: missing ticket")
         return
+
+    principal = await _redeem_ws_ticket(ticket)
+    if principal is None:
+        await websocket.accept()
+        await websocket.close(code=1008, reason="Invalid or expired ticket")
+        logger.warning("WS AUTH FAILED: invalid or expired ticket")
+        return
+
+    role = principal["role"]
+    user_id = principal["user_id"]
+    section_id = principal.get("section_id")
+    faculty_id = principal.get("faculty_id")
+    if principal.get("session_id"):
+        query_session_id = principal["session_id"]
 
     # ── Auth succeeded ────────────────────────────────────────────────
     logger.info("WS AUTH OK: user=%s role=%s", user_id, role)
@@ -712,7 +724,22 @@ async def board_websocket(websocket: WebSocket, board_id: str):
             logger.warning("BOARD WS AUTH FAILED: board=%s invalid ticket", board_id)
             return
 
-        ticket_data = json.loads(raw)
+        # QE-002: validate expiry/purpose — board endpoint requires a
+        # board-purpose ticket (legacy board tickets normalize to board).
+        from app.core.websocket_tickets import TicketError, validate_ticket_payload
+
+        try:
+            ticket_data = validate_ticket_payload(json.loads(raw))
+        except (TicketError, ValueError, TypeError):
+            await websocket.accept()
+            await websocket.close(code=1008, reason="Invalid or expired ticket")
+            logger.warning("BOARD WS AUTH FAILED: board=%s ticket validation failed", board_id)
+            return
+        if ticket_data.get("purpose") != "board":
+            await websocket.accept()
+            await websocket.close(code=1008, reason="Ticket purpose mismatch")
+            logger.warning("BOARD WS AUTH FAILED: board=%s non-board ticket presented", board_id)
+            return
         role = ticket_data.get("role", "board")
         user_id = ticket_data.get("user_id", "")
         ticket_board_id = ticket_data.get("board_id", "")
@@ -1334,12 +1361,29 @@ async def session_websocket(websocket: WebSocket, session_id: str):
             logger.warning("SESSION WS AUTH FAILED: invalid ticket session=%s", session_id)
             return
 
-        ticket_data = json.loads(raw)
+        # QE-002: validate expiry/purpose. v2 tickets MUST be bound to
+        # this session; legacy board tickets keep the previous behavior.
+        from app.core.websocket_tickets import TicketError, validate_ticket_payload
+
+        try:
+            ticket_data = validate_ticket_payload(json.loads(raw))
+        except (TicketError, ValueError, TypeError):
+            await websocket.accept()
+            await websocket.close(code=1008, reason="Invalid or expired ticket")
+            logger.warning("SESSION WS AUTH FAILED: invalid ticket session=%s", session_id)
+            return
         role = ticket_data.get("role", "board")
         user_id = ticket_data.get("user_id", "")
         ticket_session_id = ticket_data.get("session_id", "")
+        is_v2 = ticket_data.get("v") == 2
+        if is_v2 and str(ticket_session_id) != str(session_id):
+            await websocket.accept()
+            await websocket.close(code=1008, reason="Session mismatch")
+            logger.warning("SESSION WS AUTH FAILED: session=%s v2 ticket not bound to session", session_id)
+            return
 
-        if role not in ("board", "smartboard", "faculty"):
+        allowed_roles = ("board", "smartboard", "faculty", "admin", "super_admin") if ticket_data.get("purpose") == "web" else ("board", "smartboard", "faculty")
+        if role not in allowed_roles:
             await websocket.accept()
             await websocket.close(code=1008, reason=f"Invalid role: {role}")
             logger.warning("SESSION WS AUTH FAILED: session=%s role=%s", session_id, role)

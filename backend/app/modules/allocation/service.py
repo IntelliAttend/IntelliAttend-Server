@@ -14,6 +14,34 @@ from app.models.user import User
 logger = logging.getLogger(__name__)
 
 
+def _trusted_tenant_id(explicit: str | None, data: dict) -> str:
+    """Resolve the tenant for a write from trusted server context only.
+
+    Order: explicit trusted parameter (router-derived from AuthContext) →
+    the request's TenantContext. A client-supplied institution_id that
+    disagrees is rejected, never silently stored.
+    """
+    trusted = explicit
+    if not trusted:
+        from app.core.tenancy.context import get_tenant_context
+
+        ctx = get_tenant_context()
+        trusted = ctx.tenant_id if ctx and ctx.tenant_id else None
+    if not trusted:
+        raise ValueError("TENANT_REQUIRED")
+    claimed = data.get("institution_id")
+    if claimed is not None and claimed != trusted:
+        raise ValueError("TENANT_MISMATCH")
+    return trusted
+
+
+async def _require_tenant_ref(session, model, column, value, code: str) -> None:
+    """Verify a referenced row exists *in this tenant* (scoped query)."""
+    stmt = scope_select(select(model), model).where(column == value)
+    if (await session.execute(stmt)).scalar_one_or_none() is None:
+        raise ValueError(code)
+
+
 class AllocationService:
     @staticmethod
     async def list_allocations(
@@ -30,7 +58,9 @@ class AllocationService:
         factory = get_session_factory()
         async with factory() as session:
             stmt = scope_select(select(FacultyAllocation), FacultyAllocation)
-            count_stmt = select(func.count(FacultyAllocation.id))
+            # Count must be tenant-scoped exactly like the items query —
+            # an unscoped count leaks other tenants' totals.
+            count_stmt = scope_select(select(func.count(FacultyAllocation.id)), FacultyAllocation)
 
             if institution_id:
                 stmt = stmt.where(FacultyAllocation.institution_id == institution_id)
@@ -120,9 +150,15 @@ class AllocationService:
             return _serialize_allocation(alloc, faculty_map, course_map, section_map, reg_map)  # type: ignore[no-any-return]
 
     @staticmethod
-    async def create_allocation(data: dict) -> dict:
+    async def create_allocation(data: dict, institution_id: str | None = None) -> dict:
+        trusted_tenant = _trusted_tenant_id(institution_id, data)
         factory = get_session_factory()
         async with factory() as session:
+            # Referenced rows must belong to this tenant (no cross-tenant links).
+            await _require_tenant_ref(session, User, User.id, data["faculty_id"], "FACULTY_NOT_FOUND")
+            await _require_tenant_ref(session, Course, Course.code, data["course_code"], "COURSE_NOT_FOUND")
+            await _require_tenant_ref(session, Section, Section.id, data["section_id"], "SECTION_NOT_FOUND")
+            await _require_tenant_ref(session, Regulation, Regulation.id, data["regulation_id"], "REGULATION_NOT_FOUND")
             # Check for duplicate
             existing = await session.execute(
                 scope_select(select(FacultyAllocation), FacultyAllocation).where(
@@ -140,7 +176,7 @@ class AllocationService:
 
             now = datetime.now(UTC)
             alloc = FacultyAllocation(
-                institution_id=data["institution_id"],
+                institution_id=trusted_tenant,
                 faculty_id=data["faculty_id"],
                 course_code=data["course_code"],
                 section_id=data["section_id"],
@@ -160,13 +196,14 @@ class AllocationService:
             return _serialize_allocation(alloc, faculty_map, course_map, section_map, reg_map)  # type: ignore[no-any-return]
 
     @staticmethod
-    async def bulk_create_allocations(data: dict) -> list[dict]:
+    async def bulk_create_allocations(data: dict, institution_id: str | None = None) -> list[dict]:
+        trusted_tenant = _trusted_tenant_id(institution_id, data)
         created = []
         for section_id in data["section_ids"]:
             try:
                 result = await AllocationService.create_allocation(
                     {
-                        "institution_id": data["institution_id"],
+                        "institution_id": trusted_tenant,
                         "faculty_id": data["faculty_id"],
                         "course_code": data["course_code"],
                         "section_id": section_id,
@@ -174,7 +211,8 @@ class AllocationService:
                         "semester": data["semester"],
                         "regulation_id": data["regulation_id"],
                         "is_primary": data.get("is_primary", True),
-                    }
+                    },
+                    institution_id=trusted_tenant,
                 )
                 created.append(result)
             except ValueError:
@@ -190,6 +228,12 @@ class AllocationService:
             alloc = result.scalar_one_or_none()
             if not alloc:
                 raise ValueError("Allocation not found")
+
+            # Tenant transfers are never accepted via update.
+            if data.get("institution_id") not in (None, alloc.institution_id):
+                raise ValueError("TENANT_MISMATCH")
+            if data.get("faculty_id"):
+                await _require_tenant_ref(session, User, User.id, data["faculty_id"], "FACULTY_NOT_FOUND")
 
             for key, value in data.items():
                 if value is not None and hasattr(alloc, key):

@@ -54,6 +54,7 @@ class AccountsSettings(Base):
     voucher_number_format: Mapped[str] = mapped_column(
         String(80), nullable=False, default="{PREFIX}-{SEQ:5}"
     )
+    voucher_number_mode: Mapped[str] = mapped_column(String(20), nullable=False, default="AUTO")
     payment_modes: Mapped[list[str]] = mapped_column(
         JSON().with_variant(JSONB, "postgresql"),
         nullable=False,
@@ -61,8 +62,72 @@ class AccountsSettings(Base):
             "CASH", "BANK_TRANSFER", "CHEQUE", "UPI", "NEFT", "RTGS", "OTHER",
         ],
     )
+    payment_parties: Mapped[list[str]] = mapped_column(
+        JSON().with_variant(JSONB, "postgresql"),
+        nullable=False,
+        default=list,
+        server_default="[]",
+    )
     allow_past_dates: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     past_date_limit_days: Mapped[int] = mapped_column(Integer, nullable=False, default=365)
+    # ── voucher entry rules (migration 0109) ──────────────────────────────
+    voucher_prefixes: Mapped[dict] = mapped_column(
+        JSON().with_variant(JSONB, "postgresql"),
+        nullable=False,
+        server_default='{"PAYMENT": "PV", "RECEIPT": "RV", "CONTRA": "CV", "JOURNAL": "JV", "DEBIT_NOTE": "DN", "CREDIT_NOTE": "CN"}',
+        default=lambda: {
+            "PAYMENT": "PV", "RECEIPT": "RV", "CONTRA": "CV", "JOURNAL": "JV",
+            "DEBIT_NOTE": "DN", "CREDIT_NOTE": "CN",
+        },
+    )
+    voucher_sequence_start: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default="1"
+    )
+    allow_manual_override: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
+    allow_future_dates: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    period_lock_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    payment_mode_defs: Mapped[list | None] = mapped_column(
+        JSON().with_variant(JSONB, "postgresql"), nullable=True
+    )
+    negative_balance_action: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="ALLOW", server_default="ALLOW"
+    )
+    duplicate_reference_behavior: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="OFF", server_default="OFF"
+    )
+    require_reference_no: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="OFF", server_default="OFF"
+    )
+    require_narration: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="OFF", server_default="OFF"
+    )
+    require_attachment: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="OFF", server_default="OFF"
+    )
+    print_voucher_after_save: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
+    restrict_heads_to_admins: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    cheque_return_reasons: Mapped[list[str]] = mapped_column(
+        JSON().with_variant(JSONB, "postgresql"),
+        nullable=False,
+        default=lambda: [
+            "Insufficient Funds",
+            "Account Closed",
+            "Payment Stopped",
+            "Signature Mismatch",
+            "Invalid Cheque",
+            "Stale Cheque",
+            "Refer to Drawer",
+            "Other",
+        ],
+    )
     updated_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now)
     updated_at: Mapped[datetime] = mapped_column(
@@ -72,6 +137,29 @@ class AccountsSettings(Base):
     __table_args__ = (
         CheckConstraint(
             "financial_year_start_month BETWEEN 1 AND 12", name="ck_accounts_settings_fy_month"
+        ),
+        CheckConstraint(
+            "voucher_sequence_start >= 1", name="ck_accounts_settings_seq_start"
+        ),
+        CheckConstraint(
+            "negative_balance_action IN ('ALLOW', 'WARN', 'BLOCK')",
+            name="ck_accounts_settings_negative_balance",
+        ),
+        CheckConstraint(
+            "duplicate_reference_behavior IN ('OFF', 'WARN', 'BLOCK')",
+            name="ck_accounts_settings_duplicate_reference",
+        ),
+        CheckConstraint(
+            "require_reference_no IN ('OFF', 'ALL', 'NON_CASH')",
+            name="ck_accounts_settings_require_reference",
+        ),
+        CheckConstraint(
+            "require_narration IN ('OFF', 'ALL', 'NON_CASH')",
+            name="ck_accounts_settings_require_narration",
+        ),
+        CheckConstraint(
+            "require_attachment IN ('OFF', 'ALL', 'NON_CASH')",
+            name="ck_accounts_settings_require_attachment",
         ),
     )
 
@@ -222,6 +310,9 @@ class Voucher(Base):
     payment_mode: Mapped[str] = mapped_column(String(20), nullable=False, default="CASH")
     reference_no: Mapped[str | None] = mapped_column(String(100), nullable=True)
     party_name: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    payee_type_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("payee_types.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     idempotency_key: Mapped[str | None] = mapped_column(String(80), nullable=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -433,6 +524,87 @@ class FuelEntry(Base):
     )
 
 
+class FuelMaster(Base):
+    """Configurable fuel lookup values (type, station, category).
+
+    Payment modes stay in ``accounts_settings.payment_modes`` and rates are
+    derived from posted fuel entries - one source per kind, no duplicates.
+    """
+
+    __tablename__ = "fuel_masters"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_id)
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    kind: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
+    value: Mapped[str] = mapped_column(String(120), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_now, onupdate=_now
+    )
+
+    __table_args__ = (
+        UniqueConstraint("institution_id", "kind", "value", name="uq_fuel_masters_scope_value"),
+        CheckConstraint(
+            "kind IN ('TYPE','STATION','CATEGORY')", name="ck_fuel_masters_kind"
+        ),
+        Index("ix_fuel_masters_scope_kind", "institution_id", "kind"),
+    )
+
+
+class PayeeType(Base):
+    """Admin-managed "Payee Type" categories for Voucher Entry.
+
+    The category (Teacher, Vendor, ...) is a tenant-scoped master; the
+    recipient name stays on ``vouchers.party_name``. Rows are soft-deleted so
+    historical vouchers keep resolving their category.
+    """
+
+    __tablename__ = "payee_types"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_id)
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    code: Mapped[str] = mapped_column(String(40), nullable=False)
+    description: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    display_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    updated_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_now, onupdate=_now
+    )
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        Index(
+            "uq_payee_types_scope_code",
+            "institution_id",
+            "code",
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL"),
+            sqlite_where=text("deleted_at IS NULL"),
+        ),
+        Index(
+            "uq_payee_types_scope_name",
+            "institution_id",
+            "name",
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL"),
+            sqlite_where=text("deleted_at IS NULL"),
+        ),
+        Index("ix_payee_types_scope_order", "institution_id", "display_order"),
+    )
+
+
 class Cheque(Base):
     __tablename__ = "cheques"
 
@@ -453,7 +625,24 @@ class Cheque(Base):
     transaction_reference: Mapped[str | None] = mapped_column(String(120), nullable=True)
     reconciliation_details: Mapped[str | None] = mapped_column(Text, nullable=True)
     voucher_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    # ── To Be Cleared Cheques ───────────────────────────────────────
+    firm_id: Mapped[str | None] = mapped_column(
+        String(40), ForeignKey("fee_firms.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    student_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    fee_receipt_id: Mapped[str | None] = mapped_column(
+        String(40), ForeignKey("fee_receipts.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    acknowledgement_number: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    acknowledgement_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    narration: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sent_for_clearance_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    expected_clearance_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    returned_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    return_reason: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    return_remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    updated_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_now, onupdate=_now
@@ -462,9 +651,13 @@ class Cheque(Base):
     __table_args__ = (
         UniqueConstraint("institution_id", "cheque_no", name="uq_cheques_scope_no"),
         CheckConstraint(
-            "status IN ('TO_BE_CLEARED','SENT_FOR_CLEARANCE','CLEARED','BOUNCED','CANCELLED')",
+            "status IN ('RECEIVED','PENDING_CLEARANCE','TO_BE_CLEARED','SENT_FOR_CLEARANCE',"
+            "'CLEARED','BOUNCED','CANCELLED','ON_HOLD')",
             name="ck_cheques_status",
         ),
+        Index("ix_cheques_scope_status_date", "institution_id", "status", "cheque_date"),
+        Index("ix_cheques_scope_firm", "institution_id", "firm_id"),
+        Index("ix_cheques_scope_receipt", "institution_id", "fee_receipt_id"),
     )
 
 
@@ -482,6 +675,9 @@ class ChequeEvent(Base):
     to_status: Mapped[str] = mapped_column(String(30), nullable=False)
     actor_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    submission_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    return_reason: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    receipt_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now)
 
 

@@ -222,3 +222,176 @@ async def test_fee_receipt_posts_to_ledger_once(monkeypatch):
 
         dashboard = await AccountsService.dashboard(TENANT)
         assert dashboard["total_income"] == 2500
+
+
+@pytest.mark.asyncio
+async def test_settings_and_chart_feed_voucher_entry_config(monkeypatch):
+    """Settings and Chart of Accounts changes are visible to voucher entry."""
+    await _engine_factory(monkeypatch)
+
+    with tenant_scope(TENANT, role="admin"):
+        head = await AccountsService.create_head(
+            TENANT, "actor-1",
+            {"code": "ASSET-CONFIG", "name": "Configured Assets", "category": "ASSET"},
+        )
+        account = await AccountsService.create_account(
+            TENANT, "actor-1",
+            {
+                "code": "CASH-CONFIG",
+                "name": "Configured Cash",
+                "head_id": head["id"],
+                "account_type": "CASH",
+            },
+        )
+        await AccountsService.update_settings(
+            TENANT, "actor-1", {"payment_modes": ["upi", "barter"]}
+        )
+
+        config = await AccountsService.voucher_config(TENANT)
+        assert config["payment_modes"] == ["UPI", "BARTER"]
+
+        heads = await AccountsService.list_heads(TENANT)
+        accounts = await AccountsService.list_accounts(TENANT)
+        assert any(row["id"] == head["id"] for row in heads)
+        assert any(row["id"] == account["id"] for row in accounts)
+
+
+@pytest.mark.asyncio
+async def test_voucher_entry_accepts_manual_number_and_rejects_duplicate(monkeypatch):
+    await _engine_factory(monkeypatch)
+
+    with tenant_scope(TENANT, role="admin"):
+        asset = await AccountsService.create_head(
+            TENANT, "actor-1", {"code": "ASSET", "name": "Assets", "category": "ASSET"}
+        )
+        expense_head = await AccountsService.create_head(
+            TENANT, "actor-1", {"code": "EXPENSE", "name": "Expenses", "category": "EXPENSE"}
+        )
+        cash = await AccountsService.create_account(
+            TENANT, "actor-1",
+            {"code": "CASH", "name": "Cash", "head_id": asset["id"], "account_type": "CASH"},
+        )
+        expense = await AccountsService.create_account(
+            TENANT, "actor-1",
+            {"code": "OFFEXP", "name": "Office Expenses", "head_id": expense_head["id"], "account_type": "GENERAL"},
+        )
+        base = {
+            "voucher_type": "PAYMENT",
+            "voucher_date": TODAY.isoformat(),
+            "party_name": "Parent",
+            "head_id": expense_head["id"],
+            "account_id": expense["id"],
+            "cash_account_id": cash["id"],
+            "payment_mode": "CASH",
+            "amount": "500",
+            "narration": "Fee payment at counter",
+            "reference_no": "REC-123",
+        }
+
+        saved = await AccountsService.create_voucher_entry(
+            TENANT, "actor-1", {**base, "voucher_no": "PV-MANUAL-001"}
+        )
+        assert saved["voucher_no"] == "PV-MANUAL-001"
+
+        with pytest.raises(AccountsError, match="DUPLICATE_VOUCHER_NUMBER"):
+            await AccountsService.create_voucher_entry(
+                TENANT, "actor-2", {**base, "voucher_no": "PV-MANUAL-001"}
+            )
+
+
+@pytest.mark.asyncio
+async def test_voucher_number_mode_setting_controls_entry(monkeypatch):
+    await _engine_factory(monkeypatch)
+
+    with tenant_scope(TENANT, role="admin"):
+        await AccountsService.update_settings(
+            TENANT, "actor-1", {"voucher_number_mode": "MANUAL"}
+        )
+        settings = await AccountsService.get_settings(TENANT)
+        assert settings["voucher_number_mode"] == "MANUAL"
+        config = await AccountsService.voucher_config(TENANT)
+        assert config["voucher_number_mode"] == "MANUAL"
+
+        asset = await AccountsService.create_head(
+            TENANT, "actor-1", {"code": "ASSET", "name": "Assets", "category": "ASSET"}
+        )
+        expense_head = await AccountsService.create_head(
+            TENANT, "actor-1", {"code": "EXPENSE", "name": "Expenses", "category": "EXPENSE"}
+        )
+        cash = await AccountsService.create_account(
+            TENANT, "actor-1",
+            {"code": "CASH", "name": "Cash", "head_id": asset["id"], "account_type": "CASH"},
+        )
+        expense = await AccountsService.create_account(
+            TENANT, "actor-1",
+            {"code": "OFFEXP", "name": "Office Expenses", "head_id": expense_head["id"], "account_type": "GENERAL"},
+        )
+        payload = {
+            "voucher_type": "PAYMENT",
+            "voucher_date": TODAY.isoformat(),
+            "party_name": "Parent",
+            "head_id": expense_head["id"],
+            "account_id": expense["id"],
+            "cash_account_id": cash["id"],
+            "payment_mode": "CASH",
+            "amount": "250",
+            "narration": "Fee payment",
+        }
+        with pytest.raises(AccountsError, match="VOUCHER_NUMBER_REQUIRED"):
+            await AccountsService.create_voucher_entry(TENANT, "actor-1", payload)
+
+        saved = await AccountsService.create_voucher_entry(
+            TENANT, "actor-1", {**payload, "voucher_no": "PV-HAND-001"}
+        )
+        assert saved["voucher_no"] == "PV-HAND-001"
+
+        await AccountsService.update_settings(
+            TENANT, "actor-1", {"voucher_number_mode": "AUTO"}
+        )
+        auto_saved = await AccountsService.create_voucher_entry(TENANT, "actor-1", payload)
+        assert auto_saved["voucher_no"]
+
+
+@pytest.mark.asyncio
+async def test_cash_payment_deducts_from_dashboard_cash_balance(monkeypatch):
+    """Opening cash + receipts - cash payments = dashboard cash in hand."""
+    await _engine_factory(monkeypatch)
+
+    with tenant_scope(TENANT, role="admin"):
+        asset = await AccountsService.create_head(
+            TENANT, "actor-1", {"code": "ASSET", "name": "Assets", "category": "ASSET"}
+        )
+        expense_head = await AccountsService.create_head(
+            TENANT, "actor-1", {"code": "EXPENSE", "name": "Expenses", "category": "EXPENSE"}
+        )
+        cash = await AccountsService.create_account(
+            TENANT, "actor-1",
+            {
+                "code": "CASH", "name": "Cash", "head_id": asset["id"],
+                "account_type": "CASH", "opening_balance": 20000,
+            },
+        )
+        expense = await AccountsService.create_account(
+            TENANT, "actor-1",
+            {"code": "FUEL", "name": "Fuel Expenses", "head_id": expense_head["id"], "account_type": "GENERAL"},
+        )
+
+        before = await AccountsService.dashboard(TENANT, {})
+        assert before["cash_balance"] == 20000.0
+
+        saved = await AccountsService.create_voucher_entry(TENANT, "actor-1", {
+            "voucher_type": "PAYMENT",
+            "voucher_date": TODAY.isoformat(),
+            "party_name": "Cleaner",
+            "head_id": expense_head["id"],
+            "account_id": expense["id"],
+            "cash_account_id": cash["id"],
+            "payment_mode": "CASH",
+            "amount": "1500",
+            "narration": "Fuel reimbursement paid in cash",
+        })
+        assert saved["status"] == "POSTED"
+
+        after = await AccountsService.dashboard(TENANT, {})
+        assert after["cash_balance"] == 18500.0
+        assert after["total_payments"] == 1500.0

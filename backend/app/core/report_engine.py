@@ -872,6 +872,10 @@ def _totals(rows: list[dict[str, Any]], columns: list[Any]) -> dict[str, Any]:
 
 
 def _render_csv(result: dict[str, Any]) -> bytes:
+    """Header-first CSV (importable): clear headings, RFC4180 quoting via
+    csv.writer, totals row when present. UTF-8 BOM so Excel reads
+    Unicode/INR values correctly; no metadata block (stays machine-usable).
+    """
     columns = result["columns"]
     buffer = io.StringIO()
     writer = csv.writer(buffer)
@@ -880,7 +884,7 @@ def _render_csv(result: dict[str, Any]) -> bytes:
         writer.writerow([row.get(c["key"]) for c in columns])
     if result["totals"]:
         writer.writerow([result["totals"].get(c["key"], "") for c in columns])
-    return buffer.getvalue().encode("utf-8")
+    return buffer.getvalue().encode("utf-8-sig")
 
 
 def _render_xlsx(result: dict[str, Any]) -> bytes:
@@ -889,15 +893,83 @@ def _render_xlsx(result: dict[str, Any]) -> bytes:
     except ImportError as exc:  # pragma: no cover - openpyxl is a dependency
         raise ReportError("openpyxl is required for xlsx rendering") from exc
 
+    from app.modules.accounts.exports import (
+        apply_branded_excel_header,
+        _excel_footer,
+        _excel_page_setup,
+        _excel_total_row,
+    )
+
     workbook = Workbook()
+    workbook.creator = "IntelliAttend"
+    workbook.created = datetime.now()
     sheet = workbook.active
     sheet.title = (result.get("name") or "Report")[:31]
     columns = result["columns"]
-    sheet.append([c["label"] for c in columns])
-    for row in result["rows"]:
-        sheet.append([row.get(c["key"]) for c in columns])
-    if result["totals"]:
-        sheet.append([result["totals"].get(c["key"], "") for c in columns])
+    labels = [c["label"] for c in columns]
+    widths = [int(c.get("width") or 18) for c in columns]
+    rows = result.get("rows") or []
+    totals = result.get("totals") or {}
+
+    boxes: list[tuple[str, Any]] = [("RECORDS", result.get("row_count", len(rows)))]
+    for c in columns:
+        if len(boxes) >= 4:
+            break
+        value = totals.get(c["key"]) if isinstance(totals, dict) else None
+        if c.get("is_total") and isinstance(value, (int, float)) and not isinstance(value, bool):
+            boxes.append((str(c["label"]).upper(), f"{float(value):,.2f}"))
+
+    first_row = apply_branded_excel_header(
+        sheet,
+        title=result.get("name") or "Report",
+        ncols=max(1, len(columns)),
+        institution_name=result.get("institution_name") or "IntelliAttend",
+        summary_boxes=boxes,
+        columns=labels,
+        widths=widths,
+    )
+
+    from openpyxl.styles import Alignment as _Alignment, Font as _Font
+
+    row_index = first_row - 1
+    for row in rows:
+        row_index += 1
+        for column_index, c in enumerate(columns, start=1):
+            value = row.get(c["key"])
+            cell = sheet.cell(row=row_index, column=column_index, value=value)
+            cell.font = _Font(size=9)
+            cell.alignment = _Alignment(vertical="center", wrap_text=isinstance(value, str) and len(value) > 30)
+            if isinstance(value, bool):
+                pass
+            elif isinstance(value, float):
+                cell.number_format = "#,##0.00"
+                cell.alignment = _Alignment(vertical="center", horizontal="right")
+            elif isinstance(value, int):
+                cell.number_format = "#,##0"
+                cell.alignment = _Alignment(vertical="center", horizontal="right")
+            elif isinstance(value, (date, datetime)):
+                cell.number_format = "dd-mm-yyyy"
+
+    last_row = row_index
+    if totals and any(v is not None for v in totals.values()):
+        total_row = row_index + 1
+        for column_index, c in enumerate(columns, start=1):
+            value = totals.get(c["key"]) if isinstance(totals, dict) else None
+            cell = sheet.cell(row=total_row, column=column_index, value=value)
+            if isinstance(value, float):
+                cell.number_format = "#,##0.00"
+            elif isinstance(value, int) and not isinstance(value, bool):
+                cell.number_format = "#,##0"
+        sheet.cell(row=total_row, column=1, value="TOTAL")
+        _excel_total_row(sheet, total_row, max(1, len(columns)))
+        last_row = total_row
+
+    _excel_footer(
+        sheet, last_row, max(1, len(columns)),
+        left_text=f"{result.get('row_count', len(rows))} record(s)",
+        right_text=str(result.get("name") or "Report"),
+    )
+    _excel_page_setup(sheet)
     buffer = io.BytesIO()
     workbook.save(buffer)
     return buffer.getvalue()

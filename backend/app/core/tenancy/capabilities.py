@@ -107,7 +107,33 @@ class Capability(StrEnum):
     ACCOUNTS_FUEL_PRINT = "accounts.fuel.print"
     ACCOUNTS_FUEL_EXPORT = "accounts.fuel.export"
     ACCOUNTS_CHEQUE_RECONCILE = "accounts.cheque.reconcile"
+    ACCOUNTS_CHEQUE_VIEW = "accounts.cheque.view"
+    ACCOUNTS_CHEQUE_SUBMIT = "accounts.cheque.submit"
+    ACCOUNTS_CHEQUE_EXPORT = "accounts.cheque.export"
+    ACCOUNTS_CHEQUE_CLEAR = "accounts.cheque.clear"
+
+    STORES_VIEW = "stores.view"
+    STORES_ITEM_MANAGE = "stores.item.manage"
+    STORES_PURCHASE_MANAGE = "stores.purchase.manage"
+    STORES_PURCHASE_APPROVE = "stores.purchase.approve"
+    STORES_SALE_MANAGE = "stores.sale.manage"
+    STORES_OUTWARD_MANAGE = "stores.outward.manage"
+    STORES_INWARD_MANAGE = "stores.inward.manage"
+    STORES_STOCK_MANAGE = "stores.stock.manage"
+    STORES_REPORT_VIEW = "stores.report.view"
+    STORES_REPORT_EXPORT = "stores.report.export"
+
+    # ── Student Expenses ────────────────────────────────────────────
+    STUDENT_EXPENSES_VIEW = "student-expenses.view"
+    STUDENT_EXPENSES_MANAGE = "student-expenses.manage"
+    STUDENT_EXPENSES_DEPOSIT = "student-expenses.deposit"
+    STUDENT_EXPENSES_PAYBACK_APPROVE = "student-expenses.payback.approve"
+    STUDENT_EXPENSES_ATTENDANCE = "student-expenses.attendance"
+    STUDENT_EXPENSES_REPORT_VIEW = "student-expenses.report.view"
+    STUDENT_EXPENSES_REPORT_EXPORT = "student-expenses.report.export"
     ACCOUNTS_REPORT_VIEW = "accounts.report.view"
+
+    # ── Stores ──────────────────────────────────────────────────────
     ACCOUNTS_REPORT_EXPORT = "accounts.report.export"
     ACCOUNTS_SETTINGS_MANAGE = "accounts.settings.manage"
     ACCOUNTS_AUDIT_VIEW = "accounts.audit.view"
@@ -190,6 +216,27 @@ CAPABILITY_PERMISSION: dict[Capability, Permission] = {
     Capability.ACCOUNTS_FUEL_PRINT: Permission.ACCOUNTS_FUEL_PRINT,
     Capability.ACCOUNTS_FUEL_EXPORT: Permission.ACCOUNTS_FUEL_EXPORT,
     Capability.ACCOUNTS_CHEQUE_RECONCILE: Permission.ACCOUNTS_CHEQUE_RECONCILE,
+    Capability.ACCOUNTS_CHEQUE_VIEW: Permission.ACCOUNTS_CHEQUE_VIEW,
+    Capability.ACCOUNTS_CHEQUE_SUBMIT: Permission.ACCOUNTS_CHEQUE_SUBMIT,
+    Capability.ACCOUNTS_CHEQUE_EXPORT: Permission.ACCOUNTS_CHEQUE_EXPORT,
+    Capability.ACCOUNTS_CHEQUE_CLEAR: Permission.ACCOUNTS_CHEQUE_CLEAR,
+    Capability.STORES_VIEW: Permission.STORES_VIEW,
+    Capability.STORES_ITEM_MANAGE: Permission.STORES_ITEM_MANAGE,
+    Capability.STORES_PURCHASE_MANAGE: Permission.STORES_PURCHASE_MANAGE,
+    Capability.STORES_PURCHASE_APPROVE: Permission.STORES_PURCHASE_APPROVE,
+    Capability.STORES_SALE_MANAGE: Permission.STORES_SALE_MANAGE,
+    Capability.STORES_OUTWARD_MANAGE: Permission.STORES_OUTWARD_MANAGE,
+    Capability.STORES_INWARD_MANAGE: Permission.STORES_INWARD_MANAGE,
+    Capability.STORES_STOCK_MANAGE: Permission.STORES_STOCK_MANAGE,
+    Capability.STORES_REPORT_VIEW: Permission.STORES_REPORT_VIEW,
+    Capability.STORES_REPORT_EXPORT: Permission.STORES_REPORT_EXPORT,
+    Capability.STUDENT_EXPENSES_VIEW: Permission.STUDENT_EXPENSES_VIEW,
+    Capability.STUDENT_EXPENSES_MANAGE: Permission.STUDENT_EXPENSES_MANAGE,
+    Capability.STUDENT_EXPENSES_DEPOSIT: Permission.STUDENT_EXPENSES_DEPOSIT,
+    Capability.STUDENT_EXPENSES_PAYBACK_APPROVE: Permission.STUDENT_EXPENSES_PAYBACK_APPROVE,
+    Capability.STUDENT_EXPENSES_ATTENDANCE: Permission.STUDENT_EXPENSES_ATTENDANCE,
+    Capability.STUDENT_EXPENSES_REPORT_VIEW: Permission.STUDENT_EXPENSES_REPORT_VIEW,
+    Capability.STUDENT_EXPENSES_REPORT_EXPORT: Permission.STUDENT_EXPENSES_REPORT_EXPORT,
     Capability.ACCOUNTS_REPORT_VIEW: Permission.ACCOUNTS_REPORT_VIEW,
     Capability.ACCOUNTS_REPORT_EXPORT: Permission.ACCOUNTS_REPORT_EXPORT,
     Capability.ACCOUNTS_SETTINGS_MANAGE: Permission.ACCOUNTS_SETTINGS_MANAGE,
@@ -239,6 +286,17 @@ _KITCHEN_STORE_CAPABILITIES = frozenset(
         Capability.KITCHEN_PURCHASE_MANAGE,
         Capability.KITCHEN_ISSUE_POST,
         Capability.KITCHEN_REPORT_VIEW,
+        Capability.STORES_VIEW,
+        Capability.STORES_ITEM_MANAGE,
+        Capability.STORES_PURCHASE_MANAGE,
+        Capability.STORES_SALE_MANAGE,
+        Capability.STORES_OUTWARD_MANAGE,
+        Capability.STORES_INWARD_MANAGE,
+        Capability.STORES_STOCK_MANAGE,
+        Capability.STORES_REPORT_VIEW,
+        Capability.STUDENT_EXPENSES_VIEW,
+        Capability.STUDENT_EXPENSES_DEPOSIT,
+        Capability.STUDENT_EXPENSES_ATTENDANCE,
     }
 )
 
@@ -258,6 +316,18 @@ _KITCHEN_VIEWER_CAPABILITIES = frozenset(
         Capability.KITCHEN_VIEW,
         Capability.KITCHEN_STOCK_VIEW,
         Capability.KITCHEN_REPORT_VIEW,
+    }
+)
+
+_STUDENT_EXPENSES_ADMIN_CAPABILITIES = frozenset(
+    {
+        Capability.STUDENT_EXPENSES_VIEW,
+        Capability.STUDENT_EXPENSES_MANAGE,
+        Capability.STUDENT_EXPENSES_DEPOSIT,
+        Capability.STUDENT_EXPENSES_PAYBACK_APPROVE,
+        Capability.STUDENT_EXPENSES_ATTENDANCE,
+        Capability.STUDENT_EXPENSES_REPORT_VIEW,
+        Capability.STUDENT_EXPENSES_REPORT_EXPORT,
     }
 )
 
@@ -313,6 +383,11 @@ _ACCOUNTS_VIEWER_CAPABILITIES = frozenset(
         Capability.ACCOUNTS_FUEL_VIEW,
         Capability.ACCOUNTS_FUEL_PRINT,
         Capability.ACCOUNTS_FUEL_EXPORT,
+        Capability.ACCOUNTS_CHEQUE_VIEW,
+        Capability.STORES_VIEW,
+        Capability.STORES_REPORT_VIEW,
+        Capability.STUDENT_EXPENSES_VIEW,
+        Capability.STUDENT_EXPENSES_REPORT_VIEW,
     }
 )
 _ACCOUNTS_ACCOUNTANT_CAPABILITIES = _ACCOUNTS_VIEWER_CAPABILITIES | frozenset(
@@ -328,6 +403,17 @@ _ACCOUNTS_ACCOUNTANT_CAPABILITIES = _ACCOUNTS_VIEWER_CAPABILITIES | frozenset(
         Capability.ACCOUNTS_FUEL_EDIT,
         Capability.ACCOUNTS_FUEL_CANCEL,
         Capability.ACCOUNTS_CHEQUE_RECONCILE,
+        Capability.ACCOUNTS_CHEQUE_SUBMIT,
+        Capability.ACCOUNTS_CHEQUE_CLEAR,
+        Capability.STORES_ITEM_MANAGE,
+        Capability.STORES_PURCHASE_MANAGE,
+        Capability.STORES_SALE_MANAGE,
+        Capability.STORES_OUTWARD_MANAGE,
+        Capability.STORES_INWARD_MANAGE,
+        Capability.STORES_STOCK_MANAGE,
+        Capability.STUDENT_EXPENSES_MANAGE,
+        Capability.STUDENT_EXPENSES_DEPOSIT,
+        Capability.STUDENT_EXPENSES_ATTENDANCE,
     }
 )
 _ACCOUNTS_MANAGER_CAPABILITIES = _ACCOUNTS_ACCOUNTANT_CAPABILITIES | frozenset(
@@ -339,6 +425,11 @@ _ACCOUNTS_MANAGER_CAPABILITIES = _ACCOUNTS_ACCOUNTANT_CAPABILITIES | frozenset(
         Capability.ACCOUNTS_FUEL_APPROVE,
         Capability.ACCOUNTS_REPORT_EXPORT,
         Capability.ACCOUNTS_VEHICLE_EXPENSE_EXPORT,
+        Capability.ACCOUNTS_CHEQUE_EXPORT,
+        Capability.STORES_PURCHASE_APPROVE,
+        Capability.STORES_REPORT_EXPORT,
+        Capability.STUDENT_EXPENSES_PAYBACK_APPROVE,
+        Capability.STUDENT_EXPENSES_REPORT_EXPORT,
         Capability.ACCOUNTS_SETTINGS_MANAGE,
     }
 )
@@ -349,6 +440,9 @@ _ACCOUNTS_AUDITOR_CAPABILITIES = _ACCOUNTS_VIEWER_CAPABILITIES | frozenset(
     {
         Capability.ACCOUNTS_REPORT_EXPORT,
         Capability.ACCOUNTS_VEHICLE_EXPENSE_EXPORT,
+        Capability.ACCOUNTS_CHEQUE_EXPORT,
+        Capability.STORES_REPORT_EXPORT,
+        Capability.STUDENT_EXPENSES_REPORT_EXPORT,
     }
 )
 
@@ -393,6 +487,7 @@ TEMPLATES: dict[str, dict[str, frozenset[Capability]]] = {
         "accounts_manager": _ACCOUNTS_MANAGER_CAPABILITIES,
         "accounts_auditor": _ACCOUNTS_AUDITOR_CAPABILITIES,
         "accounts_read_only": _ACCOUNTS_VIEWER_CAPABILITIES,
+        "student_expenses_admin": _STUDENT_EXPENSES_ADMIN_CAPABILITIES,
     },
     "departmental": {
         "principal": ALL_CAPABILITIES,
@@ -438,6 +533,7 @@ TEMPLATES: dict[str, dict[str, frozenset[Capability]]] = {
         "accounts_manager": _ACCOUNTS_MANAGER_CAPABILITIES,
         "accounts_auditor": _ACCOUNTS_AUDITOR_CAPABILITIES,
         "accounts_read_only": _ACCOUNTS_VIEWER_CAPABILITIES,
+        "student_expenses_admin": _STUDENT_EXPENSES_ADMIN_CAPABILITIES,
     },
     "committee": {
         "principal": ALL_CAPABILITIES,
@@ -473,6 +569,7 @@ TEMPLATES["committee"] = {
     "accounts_manager": _ACCOUNTS_MANAGER_CAPABILITIES,
     "accounts_auditor": _ACCOUNTS_AUDITOR_CAPABILITIES,
     "accounts_read_only": _ACCOUNTS_VIEWER_CAPABILITIES,
+    "student_expenses_admin": _STUDENT_EXPENSES_ADMIN_CAPABILITIES,
 }
 
 
@@ -537,7 +634,7 @@ PERSONAS: frozenset[str] = frozenset(
 # institution, its capabilities move to the nearest active ancestor.
 PERSONA_ORDER: tuple[str, ...] = (
     "principal",
-    "admin", "dean", "registrar", "exam_cell", "accounts", "watchman",
+    "admin", "dean", "registrar", "exam_cell", "accounts", "watchman", "student_expenses_admin",
     "hod",
     "faculty",
     "student",
@@ -549,6 +646,7 @@ PERSONA_PARENT: dict[str, str] = {
     "exam_cell": "principal",
     "accounts": "principal",
     "watchman": "principal",
+"student_expenses_admin": "principal",
     "hod": "dean",
     "faculty": "hod",
     "student": "faculty",
@@ -563,6 +661,7 @@ ROLE_PERSONA: dict[str, str] = {
     "faculty": "faculty",
     "student": "student",
     "watchman": "watchman",
+"student_expenses_admin": "student_expenses_admin",
 }
 """Login role -> capability persona. Office personas are already role keys."""
 

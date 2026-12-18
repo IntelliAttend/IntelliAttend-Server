@@ -888,6 +888,7 @@ PROFILE_FIELDS = (
     "country",
     "contact_email",
     "contact_phone",
+    "logo_url",
     "fiscal_year_start_month",
     "progression_rule",
 )

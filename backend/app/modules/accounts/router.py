@@ -52,6 +52,9 @@ _ERROR_STATUS = {
     "VOUCHER_NOT_POSTABLE": status.HTTP_409_CONFLICT,
     "VOUCHER_NOT_EDITABLE": status.HTTP_409_CONFLICT,
     "DUPLICATE_VOUCHER_NUMBER": status.HTTP_409_CONFLICT,
+    "INVALID_VOUCHER_NUMBER": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "INVALID_VOUCHER_NUMBER_MODE": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "VOUCHER_NUMBER_REQUIRED": status.HTTP_422_UNPROCESSABLE_ENTITY,
     "ARTIFACT_NOT_FOUND": status.HTTP_404_NOT_FOUND,
     "ARTIFACT_ALREADY_BOUND": status.HTTP_409_CONFLICT,
     "ARTIFACT_LIMIT": status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
@@ -76,6 +79,38 @@ _ERROR_STATUS = {
     "INVALID_NUMBER_FORMAT": status.HTTP_422_UNPROCESSABLE_ENTITY,
     "PAYMENT_MODES_REQUIRED": status.HTTP_422_UNPROCESSABLE_ENTITY,
     "INVALID_EXPORT_FORMAT": status.HTTP_400_BAD_REQUEST,
+    "NO_CHEQUES_SELECTED": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "CHEQUE_NOT_PENDING": status.HTTP_409_CONFLICT,
+    "INVALID_CHEQUE_TRANSITION": status.HTTP_409_CONFLICT,
+    "INVALID_CHEQUE_STATE": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "CHEQUE_NUMBER_REQUIRED": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "CHEQUE_NUMBER_TOO_LONG": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "BANK_NAME_REQUIRED": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "CHEQUE_AMOUNT_MUST_BE_POSITIVE": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "STUDENT_REQUIRED": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "STUDENT_NOT_FOUND": status.HTTP_404_NOT_FOUND,
+    "FIRM_NOT_FOUND": status.HTTP_404_NOT_FOUND,
+    "FEE_RECEIPT_NOT_FOUND": status.HTTP_404_NOT_FOUND,
+    "INVALID_CLEARANCE_DATE": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "AMOUNT_TOO_LARGE": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "CHEQUE_NOT_SENT_FOR_CLEARANCE": status.HTTP_409_CONFLICT,
+    "CHEQUE_ALREADY_CLEARED": status.HTTP_409_CONFLICT,
+    "CHEQUE_ALREADY_RETURNED": status.HTTP_409_CONFLICT,
+    "RECEIPT_CANCELLED": status.HTTP_409_CONFLICT,
+    "RETURN_REASON_REQUIRED": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "INVALID_RETURN_REASON": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "RETURN_REMARKS_REQUIRED": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "FEE_RECEIPT_FAILED": status.HTTP_409_CONFLICT,
+    "INVALID_FUEL_MASTER_KIND": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "FUEL_MASTER_VALUE_REQUIRED": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "FUEL_MASTER_VALUE_TOO_LONG": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "DUPLICATE_FUEL_MASTER": status.HTTP_409_CONFLICT,
+    "FUEL_MASTER_NOT_FOUND": status.HTTP_404_NOT_FOUND,
+    "FUEL_MASTER_IN_USE": status.HTTP_409_CONFLICT,
+    "ACCOUNT_NOT_FOUND": status.HTTP_404_NOT_FOUND,
+    "HEAD_NOT_FOUND": status.HTTP_404_NOT_FOUND,
+    "LEDGER_ENTRY_NOT_FOUND": status.HTTP_404_NOT_FOUND,
+    "INVALID_DATE_RANGE": status.HTTP_422_UNPROCESSABLE_ENTITY,
 }
 
 
@@ -159,6 +194,81 @@ async def update_settings(
     return await AccountsService.update_settings(_tenant(ctx), ctx.user_id, body)
 
 
+@router.get("/payee-types")
+async def payee_types(
+    include_inactive: bool = True,
+    search: str | None = None,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_VIEW])),
+):
+    return await AccountsService.list_payee_types(
+        _tenant(ctx), include_inactive=include_inactive, search=search
+    )
+
+
+@router.post("/payee-types", status_code=201)
+async def create_payee_type(
+    body: dict,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_SETTINGS_MANAGE])),
+):
+    try:
+        return await AccountsService.create_payee_type(_tenant(ctx), ctx.user_id, body)
+    except AccountsError as exc:
+        _fail(exc)
+
+
+@router.put("/payee-types/{payee_type_id}")
+async def update_payee_type(
+    payee_type_id: str,
+    body: dict,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_SETTINGS_MANAGE])),
+):
+    try:
+        return await AccountsService.update_payee_type(
+            _tenant(ctx), ctx.user_id, payee_type_id, body
+        )
+    except AccountsError as exc:
+        _fail(exc)
+
+
+@router.post("/payee-types/{payee_type_id}/toggle")
+async def toggle_payee_type(
+    payee_type_id: str,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_SETTINGS_MANAGE])),
+):
+    try:
+        return await AccountsService.toggle_payee_type(
+            _tenant(ctx), ctx.user_id, payee_type_id
+        )
+    except AccountsError as exc:
+        _fail(exc)
+
+
+@router.post("/payee-types/{payee_type_id}/default")
+async def default_payee_type(
+    payee_type_id: str,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_SETTINGS_MANAGE])),
+):
+    try:
+        return await AccountsService.set_default_payee_type(
+            _tenant(ctx), ctx.user_id, payee_type_id
+        )
+    except AccountsError as exc:
+        _fail(exc)
+
+
+@router.delete("/payee-types/{payee_type_id}")
+async def delete_payee_type(
+    payee_type_id: str,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_SETTINGS_MANAGE])),
+):
+    try:
+        return await AccountsService.delete_payee_type(
+            _tenant(ctx), ctx.user_id, payee_type_id
+        )
+    except AccountsError as exc:
+        _fail(exc)
+
+
 @router.get("/account-heads")
 async def list_heads(ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_VIEW]))):
     return await AccountsService.list_heads(_tenant(ctx))
@@ -170,14 +280,152 @@ async def create_head(
     ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_LEDGER_MANAGE])),
 ):
     try:
-        return await AccountsService.create_head(_tenant(ctx), ctx.user_id, body)
+        return await AccountsService.create_head(
+            _tenant(ctx), ctx.user_id, body,
+            is_admin=Permission.ACCOUNTS_SETTINGS_MANAGE in ctx.permissions,
+        )
     except AccountsError as exc:
         _fail(exc)
 
 
 @router.get("/accounts")
-async def list_accounts(ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_VIEW]))):
-    return await AccountsService.list_accounts(_tenant(ctx))
+async def list_accounts(
+    head_id: str | None = None,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_VIEW])),
+):
+    return await AccountsService.list_accounts(_tenant(ctx), head_id)
+
+
+# ── Ledger Report ────────────────────────────────────────────────────────────
+def _ledger_filters(
+    branch: str | None,
+    head_id: str | None,
+    account_id: str | None,
+    date_from: str | None,
+    date_to: str | None,
+    search: str | None,
+    sort_by: str | None,
+    sort_dir: str | None,
+    page: int = 1,
+    page_size: int = 50,
+) -> dict:
+    return {
+        "branch": branch,
+        "head_id": head_id,
+        "account_id": account_id,
+        "date_from": date_from,
+        "date_to": date_to,
+        "search": search,
+        "sort_by": sort_by,
+        "sort_dir": sort_dir,
+        "page": page,
+        "page_size": page_size,
+    }
+
+
+@router.get("/ledger/branches")
+async def ledger_branches(
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_REPORT_VIEW])),
+):
+    return await AccountsService.ledger_branches(_tenant(ctx))
+
+
+@router.get("/ledger/report")
+async def ledger_report(
+    branch: str | None = None,
+    head_id: str | None = None,
+    account_id: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    search: str | None = None,
+    sort_by: str | None = None,
+    sort_dir: str | None = None,
+    page: int = 1,
+    page_size: int = 50,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_REPORT_VIEW])),
+):
+    try:
+        return await AccountsService.ledger_report(
+            _tenant(ctx),
+            _ledger_filters(branch, head_id, account_id, date_from, date_to, search, sort_by, sort_dir, page, page_size),
+            ctx.name,
+        )
+    except AccountsError as exc:
+        _fail(exc)
+
+
+@router.get("/ledger/export")
+async def export_ledger(
+    format: str = "excel",
+    branch: str | None = None,
+    head_id: str | None = None,
+    account_id: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    search: str | None = None,
+    sort_by: str | None = None,
+    sort_dir: str | None = None,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_REPORT_EXPORT])),
+):
+    try:
+        data = await AccountsService.export_ledger(
+            _tenant(ctx),
+            _ledger_filters(branch, head_id, account_id, date_from, date_to, search, sort_by, sort_dir),
+            format,
+            ctx.name,
+        )
+    except AccountsError as exc:
+        _fail(exc)
+    if format == "excel":
+        media_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        filename = "Ledger_Report.xlsx"
+    else:
+        media_type = "application/pdf"
+        filename = "Ledger_Report.pdf"
+    return Response(
+        content=data,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/ledger/print")
+async def print_ledger(
+    branch: str | None = None,
+    head_id: str | None = None,
+    account_id: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    search: str | None = None,
+    sort_by: str | None = None,
+    sort_dir: str | None = None,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_REPORT_VIEW])),
+):
+    try:
+        data = await AccountsService.export_ledger(
+            _tenant(ctx),
+            _ledger_filters(branch, head_id, account_id, date_from, date_to, search, sort_by, sort_dir),
+            "pdf",
+            ctx.name,
+        )
+    except AccountsError as exc:
+        _fail(exc)
+    return Response(
+        content=data,
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'inline; filename="Ledger_Report.pdf"'},
+    )
+
+
+@router.get("/ledger/transaction/{ledger_entry_id}")
+async def ledger_transaction(
+    ledger_entry_id: str,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_REPORT_VIEW])),
+):
+    try:
+        return await AccountsService.ledger_transaction(_tenant(ctx), ledger_entry_id)
+    except AccountsError as exc:
+        _fail(exc)
 
 
 @router.post("/accounts", status_code=201)
@@ -186,7 +434,23 @@ async def create_account(
     ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_LEDGER_MANAGE])),
 ):
     try:
-        return await AccountsService.create_account(_tenant(ctx), ctx.user_id, body)
+        return await AccountsService.create_account(
+            _tenant(ctx), ctx.user_id, body,
+            is_admin=Permission.ACCOUNTS_SETTINGS_MANAGE in ctx.permissions,
+        )
+    except AccountsError as exc:
+        _fail(exc)
+
+
+@router.delete("/accounts/{account_id}")
+async def delete_account(
+    account_id: str,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_LEDGER_MANAGE])),
+):
+    try:
+        return await AccountsService.delete_account(
+            _tenant(ctx), ctx.user_id, account_id
+        )
     except AccountsError as exc:
         _fail(exc)
 
@@ -736,6 +1000,175 @@ async def fuel_entry_report(
         _fail(exc)
 
 
+# ── Fuel Report (database-driven, filtered, exportable) ─────────────────────
+def _fuel_report_filters(
+    branch: str | None,
+    head_id: str | None,
+    account_id: str | None,
+    date_from: str | None,
+    date_to: str | None,
+    limit: int = 5000,
+    vehicle_id: str | None = None,
+    fuel_type: str | None = None,
+    fuel_station: str | None = None,
+    driver: str | None = None,
+) -> dict:
+    return {
+        "branch": branch,
+        "head_id": head_id,
+        "account_id": account_id,
+        "date_from": date_from,
+        "date_to": date_to,
+        "limit": limit,
+        "vehicle_id": vehicle_id,
+        "fuel_type": fuel_type,
+        "fuel_station": fuel_station,
+        "driver": driver,
+    }
+
+
+@router.get("/fuel-reports/branches")
+async def fuel_report_branches(
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_FUEL_VIEW])),
+):
+    return await AccountsService.fuel_report_branches(_tenant(ctx))
+
+
+@router.get("/fuel-reports/generate")
+async def generate_fuel_report(
+    branch: str | None = None,
+    head_id: str | None = None,
+    account_id: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    vehicle_id: str | None = None,
+    fuel_type: str | None = None,
+    fuel_station: str | None = None,
+    driver: str | None = None,
+    limit: int = 5000,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_FUEL_VIEW])),
+):
+    try:
+        return await AccountsService.fuel_report_generate(
+            _tenant(ctx),
+            _fuel_report_filters(branch, head_id, account_id, date_from, date_to, limit, vehicle_id, fuel_type, fuel_station, driver),
+            ctx.name,
+        )
+    except AccountsError as exc:
+        _fail(exc)
+
+
+@router.get("/fuel-reports/excel")
+async def export_fuel_report_excel(
+    branch: str | None = None,
+    head_id: str | None = None,
+    account_id: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    vehicle_id: str | None = None,
+    fuel_type: str | None = None,
+    fuel_station: str | None = None,
+    driver: str | None = None,
+    limit: int = 5000,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_FUEL_EXPORT])),
+):
+    try:
+        data = await AccountsService.fuel_report_excel(
+            _tenant(ctx),
+            _fuel_report_filters(branch, head_id, account_id, date_from, date_to, limit, vehicle_id, fuel_type, fuel_station, driver),
+            ctx.name,
+        )
+    except AccountsError as exc:
+        _fail(exc)
+    return Response(
+        content=data,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="Fuel_Report.xlsx"'},
+    )
+
+
+@router.get("/fuel-reports/pdf")
+async def export_fuel_report_pdf(
+    branch: str | None = None,
+    head_id: str | None = None,
+    account_id: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    vehicle_id: str | None = None,
+    fuel_type: str | None = None,
+    fuel_station: str | None = None,
+    driver: str | None = None,
+    limit: int = 5000,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_FUEL_EXPORT])),
+):
+    try:
+        data = await AccountsService.fuel_report_pdf(
+            _tenant(ctx),
+            _fuel_report_filters(branch, head_id, account_id, date_from, date_to, limit, vehicle_id, fuel_type, fuel_station, driver),
+            ctx.name,
+        )
+    except AccountsError as exc:
+        _fail(exc)
+    return Response(
+        content=data,
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'inline; filename="Fuel_Report.pdf"'},
+    )
+
+
+# ── Fuel masters (types / stations / categories) ────────────────────────────
+@router.get("/fuel-masters")
+async def fuel_masters(
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_FUEL_VIEW])),
+):
+    return await AccountsService.fuel_masters(_tenant(ctx))
+
+
+@router.post("/fuel-masters", status_code=201)
+async def create_fuel_master(
+    body: dict,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_FUEL_MANAGE])),
+):
+    try:
+        return await AccountsService.create_fuel_master(_tenant(ctx), ctx.user_id, body)
+    except AccountsError as exc:
+        _fail(exc)
+
+
+@router.put("/fuel-masters/{master_id}")
+async def update_fuel_master(
+    master_id: str,
+    body: dict,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_FUEL_MANAGE])),
+):
+    try:
+        return await AccountsService.update_fuel_master(_tenant(ctx), ctx.user_id, master_id, body)
+    except AccountsError as exc:
+        _fail(exc)
+
+
+@router.post("/fuel-masters/{master_id}/toggle")
+async def toggle_fuel_master(
+    master_id: str,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_FUEL_MANAGE])),
+):
+    try:
+        return await AccountsService.toggle_fuel_master(_tenant(ctx), ctx.user_id, master_id)
+    except AccountsError as exc:
+        _fail(exc)
+
+
+@router.delete("/fuel-masters/{master_id}")
+async def delete_fuel_master(
+    master_id: str,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_FUEL_MANAGE])),
+):
+    try:
+        return await AccountsService.delete_fuel_master(_tenant(ctx), ctx.user_id, master_id)
+    except AccountsError as exc:
+        _fail(exc)
+
+
 @router.get("/fuel-entry/list")
 async def list_fuel_entry_vouchers(
     search: str | None = None,
@@ -943,12 +1376,299 @@ async def export_fuel_entries(
     )
 
 
+def _cheque_filters(
+    as_on: str | None,
+    firm_id: str | None,
+    cheque_status: str | None,
+    search: str | None,
+    sort_by: str | None,
+    sort_dir: str | None,
+    page: int = 1,
+    page_size: int = 25,
+) -> dict:
+    return {
+        "as_on": as_on,
+        "firm_id": firm_id,
+        "status": cheque_status,
+        "search": search,
+        "sort_by": sort_by,
+        "sort_dir": sort_dir,
+        "page": page,
+        "page_size": page_size,
+    }
+
+
 @router.get("/cheques")
 async def list_cheques(
     cheque_status: str | None = None,
     ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_CHEQUE_RECONCILE])),
 ):
     return await AccountsService.list_cheques(_tenant(ctx), cheque_status)
+
+
+@router.get("/cheques/firms")
+async def cheque_firms(
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_CHEQUE_VIEW])),
+):
+    return await AccountsService.cheque_firms(_tenant(ctx))
+
+
+@router.get("/cheques/to-be-cleared")
+async def to_be_cleared_cheques(
+    as_on: str | None = None,
+    firm_id: str | None = None,
+    cheque_status: str | None = None,
+    search: str | None = None,
+    sort_by: str | None = None,
+    sort_dir: str | None = None,
+    page: int = 1,
+    page_size: int = 25,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_CHEQUE_VIEW])),
+):
+    try:
+        return await AccountsService.to_be_cleared_cheques(
+            _tenant(ctx),
+            _cheque_filters(as_on, firm_id, cheque_status, search, sort_by, sort_dir, page, page_size),
+        )
+    except AccountsError as exc:
+        _fail(exc)
+
+
+@router.get("/cheques/students")
+async def cheque_students(
+    search: str | None = None,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_CHEQUE_VIEW])),
+):
+    return await AccountsService.cheque_students(_tenant(ctx), search)
+
+
+@router.get("/cheques/clearance-history")
+async def clearance_history(
+    date_from: str | None = None,
+    date_to: str | None = None,
+    firm_id: str | None = None,
+    cheque_id: str | None = None,
+    page: int = 1,
+    page_size: int = 25,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_CHEQUE_VIEW])),
+):
+    return await AccountsService.clearance_history(
+        _tenant(ctx),
+        {
+            "date_from": date_from,
+            "date_to": date_to,
+            "firm_id": firm_id,
+            "cheque_id": cheque_id,
+            "page": page,
+            "page_size": page_size,
+        },
+    )
+
+
+@router.get("/cheques/sent-for-clearance")
+async def sent_for_clearance_cheques(
+    as_on: str | None = None,
+    firm_id: str | None = None,
+    bank_name: str | None = None,
+    cheque_status: str | None = None,
+    search: str | None = None,
+    sort_by: str | None = None,
+    sort_dir: str | None = None,
+    page: int = 1,
+    page_size: int = 25,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_CHEQUE_VIEW])),
+):
+    filters = _cheque_filters(as_on, firm_id, cheque_status, search, sort_by, sort_dir, page, page_size)
+    filters["bank_name"] = bank_name
+    try:
+        return await AccountsService.sent_for_clearance_cheques(_tenant(ctx), filters)
+    except AccountsError as exc:
+        _fail(exc)
+
+
+@router.get("/cheques/return-reasons")
+async def cheque_return_reasons(
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_CHEQUE_VIEW])),
+):
+    return await AccountsService.cheque_return_reasons(_tenant(ctx))
+
+
+@router.get("/cheques/receipt/{receipt_id}")
+async def cheque_receipt(
+    receipt_id: str,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_CHEQUE_VIEW])),
+):
+    try:
+        return await AccountsService.cheque_receipt(_tenant(ctx), receipt_id)
+    except AccountsError as exc:
+        _fail(exc)
+
+
+@router.get("/cheques/receipt/{receipt_id}/pdf")
+async def cheque_receipt_pdf(
+    receipt_id: str,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_CHEQUE_VIEW])),
+):
+    try:
+        data = await AccountsService.cheque_receipt_pdf(_tenant(ctx), receipt_id)
+    except AccountsError as exc:
+        _fail(exc)
+    return Response(
+        content=data,
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'inline; filename="Fee_Receipt.pdf"'},
+    )
+
+
+@router.post("/cheques/generate-receipt")
+async def generate_cheque_receipt(
+    body: dict,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_CHEQUE_CLEAR])),
+):
+    try:
+        return await AccountsService.generate_cheque_receipts(
+            _tenant(ctx),
+            ctx.user_id,
+            body.get("cheque_ids"),
+            body.get("cleared_on"),
+            body.get("remarks"),
+        )
+    except AccountsError as exc:
+        _fail(exc)
+
+
+@router.post("/cheques/returned")
+async def return_cheques(
+    body: dict,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_CHEQUE_CLEAR])),
+):
+    try:
+        return await AccountsService.return_cheques(
+            _tenant(ctx),
+            ctx.user_id,
+            body.get("cheque_ids"),
+            body.get("returned_on"),
+            body.get("return_reason"),
+            body.get("remarks"),
+        )
+    except AccountsError as exc:
+        _fail(exc)
+
+
+@router.get("/cheques/export")
+async def export_cheques(
+    format: str = "excel",
+    scope: str = "pending",
+    as_on: str | None = None,
+    firm_id: str | None = None,
+    bank_name: str | None = None,
+    cheque_status: str | None = None,
+    search: str | None = None,
+    sort_by: str | None = None,
+    sort_dir: str | None = None,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_CHEQUE_EXPORT])),
+):
+    try:
+        data = await AccountsService.export_cheques(
+            _tenant(ctx),
+            {**_cheque_filters(as_on, firm_id, cheque_status, search, sort_by, sort_dir), "bank_name": bank_name},
+            format,
+            scope,
+        )
+    except AccountsError as exc:
+        _fail(exc)
+    if format == "excel":
+        media_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        filename = "Sent_For_Clearance_Cheques.xlsx" if scope == "sent" else "To_Be_Cleared_Cheques.xlsx"
+    else:
+        media_type = "application/pdf"
+        filename = "Sent_For_Clearance_Cheques.pdf" if scope == "sent" else "To_Be_Cleared_Cheques.pdf"
+    return Response(
+        content=data,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/cheques/print")
+async def print_cheques(
+    scope: str = "pending",
+    as_on: str | None = None,
+    firm_id: str | None = None,
+    bank_name: str | None = None,
+    cheque_status: str | None = None,
+    search: str | None = None,
+    sort_by: str | None = None,
+    sort_dir: str | None = None,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_CHEQUE_VIEW])),
+):
+    try:
+        data = await AccountsService.export_cheques(
+            _tenant(ctx),
+            {**_cheque_filters(as_on, firm_id, cheque_status, search, sort_by, sort_dir), "bank_name": bank_name},
+            "pdf",
+            scope,
+        )
+    except AccountsError as exc:
+        _fail(exc)
+    return Response(
+        content=data,
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'inline; filename="Cheque_Report.pdf"'},
+    )
+
+
+@router.post("/cheques/receive", status_code=201)
+async def receive_cheque(
+    body: dict,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_CHEQUE_SUBMIT])),
+):
+    try:
+        return await AccountsService.receive_cheque(_tenant(ctx), ctx.user_id, body)
+    except AccountsError as exc:
+        _fail(exc)
+
+
+@router.post("/cheques/send-for-clearance")
+async def send_cheques_for_clearance(
+    body: dict,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_CHEQUE_SUBMIT])),
+):
+    try:
+        return await AccountsService.send_cheques_for_clearance(
+            _tenant(ctx),
+            ctx.user_id,
+            body.get("cheque_ids"),
+            body.get("sent_on"),
+            body.get("remarks"),
+        )
+    except AccountsError as exc:
+        _fail(exc)
+
+
+@router.get("/cheques/{cheque_id}")
+async def cheque_detail(
+    cheque_id: str,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_CHEQUE_VIEW])),
+):
+    try:
+        return await AccountsService.cheque_detail(_tenant(ctx), cheque_id)
+    except AccountsError as exc:
+        _fail(exc)
+
+
+@router.post("/cheques/{cheque_id}/update-status")
+async def update_cheque_status(
+    cheque_id: str,
+    body: dict,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_CHEQUE_RECONCILE])),
+):
+    try:
+        return await AccountsService.transition_cheque(
+            _tenant(ctx), ctx.user_id, cheque_id, body.get("status"), body
+        )
+    except AccountsError as exc:
+        _fail(exc)
 
 
 @router.post("/cheques", status_code=201)

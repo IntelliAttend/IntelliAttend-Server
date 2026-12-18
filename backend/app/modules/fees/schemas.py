@@ -1,5 +1,7 @@
 """Fees API schemas."""
 
+from datetime import date
+
 from pydantic import BaseModel, Field
 
 
@@ -48,6 +50,12 @@ class FeeCollectRequest(BaseModel):
     received_from: str | None = Field(None, max_length=150)
     period_label: str | None = Field(None, max_length=40)
     remarks: str | None = None
+    campus_id: str | None = Field(None, max_length=20)
+    # ── structured cheque intake (mode="cheque") ────────────────────
+    cheque_no: str | None = Field(None, max_length=60)
+    bank_name: str | None = Field(None, max_length=150)
+    cheque_date: date | None = None
+    firm_id: str | None = Field(None, max_length=40)
 
 
 class FeeAdjustRequest(BaseModel):

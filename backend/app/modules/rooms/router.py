@@ -9,6 +9,16 @@ from app.modules.rooms.service import RoomService
 router = APIRouter(prefix="/v2/admin/rooms", tags=["Admin: Rooms"])
 
 
+def _tenant_id(ctx: AuthContext) -> str:
+    """Trusted tenant from the authenticated context (never client-supplied)."""
+    if not ctx.institution_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"error_code": "TENANT_REQUIRED", "message": "No tenant context for this principal."},
+        )
+    return ctx.institution_id
+
+
 @router.get("")
 async def list_rooms(
     request: Request,
@@ -38,7 +48,7 @@ async def create_room(
     ctx: AuthContext = Depends(authorize()),
 ):
     try:
-        result = await RoomService.create_room(body.model_dump())
+        result = await RoomService.create_room(body.model_dump(), institution_id=_tenant_id(ctx))
         return {"success": True, "room": result}
     except ValueError as e:
         if str(e) == "ROOM_EXISTS":

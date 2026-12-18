@@ -75,6 +75,7 @@ class UpdateProfileRequest(BaseModel):
     country: str | None = Field(default=None, max_length=60)
     contact_email: str | None = Field(default=None, max_length=255)
     contact_phone: str | None = Field(default=None, max_length=40)
+    logo_url: str | None = Field(default=None, max_length=500)
     fiscal_year_start_month: int | None = Field(default=None, ge=1, le=12)
     progression_rule: str | None = Field(
         default=None, pattern=r"^(annual_grade|credit_based)$"

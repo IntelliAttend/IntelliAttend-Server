@@ -576,6 +576,9 @@ from app.api.v1.permissions import router as permissions_router
 from app.modules.access.router import router as access_router
 from app.modules.academics.router import router as academics_router
 from app.modules.accounts.router import router as accounts_router
+from app.modules.stores.router import router as stores_router
+from app.modules.student_expenses.router import portal_users_router as student_expenses_portal_users_router
+from app.modules.student_expenses.router import router as student_expenses_router
 from app.modules.admin_reports.authority_documents_router import (
     router as authority_documents_router,
 )
@@ -767,6 +770,10 @@ from app.core.rbac.permissions import Permission
 
 class _WSTicketBody(BaseModel):
     session_id: str | None = None
+    # "web" (role-preserving, for AdminPanel/faculty apps) or "board".
+    # Omitted: defaults to "board" for board/dispatch principals (legacy
+    # Flutter flow) and "web" for everyone else.
+    purpose: str | None = None
 
 
 @app.post("/api/v1/websocket/ticket")
@@ -783,27 +790,33 @@ async def create_ws_ticket_global(
     (notifications stayed "queued for delivery upon reconnect").
     """
     from app.core.constants import UserRole
-
-    if ctx.role != UserRole.BOARD and Permission.SMARTBOARD_DISPATCH not in ctx.permissions:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not authorized to request a board WebSocket ticket",
-        )
-    from uuid import uuid4
-
-    from app.core.redis import redis_client as ticket_redis
+    from app.core.websocket_tickets import (
+        PURPOSE_BOARD,
+        PURPOSE_WEB,
+        TicketError,
+        build_ticket,
+        can_request_purpose,
+        encode_ticket,
+    )
 
     session_id = body.session_id if body else ""
-
-    ticket = uuid4().hex[:16]
-    ticket_data = json.dumps(
-        {
-            "user_id": ctx.user_id,
-            "board_id": ctx.user_id,
-            "role": "board",
-            "session_id": session_id,
-        }
+    requested_purpose = (body.purpose if body else None) or (
+        PURPOSE_BOARD
+        if (ctx.role == UserRole.BOARD or Permission.SMARTBOARD_DISPATCH in ctx.permissions)
+        else PURPOSE_WEB
     )
+    if not can_request_purpose(ctx, requested_purpose):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Not authorized to request a {requested_purpose} WebSocket ticket",
+        )
+    try:
+        ticket, ticket_payload = build_ticket(ctx, requested_purpose, session_id)
+    except TicketError as exc:
+        raise HTTPException(status_code=400, detail={"error_code": exc.code}) from exc
+    ticket_data = encode_ticket(ticket_payload)
+
+    from app.core.redis import redis_client as ticket_redis
 
     try:
         if ticket_redis:
@@ -828,7 +841,15 @@ async def create_ws_ticket_global(
         )
 
     ws_url = f"{settings.WS_BASE_URL}/ws?ticket={ticket}"
-    return {"ticket": ticket, "url": ws_url, "expires_in": 120}
+    # Ticket VALUES are returned only to the authenticated minter over the
+    # Bearer-authenticated HTTPS call — never logged (see websocket_tickets).
+    return {
+        "ticket": ticket,
+        "url": ws_url,
+        "expires_in": 120,
+        "purpose": ticket_payload["purpose"],
+        "role": ticket_payload["role"],
+    }
 
 
 # ── Faculty Mobile: Start Existing Session (PREPARING→IGNITING transition) ──
@@ -987,6 +1008,8 @@ _G_EXAMS = [
 _G_HOSTEL = [Depends(_gated_route(_Module.HOSTEL_SEATS))]
 _G_KITCHEN = [Depends(_gated_route(_Module.KITCHEN_INVENTORY))]
 _G_ACCOUNTS = [Depends(_gated_route(_Module.ACCOUNTS))]
+_G_STORES = [Depends(_gated_route(_Module.STORES))]
+_G_STUDENT_EXPENSES = [Depends(_gated_route(_Module.STUDENT_EXPENSES))]
 
 # App-surface gates: a tenant can switch a whole app or one function off.
 _G_STUDENT_APP = [Depends(_gated_client("student_mobile"))]
@@ -1148,6 +1171,16 @@ app.include_router(kitchen_router, tags=["Hostel: Kitchen"], dependencies=_G_KIT
 
 # Accounts management — /api/v1/accounts/* (module-gated)
 app.include_router(accounts_router, tags=["Accounts"], dependencies=_G_ACCOUNTS)
+
+# Stores management — /api/v1/stores/* (module-gated)
+app.include_router(stores_router, tags=["Stores"], dependencies=_G_STORES)
+
+# Student expenses — /api/v1/student-expenses/* (module-gated)
+app.include_router(student_expenses_router, tags=["Student Expenses"], dependencies=_G_STUDENT_EXPENSES)
+
+# Portal user provisioning (role-checked in handlers; no tenant module gate)
+app.include_router(student_expenses_portal_users_router, tags=["Student Expenses Portal Users"])
+
 
 # Me (tenant projections) — /api/v1/me/* (class: TENANT)
 app.include_router(me_router, tags=["Me"])

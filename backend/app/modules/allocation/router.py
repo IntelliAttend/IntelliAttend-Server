@@ -11,6 +11,28 @@ from app.modules.allocation.service import AllocationService
 router = APIRouter(prefix="/v2/admin/allocations", tags=["Admin: Allocations"])
 
 
+def _tenant_id(ctx: AuthContext) -> str:
+    """Trusted tenant from the authenticated context — never from the client.
+
+    Platform principals have no tenant; tenant-scoped operations deny them
+    rather than guessing a scope.
+    """
+    if not ctx.institution_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"error_code": "TENANT_REQUIRED", "message": "No tenant context for this principal."},
+        )
+    return ctx.institution_id
+
+
+def _reject_forged_institution(body_institution_id: str | None, tenant_id: str) -> None:
+    if body_institution_id is not None and body_institution_id != tenant_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"error_code": "TENANT_MISMATCH", "message": "institution_id does not match the authenticated tenant."},
+        )
+
+
 @router.get("")
 async def list_allocations(
     institution_id: str | None = Query(None),
@@ -24,8 +46,10 @@ async def list_allocations(
     offset: int = Query(0, ge=0),
     ctx: AuthContext = Depends(authorize()),
 ):
+    # Tenant is ALWAYS the authenticated context. The legacy institution_id
+    # query param is accepted for compatibility but never widens scope.
     return await AllocationService.list_allocations(
-        institution_id=institution_id,
+        institution_id=_tenant_id(ctx),
         faculty_id=faculty_id,
         course_code=course_code,
         section_id=section_id,
@@ -53,8 +77,12 @@ async def create_allocation(
     body: AllocationCreate,
     ctx: AuthContext = Depends(authorize()),
 ):
+    tenant_id = _tenant_id(ctx)
+    _reject_forged_institution(body.institution_id, tenant_id)
+    data = body.model_dump()
+    data["institution_id"] = tenant_id
     try:
-        result = await AllocationService.create_allocation(body.model_dump())
+        result = await AllocationService.create_allocation(data, institution_id=tenant_id)
         return {"success": True, "allocation": result}
     except ValueError as e:
         code = str(e)
@@ -67,7 +95,11 @@ async def bulk_create_allocations(
     body: AllocationBulkCreate,
     ctx: AuthContext = Depends(authorize()),
 ):
-    created = await AllocationService.bulk_create_allocations(body.model_dump())
+    tenant_id = _tenant_id(ctx)
+    _reject_forged_institution(body.institution_id, tenant_id)
+    data = body.model_dump()
+    data["institution_id"] = tenant_id
+    created = await AllocationService.bulk_create_allocations(data, institution_id=tenant_id)
     return {"success": True, "count": len(created), "allocations": created}
 
 

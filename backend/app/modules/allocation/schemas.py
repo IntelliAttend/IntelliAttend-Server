@@ -4,7 +4,10 @@ from pydantic import BaseModel, Field
 
 
 class AllocationCreate(BaseModel):
-    institution_id: str
+    # Optional and IGNORED when it disagrees with the authenticated tenant
+    # context (the router rejects mismatches; the tenant is always derived
+    # server-side from ctx — never trusted from the client).
+    institution_id: str | None = None
     faculty_id: str
     course_code: str
     section_id: str
@@ -15,7 +18,7 @@ class AllocationCreate(BaseModel):
 
 
 class AllocationBulkCreate(BaseModel):
-    institution_id: str
+    institution_id: str | None = None  # see AllocationCreate — server-derived
     faculty_id: str
     course_code: str
     section_ids: list[str]

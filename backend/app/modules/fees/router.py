@@ -132,20 +132,59 @@ async def collect(
     body: FeeCollectRequest,
     ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_COLLECT])),
 ):
+    collect_args = dict(
+        student_id=body.student_id,
+        amount=body.amount,
+        mode=body.mode,
+        head_id=body.head_id,
+        agreement_id=body.agreement_id,
+        reference=body.reference,
+        received_from=body.received_from,
+        received_by=ctx.user_id,
+        period_label=body.period_label,
+        remarks=body.remarks,
+        campus_id=body.campus_id,
+    )
     try:
-        return await FeeService.collect(
-            student_id=body.student_id,
-            amount=body.amount,
-            mode=body.mode,
-            head_id=body.head_id,
-            agreement_id=body.agreement_id,
-            reference=body.reference,
-            received_from=body.received_from,
-            received_by=ctx.user_id,
-            period_label=body.period_label,
-            remarks=body.remarks,
-            campus_id=body.campus_id,
-        )
+        # A cheque-mode receipt with structured cheque details also registers the
+        # cheque for clearance in the SAME transaction: either both land or neither.
+        if body.mode == "cheque" and body.cheque_no:
+            if not ctx.institution_id:
+                raise HTTPException(status_code=403, detail="TENANT_REQUIRED")
+            from app.modules.accounts.service import AccountsError, AccountsService
+
+            factory = get_session_factory()
+            async with factory() as session:
+                try:
+                    receipt = await FeeService.collect(session=session, **collect_args)
+                    await AccountsService.receive_cheque(
+                        ctx.institution_id,
+                        ctx.user_id,
+                        {
+                            "cheque_no": body.cheque_no,
+                            "bank_name": body.bank_name,
+                            "cheque_date": body.cheque_date.isoformat() if body.cheque_date else None,
+                            "amount": body.amount,
+                            "student_id": body.student_id,
+                            "firm_id": body.firm_id,
+                            "fee_receipt_id": receipt["id"],
+                            "party_name": body.received_from,
+                            "narration": body.remarks
+                            or f"Fee cheque received against receipt {receipt['number']}",
+                        },
+                        session=session,
+                    )
+                    await session.commit()
+                except AccountsError as exc:
+                    await session.rollback()
+                    raise HTTPException(
+                        status_code=400, detail=str(exc).replace("_", " ")
+                    ) from exc
+                except Exception:
+                    await session.rollback()
+                    raise
+            return receipt
+        return await FeeService.collect(**collect_args)
     except FeeError as exc:
         raise _fail(exc) from exc
 

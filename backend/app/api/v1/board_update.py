@@ -14,6 +14,30 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
+async def _read_firmware_capped(file: UploadFile) -> bytes:
+    """Read an upload with a hard size cap (QE-012) — abort past the cap
+    instead of buffering an unbounded body into memory."""
+    from app.services.board.board_update_service import MAX_FIRMWARE_BYTES
+
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await file.read(1024 * 1024)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > MAX_FIRMWARE_BYTES:
+            raise HTTPException(status_code=413, detail="FIRMWARE_TOO_LARGE")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _firmware_http_error(exc: ValueError) -> HTTPException:
+    code = str(exc)
+    status_code = 413 if code == "FIRMWARE_TOO_LARGE" else 400
+    return HTTPException(status_code=status_code, detail={"error_code": code})
+
+
 @router.get("/check-update", response_model=UpdateManifestResponse)
 async def check_update():
     """SmartBoard checks for available updates. Unauthenticated (boards call without token)."""
@@ -64,18 +88,22 @@ async def upload_update(
         -F "rollout_percentage=100" \\
         -F "file=@IntelliAttendSmartBoard-5.5.0.12-Setup.exe"
     """
-    content = await file.read()
+    content = await _read_firmware_capped(file)
     sha256 = hashlib.sha256(content).hexdigest()
 
-    await BoardUpdateService.upload_update(
-        version=version,
-        installer_content=content,
-        sha256=sha256,
-        release_notes=release_notes,
-        flutter_version=flutter_version,
-        force=force,
-        rollout_percentage=rollout_percentage,
-    )
+    try:
+        await BoardUpdateService.upload_update(
+            version=version,
+            installer_content=content,
+            sha256=sha256,
+            release_notes=release_notes,
+            flutter_version=flutter_version,
+            force=force,
+            rollout_percentage=rollout_percentage,
+            filename=file.filename,
+        )
+    except ValueError as exc:
+        raise _firmware_http_error(exc) from exc
 
     logger.info(
         "Update v%s uploaded by admin %s (sha256=%s, rollout=%d%%)",
@@ -122,7 +150,7 @@ async def ci_upload_update(
         raise HTTPException(status_code=401, detail="Invalid deploy key")
 
     try:
-        content = await file.read()
+        content = await _read_firmware_capped(file)
         sha256 = hashlib.sha256(content).hexdigest()
 
         await BoardUpdateService.upload_update(
@@ -134,7 +162,12 @@ async def ci_upload_update(
             flutter_version=flutter_version,
             force=force,
             rollout_percentage=rollout_percentage,
+            filename=file.filename,
         )
+    except HTTPException:
+        raise
+    except ValueError as e:
+        raise _firmware_http_error(e) from e
     except ConnectionError as e:
         logger.error("CI upload failed — connection error: %s", e)
         raise HTTPException(status_code=503, detail=f"Database connection error: {e}")

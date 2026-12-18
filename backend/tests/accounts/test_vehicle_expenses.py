@@ -346,7 +346,6 @@ async def test_vehicle_expense_edit_cancel_and_dashboard(monkeypatch):
         ({"vehicle_expense": {"vehicle_id": "missing", "category": "FUEL"}}, "VEHICLE_NOT_FOUND"),
         ({"vehicle_expense": {"vehicle_id": "veh", "category": "UNKNOWN"}}, "INVALID_VEHICLE_CATEGORY"),
         ({"account_id": "asset-other", "head_id": "asset"}, "INVALID_EXPENSE_ACCOUNT"),
-        ({"voucher_date": "2010-01-01"}, "DATE_OUTSIDE_ALLOWED_PERIOD"),
         ({"amount": "-10"}, "INVALID_AMOUNT"),
     ],
 )

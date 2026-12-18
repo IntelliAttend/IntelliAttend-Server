@@ -11,6 +11,30 @@ from app.models.department import Room
 logger = logging.getLogger(__name__)
 
 
+def _trusted_tenant_id(explicit: str | None, data: dict) -> str:
+    """Tenant for a write, from trusted server context only (see allocation)."""
+    trusted = explicit
+    if not trusted:
+        from app.core.tenancy.context import get_tenant_context
+
+        ctx = get_tenant_context()
+        trusted = ctx.tenant_id if ctx and ctx.tenant_id else None
+    if not trusted:
+        raise ValueError("TENANT_REQUIRED")
+    claimed = data.get("institution_id")
+    if claimed is not None and claimed != trusted:
+        raise ValueError("TENANT_MISMATCH")
+    return trusted
+
+
+async def _require_tenant_department(session, department_id: str) -> None:
+    from app.models.department import Department
+
+    stmt = scope_select(select(Department), Department).where(Department.id == department_id)
+    if (await session.execute(stmt)).scalar_one_or_none() is None:
+        raise ValueError("DEPARTMENT_NOT_FOUND")
+
+
 def _generate_room_id(building: str, room_number: str) -> str:
     prefix = "".join(c for c in building if c.isalnum())[:3].upper()
     suffix = "".join(c for c in room_number if c.isalnum())[:6].upper()
@@ -56,11 +80,14 @@ class RoomService:
             ]
 
     @staticmethod
-    async def create_room(data: dict) -> dict:
+    async def create_room(data: dict, institution_id: str | None = None) -> dict:
         from app.models.board_profile import BoardProfile
 
+        trusted_tenant = _trusted_tenant_id(institution_id, data)
         factory = get_session_factory()
         async with factory() as session:
+            if data.get("department_id"):
+                await _require_tenant_department(session, data["department_id"])
             existing = await session.execute(
                 scope_select(select(Room), Room).where(
                     Room.room_number == data["room_number"],
@@ -74,7 +101,7 @@ class RoomService:
             now = datetime.now(UTC)
             room = Room(
                 id=room_id,
-                institution_id=data.get("institution_id"),
+                institution_id=trusted_tenant,
                 department_id=data.get("department_id"),
                 room_number=data["room_number"],
                 building=data["building"],
@@ -108,6 +135,11 @@ class RoomService:
             room = result.scalar_one_or_none()
             if not room:
                 raise ValueError("ROOM_NOT_FOUND")
+
+            if data.get("institution_id") not in (None, room.institution_id):
+                raise ValueError("TENANT_MISMATCH")
+            if data.get("department_id"):
+                await _require_tenant_department(session, data["department_id"])
 
             for key, value in data.items():
                 if value is not None and hasattr(room, key):

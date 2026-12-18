@@ -23,8 +23,20 @@ async def create_department(
     body: CreateDepartmentRequest,
     ctx: AuthContext = Depends(authorize()),
 ):
+    if not ctx.institution_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"error_code": "TENANT_REQUIRED", "message": "No tenant context for this principal."},
+        )
+    if body.institution_id is not None and body.institution_id != ctx.institution_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"error_code": "TENANT_MISMATCH", "message": "institution_id does not match the authenticated tenant."},
+        )
     try:
-        result = await DepartmentService.create_department(body.model_dump())
+        result = await DepartmentService.create_department(
+            body.model_dump(), institution_id=ctx.institution_id
+        )
         return {"success": True, "department": result}
     except ValueError as e:
         if str(e) == "DEPARTMENT_EXISTS":

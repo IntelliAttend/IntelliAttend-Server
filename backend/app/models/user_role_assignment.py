@@ -58,7 +58,10 @@ class UserRoleAssignment(Base):
         Index("ix_user_role_assignments_location", "stock_location_id"),
         CheckConstraint(
             "persona IN ('principal', 'admin', 'hod', 'faculty', 'student', 'registrar', "
-            "'accounts', 'exam_cell', 'watchman', 'store_keeper', 'warden')",
+            "'accounts', 'exam_cell', 'watchman', 'store_keeper', 'warden', "
+            "'accounts_admin', 'accounts_accountant', 'accounts_manager', "
+            "'accounts_auditor', 'accounts_read_only', 'hostel_admin', "
+            "'kitchen_manager', 'viewer', 'student_expenses_admin')",
             name="ck_user_role_assignments_persona",
         ),
         CheckConstraint(

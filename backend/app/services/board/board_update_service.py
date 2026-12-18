@@ -1,7 +1,9 @@
 import json
 import logging
 import os
-import shutil
+import re
+import struct
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -18,6 +20,53 @@ logger = logging.getLogger(__name__)
 UPDATE_DIR = Path("updates")
 STATIC_SMARTBOARD_DIR = Path(os.environ.get("SMARTBOARD_STATIC_DIR", "/app/static/smartboard"))
 LATEST_JSON = UPDATE_DIR / "latest.json"
+
+# QE-012 firmware upload controls. The 50 MiB cap mirrors the global
+# Content-Length middleware; type validation is by content (PE signature),
+# never by client-supplied filename/MIME alone.
+MAX_FIRMWARE_BYTES = 50 * 1024 * 1024
+_VERSION_RE = re.compile(r"^\d+(\.\d+){1,3}(\+\d+)?$")
+_INSTALLER_NAME_RE = re.compile(r"^IntelliAttendSmartBoard-[A-Za-z0-9._+-]+-Setup\.exe$")
+
+
+def validate_version_token(version: str) -> str:
+    """Return the version if it is a safe token, else raise ValueError."""
+    if not version or len(version) > 32 or not _VERSION_RE.match(version) or ".." in version:
+        raise ValueError("INVALID_VERSION")
+    return version
+
+
+def validate_firmware_content(content: bytes, filename: str | None = None) -> None:
+    """Content-level firmware validation (PE/MZ signature, size)."""
+    if filename is not None and not filename.lower().endswith(".exe"):
+        raise ValueError("INVALID_FIRMWARE_TYPE")
+    if not content:
+        raise ValueError("FIRMWARE_EMPTY")
+    if len(content) > MAX_FIRMWARE_BYTES:
+        raise ValueError("FIRMWARE_TOO_LARGE")
+    if len(content) < 64 or content[:2] != b"MZ":
+        raise ValueError("INVALID_FIRMWARE_TYPE")
+    (e_lfanew,) = struct.unpack_from("<I", content, 0x3C)
+    if e_lfanew <= 0 or e_lfanew + 4 > len(content):
+        raise ValueError("INVALID_FIRMWARE_TYPE")
+    if content[e_lfanew : e_lfanew + 4] != b"PE\x00\x00":
+        raise ValueError("INVALID_FIRMWARE_TYPE")
+
+
+def _atomic_write(path: Path, content: bytes) -> None:
+    """Write via a temp file in the same directory + atomic replace."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=".upload-", suffix=".tmp")
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(content)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, path)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
 
 
 def ensure_dirs() -> None:
@@ -93,27 +142,36 @@ class BoardUpdateService:
         force: bool = True,
         rollout_percentage: int = 100,
         flutter_version: str = "",
+        filename: str | None = None,
     ) -> dict:
         """Upload a new update version. Stores installer on disk and manifest in DB.
         `version` is the 4-part dots format (5.5.0.12) used for filenames.
         `flutter_version` is the 3+1-part format (5.5.0+12) used for SmartBoard manifest.
+
+        QE-012: version is validated as a safe token before it touches a
+        filename, content is PE-signature + size validated, and writes are
+        atomic (temp + replace) with cleanup if the manifest write fails.
         """
+        version = validate_version_token(version)
+        validate_firmware_content(installer_content, filename)
+
         UPDATE_DIR.mkdir(exist_ok=True)
 
         installer_filename = f"IntelliAttendSmartBoard-{version}-Setup.exe"
         installer_path = UPDATE_DIR / installer_filename
-        with open(installer_path, "wb") as f:
-            f.write(installer_content)
+        if installer_path.resolve().parent != UPDATE_DIR.resolve():
+            raise ValueError("INVALID_VERSION")
+        _atomic_write(installer_path, installer_content)
 
         # Also copy to static/smartboard/ so the Admin Panel download page
         # always serves the latest version.
+        static_path = STATIC_SMARTBOARD_DIR / installer_filename
         try:
-            STATIC_SMARTBOARD_DIR.mkdir(parents=True, exist_ok=True)
-            static_path = STATIC_SMARTBOARD_DIR / installer_filename
-            shutil.copy2(installer_path, static_path)
+            _atomic_write(static_path, installer_content)
             logger.info("Copied installer to %s", static_path)
         except Exception as e:
             logger.warning("Failed to copy installer to static dir: %s", e)
+            static_path = None  # type: ignore[assignment]
 
         now = datetime.now(UTC)
         # Default to local, never silently to production.
@@ -135,11 +193,19 @@ class BoardUpdateService:
 
         from app.services.board.board_config_service import BoardConfigService
 
-        await BoardConfigService.set_force_update(
-            institution_id=None,
-            board_id=None,
-            update=manifest,
-        )
+        try:
+            await BoardConfigService.set_force_update(
+                institution_id=None,
+                board_id=None,
+                update=manifest,
+            )
+        except BaseException:
+            # Cleanup after failed upload: never leave an orphan installer
+            # that list_versions/download could serve without a manifest.
+            installer_path.unlink(missing_ok=True)
+            if static_path is not None:
+                static_path.unlink(missing_ok=True)
+            raise
 
         if redis_core.redis_client:
             try:
@@ -158,8 +224,18 @@ class BoardUpdateService:
 
     @staticmethod
     async def get_update_file(filename: str) -> Path | None:
-        """Get path to an uploaded installer file."""
-        file_path = UPDATE_DIR / filename
+        """Get path to an uploaded installer file (traversal-safe, QE-012)."""
+        if (
+            not filename
+            or "/" in filename
+            or "\\" in filename
+            or filename in (".", "..")
+            or not _INSTALLER_NAME_RE.match(filename)
+        ):
+            return None
+        file_path = (UPDATE_DIR / filename).resolve()
+        if file_path.parent != UPDATE_DIR.resolve():
+            return None
         if file_path.exists():
             return file_path
         return None

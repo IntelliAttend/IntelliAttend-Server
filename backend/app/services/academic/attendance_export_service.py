@@ -23,6 +23,7 @@ from sqlalchemy import func, or_, select
 from app.core.database import get_session_factory
 from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.models.attendance_session import AttendanceRecord, AttendanceSession
+from app.models.institution import Institution
 from app.models.calendar_day import CalendarDay
 from app.models.department import Section
 from app.models.enrollment import Enrollment
@@ -216,18 +217,22 @@ def _build_sheet(
     students: list[dict],
     working_days: list[date],
     attendance_map: dict[str, dict[str, str]],
+    institution_name: str | None = None,
 ):
     month_groups = group_days_by_month(working_days)
     sorted_months = sorted(month_groups.keys())
 
     start_str = working_days[0].strftime("%d-%m-%Y") if working_days else ""
     end_str = working_days[-1].strftime("%d-%m-%Y") if working_days else ""
-    title = f"{section_name} OVERALL ATTENDANCE REPORT({start_str} TO {end_str})"
+    prefix = f"{institution_name} — " if institution_name else ""
+    title = f"{prefix}{section_name} OVERALL ATTENDANCE REPORT({start_str} TO {end_str})"
 
     total_cols = 3 + len(working_days) + len(sorted_months) + 2
     ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=total_cols)
-    ws.cell(row=1, column=1, value=title).font = Font(bold=True, size=14)
-    ws.cell(row=1, column=1).alignment = Alignment(horizontal="center")
+    # Branded palette (Ledger reference): navy title on white.
+    ws.cell(row=1, column=1, value=title).font = Font(bold=True, size=14, color="163054")
+    ws.cell(row=1, column=1).alignment = Alignment(horizontal="center", vertical="center")
+    ws.row_dimensions[1].height = 24
 
     headers = ["S.NO", "ROLLNO", "STUDENT NAME"]
     day_col_map = {}
@@ -248,13 +253,14 @@ def _build_sheet(
     headers.append("%")
     pct_col = len(headers)
 
-    header_fill = PatternFill(start_color="4472C4", end_color="4472C4", fill_type="solid")
-    header_font = Font(bold=True, color="FFFFFF", size=10)
+    # Branded palette (Ledger reference): light-blue header, navy text.
+    header_fill = PatternFill(start_color="D9E8F5", end_color="D9E8F5", fill_type="solid")
+    header_font = Font(bold=True, color="163054", size=10)
     thin = Border(
-        left=Side(style="thin"),
-        right=Side(style="thin"),
-        top=Side(style="thin"),
-        bottom=Side(style="thin"),
+        left=Side(style="thin", color="D9E1EA"),
+        right=Side(style="thin", color="D9E1EA"),
+        top=Side(style="thin", color="D9E1EA"),
+        bottom=Side(style="thin", color="D9E1EA"),
     )
 
     for ci, h in enumerate(headers, 1):
@@ -325,6 +331,19 @@ def _build_sheet(
     for ci in range(4, pct_col + 1):
         ws.column_dimensions[get_column_letter(ci)].width = 12
 
+    # Footer: lime brand rule + powered-by (matches the shared Excel pattern;
+    # the wide date matrix keeps its existing row layout above).
+    footer_rule = len(students) + 4
+    for ci in range(1, total_cols + 1):
+        ws.cell(row=footer_rule, column=ci).border = Border(
+            bottom=Side(style="thick", color="84CC16")
+        )
+    ws.merge_cells(start_row=footer_rule + 1, start_column=1, end_row=footer_rule + 1, end_column=total_cols)
+    powered = ws.cell(row=footer_rule + 1, column=1, value="Powered by IntelliAttend")
+    powered.font = Font(bold=True, italic=True, size=11, color="0F766E")
+    powered.alignment = Alignment(horizontal="right", vertical="center")
+    ws.sheet_view.showGridLines = False
+
 
 async def generate_attendance_excel(
     section_ids: list[str],
@@ -352,7 +371,18 @@ async def generate_attendance_excel(
         _, end_dt = local_date_to_utc_range(end_date + timedelta(days=1))
 
         wb = Workbook()
+        wb.creator = "IntelliAttend"
+        wb.created = datetime.now()
         first = True
+
+        institution_name = None
+        if institution_id:
+            inst_row = await session.get(Institution, institution_id)
+            if inst_row is not None:
+                institution_name = (
+                    getattr(inst_row, "display_name", None)
+                    or getattr(inst_row, "name", None)
+                )
 
         for section_id in section_ids:
             section = guard_fetch_or_none(await session.get(Section, section_id))
@@ -374,7 +404,7 @@ async def generate_attendance_excel(
             else:
                 ws = wb.create_sheet(title=section.name[:31])
 
-            _build_sheet(ws, section.name, students, working_days, attendance_map)
+            _build_sheet(ws, section.name, students, working_days, attendance_map, institution_name)
 
         if first:
             raise ValueError("No valid sections found with students")

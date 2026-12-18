@@ -52,6 +52,8 @@ class Module(StrEnum):
     KITCHEN_INVENTORY = "kitchen_inventory"
     HOSTEL_SEATS = "hostel_seats"
     ACCOUNTS = "accounts"
+    STORES = "stores"
+    STUDENT_EXPENSES = "student_expenses"
 
 
 class Plan(StrEnum):
@@ -195,6 +197,20 @@ CATALOG: dict[Module, ModuleSpec] = {
         ("Admin", "Accounts"),
         ModuleStatus.SHIPPING,
         "Accounts: chart of accounts, vouchers, double-entry ledger, cheques, fuel, vehicle expenses and financial reports.",
+    ),
+    Module.STORES: ModuleSpec(
+        Module.STORES,
+        frozenset({Module.ADMIN_CONSOLE}),
+        ("Admin", "Stores"),
+        ModuleStatus.SHIPPING,
+        "Stores: item and category masters, stock, purchases, sales, returns, branch outward/inward transfers, adjustments and store reports.",
+    ),
+    Module.STUDENT_EXPENSES: ModuleSpec(
+        Module.STUDENT_EXPENSES,
+        frozenset({Module.ADMIN_CONSOLE}),
+        ("Admin", "Student Expenses"),
+        ModuleStatus.SHIPPING,
+        "Student expenses: deposits, cafeteria, hostel and mess charges, paybacks and mess attendance.",
     ),
 }
 

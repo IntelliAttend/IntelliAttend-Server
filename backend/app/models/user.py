@@ -17,7 +17,7 @@ class User(Base):
         String(20), ForeignKey("departments.id", ondelete="SET NULL"), nullable=True
     )
     email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
-    role: Mapped[str] = mapped_column(String(20), nullable=False)
+    role: Mapped[str] = mapped_column(String(40), nullable=False)
     name: Mapped[str] = mapped_column(String(150), nullable=False)
     phone: Mapped[str] = mapped_column(String(20), nullable=True)
     firebase_uid: Mapped[str] = mapped_column(String(128), nullable=True)
@@ -42,7 +42,11 @@ class User(Base):
     __table_args__ = (
         CheckConstraint(
             "role IN ('student', 'faculty', 'admin', 'super_admin', 'hod', 'principal', "
-            "'board', 'watchman', 'institution_admin')",
+            "'board', 'watchman', 'institution_admin', 'warden', 'hostel_admin', "
+            "'kitchen_manager', 'store_keeper', 'accountant', 'viewer', 'registrar', "
+            "'accounts', 'exam_cell', 'dean', 'accounts_admin', 'accounts_accountant', "
+            "'accounts_manager', 'accounts_auditor', 'accounts_read_only', "
+            "'student_expenses_admin')",
             name="ck_users_role",
         ),
         Index("ix_users_institution_role", "institution_id", "role"),

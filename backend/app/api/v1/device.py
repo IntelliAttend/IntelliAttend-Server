@@ -34,7 +34,7 @@ async def _optional_board_auth(
         if not auth_header or not auth_header.startswith("Bearer "):
             return None
         id_token = auth_header[7:]
-        decoded = firebase_auth.verify_id_token(id_token)
+        decoded = firebase_auth.verify_id_token(id_token, check_revoked=True)
         uid = decoded.get("uid")
         email = decoded.get("email")
         if not uid:

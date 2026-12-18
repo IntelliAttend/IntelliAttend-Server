@@ -28,7 +28,20 @@ class DepartmentService:
             ]
 
     @staticmethod
-    async def create_department(data: dict) -> dict:
+    async def create_department(data: dict, institution_id: str | None = None) -> dict:
+        # Trusted tenant only — never the client-supplied value, and never a
+        # hard-coded default institution.
+        trusted = institution_id
+        if not trusted:
+            from app.core.tenancy.context import get_tenant_context
+
+            ctx = get_tenant_context()
+            trusted = ctx.tenant_id if ctx and ctx.tenant_id else None
+        if not trusted:
+            raise ValueError("TENANT_REQUIRED")
+        claimed = data.get("institution_id")
+        if claimed is not None and claimed != trusted:
+            raise ValueError("TENANT_MISMATCH")
         factory = get_session_factory()
         async with factory() as session:
             # Check if exists
@@ -39,7 +52,7 @@ class DepartmentService:
 
             dept = Department(
                 id=data["id"],
-                institution_id=data.get("institution_id", "mrcet"),
+                institution_id=trusted,
                 name=data["name"],
                 code=data["code"],
             )

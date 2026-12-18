@@ -179,7 +179,34 @@ class Permission(str, Enum):
     ACCOUNTS_FUEL_PRINT = "accounts:fuel:print"
     ACCOUNTS_FUEL_EXPORT = "accounts:fuel:export"
     ACCOUNTS_CHEQUE_RECONCILE = "accounts:cheque:reconcile"
+    ACCOUNTS_CHEQUE_VIEW = "accounts:cheque:view"
+    ACCOUNTS_CHEQUE_SUBMIT = "accounts:cheque:submit"
+    ACCOUNTS_CHEQUE_EXPORT = "accounts:cheque:export"
+    ACCOUNTS_CHEQUE_CLEAR = "accounts:cheque:clear"
+
+    # ── Stores Management ───────────────────────────────────────────
+    STORES_VIEW = "stores:view"
+    STORES_ITEM_MANAGE = "stores:item:manage"
+    STORES_PURCHASE_MANAGE = "stores:purchase:manage"
+    STORES_PURCHASE_APPROVE = "stores:purchase:approve"
+    STORES_SALE_MANAGE = "stores:sale:manage"
+    STORES_OUTWARD_MANAGE = "stores:outward:manage"
+    STORES_INWARD_MANAGE = "stores:inward:manage"
+    STORES_STOCK_MANAGE = "stores:stock:manage"
+    STORES_REPORT_VIEW = "stores:report:view"
+    STORES_REPORT_EXPORT = "stores:report:export"
+
+    # ── Student Expenses ────────────────────────────────────────────
+    STUDENT_EXPENSES_VIEW = "student-expenses:view"
+    STUDENT_EXPENSES_MANAGE = "student-expenses:manage"
+    STUDENT_EXPENSES_DEPOSIT = "student-expenses:deposit"
+    STUDENT_EXPENSES_PAYBACK_APPROVE = "student-expenses:payback:approve"
+    STUDENT_EXPENSES_ATTENDANCE = "student-expenses:attendance"
+    STUDENT_EXPENSES_REPORT_VIEW = "student-expenses:report:view"
+    STUDENT_EXPENSES_REPORT_EXPORT = "student-expenses:report:export"
     ACCOUNTS_REPORT_VIEW = "accounts:report:view"
+
+    # ── Stores Management ───────────────────────────────────────────
     ACCOUNTS_REPORT_EXPORT = "accounts:report:export"
     ACCOUNTS_SETTINGS_MANAGE = "accounts:settings:manage"
     ACCOUNTS_AUDIT_VIEW = "accounts:audit:view"
@@ -356,6 +383,27 @@ PERMISSION_MODULE: dict[Permission, str] = {
     Permission.ACCOUNTS_FUEL_PRINT: "accounts",
     Permission.ACCOUNTS_FUEL_EXPORT: "accounts",
     Permission.ACCOUNTS_CHEQUE_RECONCILE: "accounts",
+    Permission.ACCOUNTS_CHEQUE_VIEW: "accounts",
+    Permission.ACCOUNTS_CHEQUE_SUBMIT: "accounts",
+    Permission.ACCOUNTS_CHEQUE_EXPORT: "accounts",
+    Permission.ACCOUNTS_CHEQUE_CLEAR: "accounts",
+    Permission.STORES_VIEW: "stores",
+    Permission.STORES_ITEM_MANAGE: "stores",
+    Permission.STORES_PURCHASE_MANAGE: "stores",
+    Permission.STORES_PURCHASE_APPROVE: "stores",
+    Permission.STORES_SALE_MANAGE: "stores",
+    Permission.STORES_OUTWARD_MANAGE: "stores",
+    Permission.STORES_INWARD_MANAGE: "stores",
+    Permission.STORES_STOCK_MANAGE: "stores",
+    Permission.STORES_REPORT_VIEW: "stores",
+    Permission.STORES_REPORT_EXPORT: "stores",
+    Permission.STUDENT_EXPENSES_VIEW: "student_expenses",
+    Permission.STUDENT_EXPENSES_MANAGE: "student_expenses",
+    Permission.STUDENT_EXPENSES_DEPOSIT: "student_expenses",
+    Permission.STUDENT_EXPENSES_PAYBACK_APPROVE: "student_expenses",
+    Permission.STUDENT_EXPENSES_ATTENDANCE: "student_expenses",
+    Permission.STUDENT_EXPENSES_REPORT_VIEW: "student_expenses",
+    Permission.STUDENT_EXPENSES_REPORT_EXPORT: "student_expenses",
     Permission.ACCOUNTS_REPORT_VIEW: "accounts",
     Permission.ACCOUNTS_REPORT_EXPORT: "accounts",
     Permission.ACCOUNTS_SETTINGS_MANAGE: "accounts",

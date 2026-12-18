@@ -43,6 +43,7 @@ class Institution(Base):
         String(60), nullable=False, default="IN", server_default="IN"
     )
     contact_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    logo_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     contact_phone: Mapped[str | None] = mapped_column(String(40), nullable=True)
     fiscal_year_start_month: Mapped[int] = mapped_column(
         Integer, nullable=False, default=7, server_default="7"

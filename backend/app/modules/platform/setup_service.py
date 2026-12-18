@@ -219,7 +219,7 @@ async def publish(
         for key in (
             "name", "legal_name", "display_name", "institution_type", "timezone",
             "affiliation_board", "affiliation_code", "address_line1", "address_line2",
-            "city", "state", "postal_code", "country", "contact_email", "contact_phone",
+            "city", "state", "postal_code", "country", "contact_email", "contact_phone", "logo_url",
             "progression_rule", "fiscal_year_start_month",
         ):
             if key in identity and identity[key] not in (None, ""):

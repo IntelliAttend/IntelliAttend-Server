@@ -683,12 +683,44 @@ async def _build_auth_context(user: Any, decoded: dict) -> AuthContext:
     return ctx
 
 
+# Revocation policy (QE-002 adjunct / Finding D):
+#  * Every verification checks Firebase revocation (check_revoked=True) —
+#    previously NO call site did, so Firebase-revoked tokens stayed valid
+#    until expiry (the DB `permission_revoked_at` stamp in authorize()
+#    still applies instantly on top of this for tenant users).
+#  * The revocation network call is cached POSITIVELY for at most
+#    FIREBASE_REVOCATION_CACHE_SECONDS (default 60, clamp 0..300; 0 =
+#    disable). Cache keys are SHA-256 of the token; revoked/unavailable
+#    outcomes are NEVER cached. Worst-case revocation lag = TTL.
+#  * Unavailable verification fails CLOSED: FirebaseError -> 503 (token
+#    not accepted), never silently allowed.
+_REVOCATION_CACHE: dict[str, float] = {}
+
+
+def _revocation_cache_ttl() -> float:
+    import os
+
+    try:
+        ttl = float(os.environ.get("FIREBASE_REVOCATION_CACHE_SECONDS", "60"))
+    except (TypeError, ValueError):
+        ttl = 60.0
+    return max(0.0, min(ttl, 300.0))
+
+
 async def _verify_firebase_token(token: str) -> dict[str, Any]:
-    """Verify Firebase ID token in a thread pool (SDK is synchronous)."""
+    """Verify Firebase ID token in a thread pool (SDK is synchronous).
+
+    Signature/expiry always verified by the SDK (certs cached there);
+    revocation verified with the bounded positive cache described above.
+    """
+    import hashlib
+    import time
+    from functools import partial
+
     import anyio
 
     try:
-        return await anyio.to_thread.run_sync(firebase_auth.verify_id_token, token)
+        decoded = await anyio.to_thread.run_sync(firebase_auth.verify_id_token, token)
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -709,3 +741,38 @@ async def _verify_firebase_token(token: str) -> dict[str, Any]:
             status_code=status.HTTP_403_FORBIDDEN,
             detail="User account has been disabled",
         )
+    except firebase_auth.FirebaseError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Token verification unavailable",
+        )
+
+    ttl = _revocation_cache_ttl()
+    cache_key = hashlib.sha256(token.encode()).hexdigest()
+    now = time.monotonic()
+    if ttl > 0 and _REVOCATION_CACHE.get(cache_key, 0.0) > now:
+        return decoded
+    try:
+        await anyio.to_thread.run_sync(
+            partial(firebase_auth.verify_id_token, token, check_revoked=True)
+        )
+    except firebase_auth.RevokedIdTokenError:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Firebase token has been revoked",
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=f"Invalid Firebase token: {exc}",
+        )
+    except firebase_auth.FirebaseError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Token verification unavailable",
+        )
+    if ttl > 0:
+        if len(_REVOCATION_CACHE) > 10000:
+            _REVOCATION_CACHE.clear()
+        _REVOCATION_CACHE[cache_key] = now + ttl
+    return decoded

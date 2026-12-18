@@ -7,8 +7,10 @@ the audit trail together — and that editing, cancellation and reports agree.
 
 from datetime import date, timedelta
 from decimal import Decimal
+from io import BytesIO
 
 import pytest
+from openpyxl import load_workbook
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
@@ -345,6 +347,91 @@ async def test_manage_fuel_filters_sorting_and_summary(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_fuel_report_filters_views_and_exports(monkeypatch):
+    _, ids = await _setup(monkeypatch)
+    with tenant_scope(TENANT, role="admin"):
+        first = await AccountsService.create_voucher_entry(
+            TENANT,
+            "actor",
+            _payload(ids, amount="2000.00", idempotency_key="report-1"),
+        )
+        await AccountsService.create_voucher_entry(
+            TENANT,
+            "actor",
+            _payload(
+                ids,
+                amount="1000.00",
+                quantity="10.00",
+                reading="12510.00",
+                payment_mode="BANK_TRANSFER",
+                cash_account_id=ids["bank"]["id"],
+                idempotency_key="report-2",
+                campus_id="CAMPUS-A",
+            ),
+        )
+        cancelled = await AccountsService.create_voucher_entry(
+            TENANT, "actor", _payload(ids, amount="500.00", idempotency_key="report-3")
+        )
+        await AccountsService.cancel_voucher(TENANT, "actor", cancelled["id"], "test")
+
+        report = await AccountsService.fuel_report_generate(
+            TENANT, {}, "Test User"
+        )
+        assert report["summary"]["count"] == 2
+        assert report["summary"]["total_amount"] == 3000.0
+        assert report["summary"]["total_quantity"] == 30.0
+        assert report["summary"]["cash_total"] == 2000.0
+        assert report["summary"]["bank_total"] == 1000.0
+        assert report["meta"]["generated_by"] == "Test User"
+        assert all(row["status"] == "POSTED" for row in report["rows"])
+        assert len(report["branch_wise"]) == 2
+        assert len(report["date_wise"]) == 1
+        assert len(report["monthly"]) == 1
+        assert len(report["account_wise"]) == 1
+        assert len(report["vehicle_wise"]) == 1
+        assert len(report["payment_mode_wise"]) == 2
+        assert len(report["consumption"]) == 2
+
+        current = await AccountsService.fuel_report_generate(TENANT, {"branch": "current"})
+        assert current["summary"]["count"] == 1
+        branch = await AccountsService.fuel_report_generate(TENANT, {"branch": "CAMPUS-A"})
+        assert branch["summary"]["count"] == 1
+        assert branch["summary"]["total_amount"] == 1000.0
+        head = await AccountsService.fuel_report_generate(
+            TENANT, {"head_id": ids["fuel"]["id"]}
+        )
+        assert head["summary"]["count"] == 2
+        wrong_head = await AccountsService.fuel_report_generate(
+            TENANT, {"head_id": ids["asset"]["id"]}
+        )
+        assert wrong_head["summary"]["count"] == 0
+        account = await AccountsService.fuel_report_generate(
+            TENANT, {"account_id": ids["fuel_account"]["id"]}
+        )
+        assert account["summary"]["count"] == 2
+        empty = await AccountsService.fuel_report_generate(
+            TENANT, {"date_from": (TODAY + timedelta(days=5)).isoformat()}
+        )
+        assert empty["summary"]["count"] == 0
+        assert empty["rows"] == []
+
+        branches = await AccountsService.fuel_report_branches(TENANT)
+        assert branches["default_branch"] == "current"
+        assert any(item["value"] == "CAMPUS-A" for item in branches["branches"])
+
+        excel = await AccountsService.fuel_report_excel(TENANT, {}, "Test User")
+        workbook = load_workbook(BytesIO(excel))
+        assert workbook.sheetnames == [
+            "Fuel Transaction Details",
+            "Fuel Summary",
+            "Account Summary",
+        ]
+        assert workbook["Fuel Transaction Details"].max_row >= 4
+        pdf = await AccountsService.fuel_report_pdf(TENANT, {}, "Test User")
+        assert pdf[:4] == b"%PDF"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "overrides, expected",
     [
@@ -354,7 +441,6 @@ async def test_manage_fuel_filters_sorting_and_summary(monkeypatch):
         ({"fuel_entry": {"fuel_type": "ROCKET"}}, "INVALID_FUEL_TYPE"),
         ({"fuel_entry": {"vehicle_id": "missing"}}, "VEHICLE_NOT_FOUND"),
         ({"payment_mode": "CASH", "cash_account_id": "bank"}, "PAYMENT_MODE_ACCOUNT_MISMATCH"),
-        ({"voucher_date": (TODAY - timedelta(days=800)).isoformat()}, "DATE_OUTSIDE_ALLOWED_PERIOD"),
     ],
 )
 async def test_fuel_entry_validation(monkeypatch, overrides, expected):
@@ -370,3 +456,59 @@ async def test_fuel_entry_validation(monkeypatch, overrides, expected):
         with pytest.raises(AccountsError) as exc:
             await AccountsService.create_voucher_entry(TENANT, "actor", _payload(ids, **overrides))
         assert str(exc.value) == expected
+
+
+@pytest.mark.asyncio
+async def test_fuel_masters_crud_and_usage_guard(monkeypatch):
+    _, ids = await _setup(monkeypatch)
+    with tenant_scope(TENANT, role="admin"):
+        masters = await AccountsService.fuel_masters(TENANT)
+        assert masters["types"] == [] and masters["stations"] == []
+        assert "CASH" in masters["payment_modes"]
+
+        station = await AccountsService.create_fuel_master(
+            TENANT, "actor", {"kind": "STATION", "value": "Petrol Pump"}
+        )
+        fuel_type = await AccountsService.create_fuel_master(
+            TENANT, "actor", {"kind": "TYPE", "value": "diesel"}
+        )
+        assert fuel_type["value"] == "DIESEL"
+        category = await AccountsService.create_fuel_master(
+            TENANT, "actor", {"kind": "CATEGORY", "value": "Fuel"}
+        )
+
+        with pytest.raises(AccountsError) as exc:
+            await AccountsService.create_fuel_master(
+                TENANT, "actor", {"kind": "STATION", "value": "Petrol Pump"}
+            )
+        assert str(exc.value) == "DUPLICATE_FUEL_MASTER"
+        with pytest.raises(AccountsError) as exc:
+            await AccountsService.create_fuel_master(TENANT, "actor", {"kind": "BAD", "value": "x"})
+        assert str(exc.value) == "INVALID_FUEL_MASTER_KIND"
+        with pytest.raises(AccountsError) as exc:
+            await AccountsService.create_fuel_master(TENANT, "actor", {"kind": "TYPE", "value": "  "})
+        assert str(exc.value) == "FUEL_MASTER_VALUE_REQUIRED"
+
+        toggled = await AccountsService.toggle_fuel_master(TENANT, "actor", category["id"])
+        assert toggled["is_active"] is False
+        updated = await AccountsService.update_fuel_master(
+            TENANT, "actor", station["id"], {"value": "Petrol Pump", "sort_order": 5}
+        )
+        assert updated["value"] == "Petrol Pump"
+
+        config = await AccountsService.fuel_entry_config(TENANT)
+        assert "Petrol Pump" in config["fuel_stations"]
+        assert "DIESEL" in config["fuel_types"]
+
+        await AccountsService.create_voucher_entry(
+            TENANT, "actor", _payload(ids, idempotency_key="masters-in-use")
+        )
+        with pytest.raises(AccountsError) as exc:
+            await AccountsService.delete_fuel_master(TENANT, "actor", station["id"])
+        assert str(exc.value) == "FUEL_MASTER_IN_USE"
+
+        removed = await AccountsService.delete_fuel_master(TENANT, "actor", category["id"])
+        assert removed["deleted"] is True
+        with pytest.raises(AccountsError) as exc:
+            await AccountsService.delete_fuel_master(TENANT, "actor", category["id"])
+        assert str(exc.value) == "FUEL_MASTER_NOT_FOUND"
