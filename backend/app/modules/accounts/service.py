@@ -950,12 +950,7 @@ class AccountsService:
         factory = get_session_factory()
         async with factory() as session:
             settings = await AccountsService._accounts_settings_row(session, tenant_id)
-            modes = (
-                list(settings.payment_modes)
-                if settings is not None and settings.payment_modes
-                else list(DEFAULT_PAYMENT_MODES)
-            )
-        defs = _payment_mode_defs(settings)
+            defs = _payment_mode_defs(settings)
         return {
             "voucher_types": [
                 {"value": value, "label": VOUCHER_TYPE_LABELS.get(value, value.title())}
@@ -1949,7 +1944,6 @@ class AccountsService:
                     narration=narration,
                     has_attachment=bool(attachment_ids),
                 )
-            business_debit_pre = voucher_type in DEBIT_BUSINESS_TYPES
             vehicle = None
             if vehicle_block is not None or fuel_block is not None:
                 if head.category != "EXPENSE":
@@ -4378,12 +4372,6 @@ class AccountsService:
             master_types = [row.value for row in master_rows if row.kind == "TYPE"]
             master_stations = [row.value for row in master_rows if row.kind == "STATION"]
             master_categories = [row.value for row in master_rows if row.kind == "CATEGORY"]
-            configured_modes = (
-                list(settings.payment_modes)
-                if settings is not None and settings.payment_modes
-                else list(DEFAULT_PAYMENT_MODES)
-            )
-            modes = list(dict.fromkeys([*configured_modes, *FUEL_PAYMENT_MODES]))
             today = date.today()
             month_start = today.replace(day=1)
             fy_start, _fy_end = _fy_bounds(
@@ -5630,7 +5618,6 @@ class AccountsService:
         async with factory() as session:
             settings = await AccountsService._accounts_settings_row(session, tenant_id)
             today = date.today()
-            month_start = today.replace(day=1)
             fy_start, fy_end = _fy_bounds(
                 int(settings.financial_year_start_month or 4) if settings else 4, today
             )

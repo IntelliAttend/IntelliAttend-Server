@@ -872,13 +872,6 @@ class StudentExpensesService:
             if admission is None:
                 raise StudentExpensesError("STUDENT_NOT_FOUND")
             resolved_id = admission.student_id or student_id
-            account = (
-                await session.execute(
-                    select(StudentExpenseTransaction)
-                    .where(StudentExpenseTransaction.institution_id == tenant_id)
-                    .limit(0)
-                )
-            )
             from app.models import StudentExpenseAccount
 
             account_row = (
@@ -1578,7 +1571,6 @@ class StudentExpensesService:
             raise StudentExpensesError("PAYBACK_REASON_REQUIRED")
         refund_date = _date(data.get("refund_date") or date.today())
         factory = get_session_factory()
-        payback_id = None
         async with factory() as session:
             if data.get("idempotency_key"):
                 existing = (
@@ -1635,7 +1627,6 @@ class StudentExpensesService:
             session.add(row)
             _audit(session, tenant_id, "student_payback", row.id, "created", actor_id,
                    after={"refund_no": refund_no, "amount": _money(amount), "approval_status": "PENDING"})
-            payback_id = row.id
             await session.commit()
             out = StudentExpensesService._payback_row(row)
         return out
@@ -1975,7 +1966,7 @@ class StudentExpensesService:
     @staticmethod
     async def scan_mess_attendance(tenant_id: str, actor_id: str, data: dict) -> dict:
         """QR/barcode/RFID scan: validates active mess registration for the session."""
-        from app.models import HostelMember
+        from app.models import HostelMember, MessAttendance
 
         att_date = _date(data.get("date") or date.today())
         session_code = str(data.get("meal_session") or "LUNCH").upper()

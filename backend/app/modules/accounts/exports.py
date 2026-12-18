@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import io
 import pathlib
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import Any, Iterable
 
 from openpyxl import Workbook
@@ -818,7 +818,7 @@ def _session_label(institution: Any, session_date: Any) -> str:
     except (TypeError, ValueError):
         start_month = 4
     start_month = min(12, max(1, start_month))
-    ref = datetime.today()
+    ref = datetime.now(UTC).astimezone()  # local date for fiscal-year label, tz-aware
     if session_date:
         try:
             ref = datetime.fromisoformat(str(session_date)[:10])
@@ -1390,7 +1390,6 @@ def export_fuel_report_excel(report: dict[str, Any], institution: Any = None) ->
     thin = Side(style="thin", color=BRAND_HEAD_BORDER)
     header_fill = PatternFill("solid", fgColor=BRAND_HEAD_FILL)
     header_font = Font(bold=True, size=10, color=BRAND_NAVY)
-    title_font = Font(bold=True, size=14, color=WHITE)
 
     def _title(sheet: Any, text: str, columns: int) -> None:
         # Branded letterhead (rows 1-4) for secondary sheets; content follows.
