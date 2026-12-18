@@ -30,9 +30,17 @@ class LocalStore:
         target_str = os.path.realpath(os.path.join(root, key))
         if not (target_str == root or target_str.startswith(root + os.sep)):
             raise InvalidObjectKeyError(key)
-        target = Path(target_str)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        return target
+        os.makedirs(os.path.dirname(target_str), exist_ok=True)
+        return Path(target_str)
+
+    def _exists(self, key: str) -> bool:
+        import os
+
+        root = os.path.realpath(str(self.root))
+        target_str = os.path.realpath(os.path.join(root, key))
+        if not (target_str == root or target_str.startswith(root + os.sep)):
+            return False
+        return os.path.exists(target_str)
 
     async def put(self, key: str, data: bytes, content_type: str) -> None:
         path = self._path(key)
@@ -40,19 +48,19 @@ class LocalStore:
 
     async def get(self, key: str) -> tuple[bytes, str]:
         path = self._path(key)
-        if not path.exists():
+        if not self._exists(key):
             raise ObjectStoreUnavailableError("object not found")
         return await asyncio.to_thread(path.read_bytes), "application/octet-stream"
 
     async def delete(self, key: str) -> bool:
         path = self._path(key)
-        if not path.exists():
+        if not self._exists(key):
             return False
         await asyncio.to_thread(path.unlink)
         return True
 
     async def head(self, key: str) -> bool:
-        return self._path(key).exists()
+        return self._exists(key)
 
     async def presign(self, key: str, *, seconds: int = 300) -> str:
         # The local adapter is for development/self-hosting. A presigned URL
