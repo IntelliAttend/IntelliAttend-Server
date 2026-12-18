@@ -425,6 +425,8 @@ class AdmissionService:
         if action == "approve":
             admission.approved_by = actor_id
             admission.approved_at = datetime.now(UTC)
+        if action in ("cancel", "reject") and comment:
+            admission.remarks = comment
         await session.flush()
 
         out = AdmissionService._serialize(admission)

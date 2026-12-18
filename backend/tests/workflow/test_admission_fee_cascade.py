@@ -315,3 +315,47 @@ async def test_the_student_account_is_tenant_scoped(session):
     # is baked into the identity.
     assert student.id.endswith("@test-school.edu")
     assert "mrcet" not in student.id
+
+
+@pytest.mark.asyncio
+async def test_cancel_comment_is_persisted(session: AsyncSession):
+    from app.modules.admissions.service import AdmissionService
+
+    await _seed(session)
+    from app.models.workflow import WorkflowTransition
+
+    session.add(
+        WorkflowTransition(
+            workflow_code="admission.approval",
+            from_state="registered",
+            action="cancel",
+            to_state="cancelled",
+            label="Cancel application",
+            required_capability="admission:approve",
+            is_terminal=True,
+            order=99,
+        )
+    )
+    await session.commit()
+    enquiry = await AdmissionService.create_enquiry(
+        {"student_name": "QA Withdrawn", "guardian_phone": "9876543210"},
+        created_by="u-1",
+        session=session,
+    )
+    await AdmissionService.act(
+        enquiry["id"], "submit", actor_id="u-1", actor_capabilities=CAPS, session=session
+    )
+    reason = "QA BPT detour - applicant withdrew"
+    await AdmissionService.act(
+        enquiry["id"],
+        "cancel",
+        actor_id="u-1",
+        actor_capabilities=CAPS,
+        comment=reason,
+        session=session,
+    )
+    await session.commit()
+
+    stored = await AdmissionService.get(session, enquiry["id"])
+    assert stored["state"] == "cancelled"
+    assert stored["remarks"] == reason

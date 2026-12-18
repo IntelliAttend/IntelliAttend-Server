@@ -229,3 +229,72 @@ async def test_ws_ticket_db_fallback_cannot_cross_tenants(two_tenants, db_sessio
         assert str(principal2["tenant_id"]) == str(tenant_a.institution_id)
     finally:
         event.remove(engine, "before_cursor_execute", _assert_scoped)
+
+
+def test_ws_ticket_request_defaults_to_web_purpose():
+    from app.api.v1.board import WSTicketRequest
+
+    assert WSTicketRequest().purpose == "web"
+
+
+def test_ws_base_url_uses_request_origin_not_hardcoded_localhost():
+    from types import SimpleNamespace
+    from app.api.v1.board import _ws_base_url
+
+    request = SimpleNamespace(
+        headers={"origin": "http://192.168.0.100:5173"},
+        url=SimpleNamespace(scheme="http"),
+    )
+    assert _ws_base_url(request) == "ws://192.168.0.100:5173"
+
+    secure = SimpleNamespace(
+        headers={"origin": "https://school-dev.example.test"},
+        url=SimpleNamespace(scheme="https"),
+    )
+    assert _ws_base_url(secure) == "wss://school-dev.example.test"
+
+
+def test_purpose_gate_allows_web_for_admin_and_board_only_for_board():
+    from types import SimpleNamespace
+    from app.core.websocket_tickets import PURPOSE_BOARD, PURPOSE_WEB, can_request_purpose
+
+    admin = SimpleNamespace(role="admin", uid="u-admin", permissions=[])
+    board = SimpleNamespace(role="board", uid="u-board", permissions=[])
+    assert can_request_purpose(admin, PURPOSE_WEB) is True
+    assert can_request_purpose(admin, PURPOSE_BOARD) is False
+    assert can_request_purpose(board, PURPOSE_BOARD) is True
+    assert can_request_purpose(board, PURPOSE_WEB) is True
+
+
+def test_expired_ticket_is_rejected():
+    from app.core.websocket_tickets import TicketError, validate_ticket_payload
+
+    payload = {
+        "v": 2,
+        "user_id": "u1",
+        "uid": "fb1",
+        "role": "admin",
+        "tenant_id": "mrcet",
+        "purpose": "web",
+        "session_id": "",
+        "exp": 1000,
+    }
+    with pytest.raises(TicketError, match="TICKET_EXPIRED"):
+        validate_ticket_payload(payload, now=1001)
+
+
+async def test_reused_ticket_cannot_be_redeemed_twice(monkeypatch):
+    from app.api.v1 import unified_ws
+    from app.core import redis as redis_core
+
+    _, payload = build_ticket(_ctx(), PURPOSE_WEB, None)
+    store = {"ws_ticket:t-reuse": json.dumps(payload)}
+    monkeypatch.setattr(redis_core, "redis_client", _FakeRedis(store))
+
+    class _Repo:
+        async def get_user_by_firebase_uid(self, uid):
+            return _db_user()
+
+    monkeypatch.setattr(unified_ws, "UserRepository", _Repo)
+    assert await unified_ws._redeem_ws_ticket("t-reuse") is not None
+    assert await unified_ws._redeem_ws_ticket("t-reuse") is None

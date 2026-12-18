@@ -13,12 +13,14 @@ from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 
 # from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 # Windows' default event loop is the Proactor loop, which psycopg cannot
 # use in async mode - the application fails to start against PostgreSQL with
@@ -272,19 +274,79 @@ async def global_exception_handler(request: Request, exc: Exception):
     )
 
 
+# Human-readable messages for machine-readable error codes. Keep these
+# deliberately generic: internal exception reprs and framework validation
+# internals must never reach the client.
+_ERROR_MESSAGES = {
+    "VOUCHER_NUMBER_REQUIRED": "Enter a voucher number before saving.",
+    "DUPLICATE_VOUCHER_NUMBER": "That voucher number already exists. Choose a different one.",
+    "VOUCHER_NUMBER_OVERRIDE_DISABLED": "Manual voucher numbers are disabled in Accounts Settings.",
+    "INSUFFICIENT_STOCK": "There is not enough stock available for this transaction.",
+    "INVALID_CHEQUE_TRANSITION": "That cheque status change is not allowed.",
+    "STUDENT_REQUIRED": "Select a student account before recording this transaction.",
+    "USER_NOT_FOUND": "The selected user does not have an application profile.",
+    "NOT_FOUND": "The requested record was not found.",
+    "VALIDATION_ERROR": "The request contains invalid or missing fields.",
+}
+
+
+def _friendly_error_message(code: str | None, fallback: str | None = None) -> str:
+    if not code:
+        return fallback or "The request could not be completed."
+    if code in _ERROR_MESSAGES:
+        return _ERROR_MESSAGES[code]
+    if code in ("Not Found", "Method Not Allowed"):
+        return code
+    return code.replace("_", " ").strip().capitalize()
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    """Return a clean validation envelope without echoing submitted values."""
+    fields = [".".join(str(p) for p in err.get("loc", [])[1:]) for err in exc.errors()]
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        content={
+            "success": False,
+            "error_code": "VALIDATION_ERROR",
+            "message": _friendly_error_message("VALIDATION_ERROR"),
+            "fields": [f for f in fields if f],
+            "trace_id": request_trace_id.get(),
+        },
+    )
+
+
 @app.exception_handler(HTTPException)
 async def http_exception_handler(request: Request, exc: HTTPException):
     """Return JSON for all HTTP exceptions (prevents proxy HTML bleed-through)"""
+    detail = exc.detail
+    if isinstance(detail, str):
+        code = detail
+        message = _friendly_error_message(detail, detail)
+    else:
+        code = detail.get("error_code", "ERROR")
+        message = detail.get("message") or _friendly_error_message(code)
     return JSONResponse(
         status_code=exc.status_code,
         content={
             "success": False,
-            "error_code": exc.detail
-            if isinstance(exc.detail, str)
-            else exc.detail.get("error_code", "ERROR"),
-            "message": exc.detail
-            if isinstance(exc.detail, str)
-            else exc.detail.get("message", str(exc.detail)),
+            "error_code": code,
+            "message": message,
+            "trace_id": request_trace_id.get(),
+        },
+    )
+
+
+@app.exception_handler(StarletteHTTPException)
+async def starlette_http_exception_handler(request: Request, exc: StarletteHTTPException):
+    """Normalize framework-level 404/405 responses from unmatched routes."""
+    code = "NOT_FOUND" if exc.status_code == 404 else "METHOD_NOT_ALLOWED" if exc.status_code == 405 else "HTTP_ERROR"
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={
+            "success": False,
+            "error_code": code,
+            "message": _friendly_error_message(code, str(exc.detail)),
             "trace_id": request_trace_id.get(),
         },
     )
@@ -780,6 +842,7 @@ class _WSTicketBody(BaseModel):
 
 @app.post("/api/v1/websocket/ticket")
 async def create_ws_ticket_global(
+    request: Request,
     ctx: AuthContext = Depends(authorize()),
     body: _WSTicketBody | None = None,
 ):
@@ -842,7 +905,8 @@ async def create_ws_ticket_global(
             },
         )
 
-    ws_url = f"{settings.WS_BASE_URL}/ws?ticket={ticket}"
+    from app.api.v1.board import _ws_base_url
+    ws_url = f"{_ws_base_url(request)}/ws?ticket={ticket}"
     # Ticket VALUES are returned only to the authenticated minter over the
     # Bearer-authenticated HTTPS call — never logged (see websocket_tickets).
     return {

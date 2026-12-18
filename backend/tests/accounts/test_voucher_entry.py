@@ -412,3 +412,57 @@ async def test_cheque_register_follows_edits_and_cancellation(monkeypatch):
                 await session.execute(select(Cheque).where(Cheque.voucher_id == posted["id"]))
             ).scalar_one()
             assert cheque.status == "CANCELLED"
+
+
+@pytest.mark.asyncio
+async def test_cancelled_voucher_is_excluded_from_dashboard_totals(monkeypatch):
+    _, ids = await _setup(monkeypatch)
+    with tenant_scope(TENANT, role="admin"):
+        created = await AccountsService.create_voucher_entry(
+            TENANT, "actor", _payload(ids, idempotency_key="idem-cancel-dashboard")
+        )
+        before = await AccountsService.dashboard(TENANT)
+        assert before["total_expenses"] == 1500.50
+
+        cancelled = await AccountsService.cancel_voucher(
+            TENANT, "actor", created["id"], "QA cancellation"
+        )
+        assert cancelled["status"] == "CANCELLED"
+
+        after = await AccountsService.dashboard(TENANT)
+        assert after["total_expenses"] == 0.0
+        assert after["today_expenses"] == 0.0
+        assert sum(bucket["expense"] for bucket in after["analytics"]["yearly"]) == 0.0
+
+
+@pytest.mark.asyncio
+async def test_backdated_voucher_is_not_counted_in_today_totals(monkeypatch):
+    _, ids = await _setup(monkeypatch)
+    backdated = (TODAY - timedelta(days=3)).isoformat()
+    with tenant_scope(TENANT, role="admin"):
+        await AccountsService.create_voucher_entry(
+            TENANT, "actor", _payload(ids, voucher_date=backdated, idempotency_key="idem-backdated")
+        )
+        dashboard = await AccountsService.dashboard(TENANT)
+        assert dashboard["total_expenses"] == 1500.50
+        assert dashboard["today_expenses"] == 0.0
+        assert dashboard["today_transactions"] == 0
+
+
+@pytest.mark.asyncio
+async def test_cancel_then_repost_counts_only_active_voucher(monkeypatch):
+    _, ids = await _setup(monkeypatch)
+    with tenant_scope(TENANT, role="admin"):
+        first = await AccountsService.create_voucher_entry(
+            TENANT, "actor", _payload(ids, idempotency_key="idem-first")
+        )
+        await AccountsService.cancel_voucher(TENANT, "actor", first["id"], "Superseded")
+        await AccountsService.create_voucher_entry(
+            TENANT,
+            "actor",
+            _payload(ids, idempotency_key="idem-repost", voucher_no="PV-00002"),
+        )
+        dashboard = await AccountsService.dashboard(TENANT)
+        assert dashboard["total_expenses"] == 1500.50
+        assert dashboard["today_expenses"] == 1500.50
+        assert sum(b["expense"] for b in dashboard["analytics"]["yearly"]) == 1500.50

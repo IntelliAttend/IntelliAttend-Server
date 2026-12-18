@@ -3142,6 +3142,7 @@ class AccountsService:
                     cheque.status = "CANCELLED"
             await session.commit()
             _audit(session, tenant_id, "voucher", row.id, "cancelled", actor_id,
+                   before={"status": "POSTED", "total_debit": str(row.total_debit), "total_credit": str(row.total_credit)},
                    after={"status": "CANCELLED"}, reason=reason)
             await session.commit()
         return {"id": row.id, "status": "CANCELLED"}
@@ -3505,40 +3506,54 @@ class AccountsService:
             # Income/expense is a property of the head category, not of the
             # account "type" (cash/bank/receivable/...). Sum from the ledger
             # joined to the head so the P&L is backed by posted entries.
+            active_ledger = and_(
+                LedgerEntry.reversal_of.is_(None),
+                Voucher.status != "CANCELLED",
+            )
             income = (
                 await session.execute(
-                    select(func.coalesce(func.sum(LedgerEntry.credit), 0)).join(
-                        AccountHead, AccountHead.id == LedgerEntry.head_id
-                    ).where(
+                    select(func.coalesce(func.sum(LedgerEntry.credit), 0))
+                    .join(AccountHead, AccountHead.id == LedgerEntry.head_id)
+                    .join(Voucher, Voucher.id == LedgerEntry.voucher_id)
+                    .where(
                         LedgerEntry.institution_id == tenant_id,
                         AccountHead.category == "INCOME",
+                        active_ledger,
                     )
                 )
             ).scalar_one() or Decimal("0")
             expense = (
                 await session.execute(
-                    select(func.coalesce(func.sum(LedgerEntry.debit), 0)).join(
-                        AccountHead, AccountHead.id == LedgerEntry.head_id
-                    ).where(
+                    select(func.coalesce(func.sum(LedgerEntry.debit), 0))
+                    .join(AccountHead, AccountHead.id == LedgerEntry.head_id)
+                    .join(Voucher, Voucher.id == LedgerEntry.voucher_id)
+                    .where(
                         LedgerEntry.institution_id == tenant_id,
                         AccountHead.category == "EXPENSE",
+                        active_ledger,
                     )
                 )
             ).scalar_one() or Decimal("0")
             today = date.today()
             today_collections = (
                 await session.execute(
-                    select(func.coalesce(func.sum(LedgerEntry.credit), 0)).where(
+                    select(func.coalesce(func.sum(LedgerEntry.credit), 0))
+                    .join(Voucher, Voucher.id == LedgerEntry.voucher_id)
+                    .where(
                         LedgerEntry.institution_id == tenant_id,
                         LedgerEntry.entry_date == today,
+                        active_ledger,
                     )
                 )
             ).scalar_one() or Decimal("0")
             today_expenses = (
                 await session.execute(
-                    select(func.coalesce(func.sum(LedgerEntry.debit), 0)).where(
+                    select(func.coalesce(func.sum(LedgerEntry.debit), 0))
+                    .join(Voucher, Voucher.id == LedgerEntry.voucher_id)
+                    .where(
                         LedgerEntry.institution_id == tenant_id,
                         LedgerEntry.entry_date == today,
+                        active_ledger,
                     )
                 )
             ).scalar_one() or Decimal("0")
@@ -3768,7 +3783,7 @@ class AccountsService:
 
     @staticmethod
     async def analytics(tenant_id: str) -> dict:
-        from app.models import Account, LedgerEntry
+        from app.models import Account, LedgerEntry, Voucher
 
         factory = get_session_factory()
         async with factory() as session:
@@ -3776,7 +3791,12 @@ class AccountsService:
                 await session.execute(
                     select(LedgerEntry, Account.name, Account.account_type)
                     .join(Account, Account.id == LedgerEntry.account_id)
-                    .where(LedgerEntry.institution_id == tenant_id)
+                    .join(Voucher, Voucher.id == LedgerEntry.voucher_id)
+                    .where(
+                        LedgerEntry.institution_id == tenant_id,
+                        LedgerEntry.reversal_of.is_(None),
+                        Voucher.status != "CANCELLED",
+                    )
                     .order_by(LedgerEntry.entry_date)
                     .limit(5000)
                 )

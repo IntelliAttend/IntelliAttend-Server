@@ -11,6 +11,7 @@ import os
 import time
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel
@@ -1450,6 +1451,7 @@ async def get_session_present_students(
 
 class WSTicketRequest(BaseModel):
     session_id: str | None = None
+    purpose: str = "web"
 
 
 class WSTicketResponse(BaseModel):
@@ -1458,6 +1460,21 @@ class WSTicketResponse(BaseModel):
     expires_in: int = 120
     purpose: str = ""
     role: str = ""
+
+
+def _ws_base_url(request: Request) -> str:
+    """Derive the WS origin from the caller, never from a hardcoded host."""
+    origin = request.headers.get("origin")
+    if origin:
+        parsed = urlparse(origin)
+        if parsed.scheme in ("http", "https") and parsed.netloc:
+            return f"{'wss' if parsed.scheme == 'https' else 'ws'}://{parsed.netloc}"
+    forwarded = request.headers.get("x-forwarded-host")
+    if forwarded:
+        proto = request.headers.get("x-forwarded-proto", request.url.scheme)
+        return f"{'wss' if proto == 'https' else 'ws'}://{forwarded.split(',')[0].strip()}"
+    proto = request.url.scheme
+    return f"{'wss' if proto == 'https' else 'ws'}://{request.headers.get('host', 'localhost:8000')}"
 
 
 @router.post("/websocket/ticket")
@@ -1477,19 +1494,23 @@ async def create_ws_ticket(
     """
     from app.core.websocket_tickets import (
         PURPOSE_BOARD,
+        PURPOSE_WEB,
         TicketError,
         build_ticket,
         can_request_purpose,
         encode_ticket,
     )
 
-    if not can_request_purpose(ctx, PURPOSE_BOARD):
+    purpose = body.purpose or PURPOSE_WEB
+    if purpose not in (PURPOSE_WEB, PURPOSE_BOARD):
+        raise HTTPException(status_code=400, detail={"error_code": "PURPOSE_INVALID"})
+    if not can_request_purpose(ctx, purpose):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not authorized to request a board WebSocket ticket",
+            detail=f"Not authorized to request a {purpose} WebSocket ticket",
         )
     try:
-        ticket, ticket_payload = build_ticket(ctx, PURPOSE_BOARD, body.session_id or "")
+        ticket, ticket_payload = build_ticket(ctx, purpose, body.session_id or "")
     except TicketError as exc:
         raise HTTPException(status_code=400, detail={"error_code": exc.code}) from exc
     ticket_data = encode_ticket(ticket_payload)
@@ -1506,9 +1527,7 @@ async def create_ws_ticket(
             },
         )
 
-    from app.core.config import settings
-
-    ws_url = f"{settings.WS_BASE_URL}/ws?ticket={ticket}"
+    ws_url = f"{_ws_base_url(request)}/ws?ticket={ticket}"
     return WSTicketResponse(
         ticket=ticket,
         url=ws_url,
