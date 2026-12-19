@@ -38,6 +38,8 @@ def upgrade() -> None:
         "user_role_assignments",
         f"persona IN ({NEW_PERSONAS})",
     )
+    op.execute("DROP VIEW IF EXISTS analytics.v_course_attendance")
+    op.execute("DROP VIEW IF EXISTS analytics.v_daily_summary")
     op.execute("DROP VIEW IF EXISTS analytics.v_faculty_attendance")
     op.execute("DROP VIEW IF EXISTS analytics.v_student_attendance")
     op.alter_column("users", "role", existing_type=sa.String(20), type_=sa.String(40), existing_nullable=False)
@@ -140,6 +142,10 @@ def downgrade() -> None:
         f"persona IN ({OLD_PERSONAS})",
     )
     op.execute("DROP VIEW IF EXISTS analytics.v_faculty_attendance")
+    op.execute("DROP VIEW IF EXISTS analytics.v_course_attendance")
+    op.execute("DROP VIEW IF EXISTS analytics.v_daily_summary")
+    op.execute("DROP VIEW IF EXISTS analytics.v_faculty_attendance")
+    op.execute("DROP VIEW IF EXISTS analytics.v_student_attendance")
     op.alter_column("users", "role", existing_type=sa.String(40), type_=sa.String(20), existing_nullable=False)
     op.execute("""CREATE VIEW analytics.v_faculty_attendance AS
  SELECT u.id AS faculty_id,
