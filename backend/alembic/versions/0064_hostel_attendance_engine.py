@@ -79,7 +79,7 @@ def upgrade() -> None:
     op.execute(
         sa.text(
             "INSERT INTO courses (code, name, short_name, credits, created_at, updated_at, institution_id) "
-            "SELECT 'HOSTEL', 'Hostel Attendance', 'HOSTEL', 1, :now, :now, COALESCE((SELECT id FROM institutions LIMIT 1), 'qa-hostel-tenant') "
+            "SELECT 'HOSTEL', 'Hostel Attendance', 'HOSTEL', 1, CAST(:now AS timestamptz), CAST(:now AS timestamptz), COALESCE((SELECT id FROM institutions LIMIT 1), 'qa-hostel-tenant') "
             "WHERE NOT EXISTS (SELECT 1 FROM courses WHERE code = 'HOSTEL')"
         ).bindparams(now=now)
     )
@@ -87,7 +87,7 @@ def upgrade() -> None:
         sa.text(
             "INSERT INTO sections "
             "(id, name, academic_year, semester, created_at, updated_at, institution_id) "
-            "SELECT 'HOSTEL', 'Hostel Attendance', 'HOSTEL', 'HOSTEL', :now, :now, COALESCE((SELECT id FROM institutions LIMIT 1), 'qa-hostel-tenant') "
+            "SELECT 'HOSTEL', 'Hostel Attendance', 'HOSTEL', 'HOSTEL', CAST(:now AS timestamptz), CAST(:now AS timestamptz), COALESCE((SELECT id FROM institutions LIMIT 1), 'qa-hostel-tenant') "
             "WHERE NOT EXISTS (SELECT 1 FROM sections WHERE id = 'HOSTEL')"
         ).bindparams(now=now)
     )
