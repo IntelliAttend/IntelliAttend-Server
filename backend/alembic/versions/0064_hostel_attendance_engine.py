@@ -69,8 +69,10 @@ def upgrade() -> None:
     # The rehearsal/empty DB may have no institution rows; create a neutral
     # tenant so thetenant-scoped seed rows satisfy NOT NULL constraints.
     op.execute(
-        "INSERT INTO institutions (id, name, slug) "
-        "SELECT 'qa-hostel-tenant', 'QA Hostel Tenant', 'qa-hostel' "
+        "INSERT INTO institutions (id, name, slug, status, timezone, isolation_mode, "
+        "legal_name, display_name, institution_type) "
+        "SELECT 'qa-hostel-tenant', 'QA Hostel Tenant', 'qa-hostel', 'active', "
+        "'Asia/Kolkata', 'pool', '', '', 'college' "
         "WHERE NOT EXISTS (SELECT 1 FROM institutions LIMIT 1)"
     )
     now = datetime.now(UTC)
