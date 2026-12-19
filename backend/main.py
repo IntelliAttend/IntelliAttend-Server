@@ -1638,3 +1638,29 @@ if __name__ == "__main__":
     import uvicorn
 
     uvicorn.run("main:app", host=settings.HOST, port=settings.PORT, reload=settings.DEBUG)
+
+# --- QA gap-closure modules ---
+from app.modules.access.router import router as access_router
+from app.modules.accounts import subscribers as _accounts_subscribers
+from app.modules.accounts.router import router as accounts_router
+from app.modules.hostel.router import router as hostel_router
+from app.modules.kitchen.router import router as kitchen_router
+from app.modules.planning.router import router as planning_grids_router
+from app.modules.stores.router import router as stores_router
+from app.modules.student_expenses.router import (
+    portal_users_router as student_expenses_portal_users_router,
+)
+from app.modules.student_expenses.router import router as student_expenses_router
+
+_G_HOSTEL = [Depends(_gated_route(_Module.HOSTEL_SEATS))]
+_G_KITCHEN = [Depends(_gated_route(_Module.KITCHEN_INVENTORY))]
+_G_ACCOUNTS = [Depends(_gated_route(_Module.ACCOUNTS))]
+_G_STORES = [Depends(_gated_route(_Module.STORES))]
+_G_STUDENT_EXPENSES = [Depends(_gated_route(_Module.STUDENT_EXPENSES))]
+
+app.include_router(hostel_router, tags=["Hostel: Seat Inventory"], dependencies=_G_HOSTEL)
+app.include_router(kitchen_router, tags=["Hostel: Kitchen"], dependencies=_G_KITCHEN)
+app.include_router(accounts_router, tags=["Accounts"], dependencies=_G_ACCOUNTS)
+app.include_router(stores_router, tags=["Stores"], dependencies=_G_STORES)
+app.include_router(student_expenses_router, tags=["Student Expenses"], dependencies=_G_STUDENT_EXPENSES)
+app.include_router(student_expenses_portal_users_router, tags=["Student Expenses Portal Users"])
