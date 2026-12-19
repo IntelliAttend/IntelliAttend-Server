@@ -2,8 +2,8 @@
 """Audit business code for clocks that bypass the tenant time authority.
 
 Forbidden in business modules:
-  * tenant_now()      - naive server-local clock (use app.core.time.now())
-  * tenant_today()        - server-local date (use app.core.time.today())
+  * datetime.now()      - naive server-local clock (use app.core.time.now())
+  * date.today()        - server-local date (use app.core.time.today())
   * datetime.utcnow()   - deprecated and naive (use app.core.time.utc_now())
   * fixed +05:30 / Asia/Kolkata literals outside the authority files
 
@@ -28,10 +28,6 @@ import json
 import pathlib
 import re
 import sys
-
-from app.core.time import today as tenant_today
-
-from app.core.time import now as tenant_now
 
 BACKEND = pathlib.Path(__file__).resolve().parent.parent
 ROOT = BACKEND / "app"

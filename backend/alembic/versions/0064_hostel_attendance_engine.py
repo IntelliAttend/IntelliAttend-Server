@@ -66,11 +66,18 @@ def upgrade() -> None:
 
     # Sentinel rows satisfy the existing NOT NULL course/section FKs without
     # duplicating academic enrollments. Hostel rosters come from allocations.
+    # The rehearsal/empty DB may have no institution rows; create a neutral
+    # tenant so thetenant-scoped seed rows satisfy NOT NULL constraints.
+    op.execute(
+        "INSERT INTO institutions (id, name, slug) "
+        "SELECT 'qa-hostel-tenant', 'QA Hostel Tenant', 'qa-hostel' "
+        "WHERE NOT EXISTS (SELECT 1 FROM institutions LIMIT 1)"
+    )
     now = datetime.now(UTC)
     op.execute(
         sa.text(
             "INSERT INTO courses (code, name, short_name, credits, created_at, updated_at, institution_id) "
-            "SELECT 'HOSTEL', 'Hostel Attendance', 'HOSTEL', 1, :now, :now, (SELECT id FROM institutions LIMIT 1) "
+            "SELECT 'HOSTEL', 'Hostel Attendance', 'HOSTEL', 1, :now, :now, COALESCE((SELECT id FROM institutions LIMIT 1), 'qa-hostel-tenant') "
             "WHERE NOT EXISTS (SELECT 1 FROM courses WHERE code = 'HOSTEL')"
         ).bindparams(now=now)
     )
@@ -78,7 +85,7 @@ def upgrade() -> None:
         sa.text(
             "INSERT INTO sections "
             "(id, name, academic_year, semester, created_at, updated_at, institution_id) "
-            "SELECT 'HOSTEL', 'Hostel Attendance', 'HOSTEL', 'HOSTEL', :now, :now, (SELECT id FROM institutions LIMIT 1) "
+            "SELECT 'HOSTEL', 'Hostel Attendance', 'HOSTEL', 'HOSTEL', :now, :now, COALESCE((SELECT id FROM institutions LIMIT 1), 'qa-hostel-tenant') "
             "WHERE NOT EXISTS (SELECT 1 FROM sections WHERE id = 'HOSTEL')"
         ).bindparams(now=now)
     )
