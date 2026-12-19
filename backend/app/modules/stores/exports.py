@@ -10,6 +10,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
+from app.core.time import now as tenant_now
 from app.modules.accounts.exports import (
     BLUE,
     BORDER,
@@ -84,7 +85,7 @@ def export_store_documents_excel(listing: dict[str, Any]) -> bytes:
         [
             f"Filtered records: {listing.get('total')}",
             f"Filtered amount: {_money(listing.get('total_amount'))}",
-            f"Generated: {datetime.now().strftime('%d-%m-%Y %H:%M')}",
+            f"Generated: {tenant_now().strftime('%d-%m-%Y %H:%M')}",
         ],
         [label for _, label, _ in DOCUMENT_COLUMNS],
         widths,

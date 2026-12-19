@@ -51,6 +51,8 @@ from app.models.kitchen import (  # noqa: E402
 )
 from app.modules.kitchen.service import KitchenService  # noqa: E402
 
+from app.core.time import today as tenant_today
+
 TENANT = "mrcet"
 MARKER = "[DEMO-SNACKS]"
 SNACK_SESSIONS = ("MORNING_SNACK", "EVENING_SNACK", "SPECIAL_SNACK")
@@ -935,7 +937,7 @@ async def verify() -> dict:
     counts["non_snack_demo_rows"] = non_snack_rows
     dashboard = await KitchenService.dashboard(TENANT, None, None)
     report = await KitchenService.snack_report(
-        TENANT, None, date.today() - timedelta(days=35), date.today() + timedelta(days=2)
+        TENANT, None, tenant_today() - timedelta(days=35), tenant_today() + timedelta(days=2)
     )
     counts["dashboard_snack_sessions"] = len(dashboard.get("snack_sessions", []))
     counts["dashboard_todays_snack_menu"] = len(dashboard.get("todays_snack_menu", []))
@@ -953,7 +955,7 @@ async def main_async(institution: str, days: int, verify_only: bool) -> None:
         print(json.dumps(await verify(), indent=2))
         return
 
-    today = date.today()
+    today = tenant_today()
     start = today - timedelta(days=days - 1)
     ctx = await get_context()
 

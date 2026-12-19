@@ -24,6 +24,7 @@ from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.exc import IntegrityError
 
 from app.core.database import get_session_factory
+from app.core.time import today as tenant_today
 
 DOCUMENT_TYPES = (
     "PURCHASE",
@@ -1305,7 +1306,7 @@ class StoresService:
         lines = data.get("items") or []
         if not isinstance(lines, list) or not lines:
             raise StoresError("DOCUMENT_ITEMS_REQUIRED")
-        doc_date = _date(data.get("document_date") or date.today())
+        doc_date = _date(data.get("document_date") or tenant_today())
         location_id = data.get("location_id")
         to_location_id = data.get("to_location_id")
         adjustment_type = str(data.get("adjustment_type") or "").upper() or None
@@ -1802,7 +1803,7 @@ class StoresService:
         )
 
         filters = filters or {}
-        today = date.today()
+        today = tenant_today()
         date_to = _date(filters["date_to"]) if filters.get("date_to") else today
         date_from = _date(filters["date_from"]) if filters.get("date_from") else date_to.replace(day=1)
         if date_to < date_from:
@@ -2129,7 +2130,7 @@ class StoresService:
         if report not in StoresService.REPORT_TITLES:
             raise StoresError("UNKNOWN_REPORT")
         filters = filters or {}
-        today = date.today()
+        today = tenant_today()
         date_to = _date(filters["date_to"]) if filters.get("date_to") else today
         date_from = _date(filters["date_from"]) if filters.get("date_from") else date_to.replace(day=1)
         if date_to < date_from:

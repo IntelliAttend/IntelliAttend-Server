@@ -15,6 +15,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.database import get_session_factory
 from app.core.time import current_zone
+from app.core.time import today as tenant_today
 from app.models import (
     Hostel,
     HostelAllocation,
@@ -991,7 +992,7 @@ class HostelOperationsService:
                 ]
             elif report == "room_occupancy":
                 dashboard = await HostelOperationsService.operations_dashboard(
-                    tenant_id, hostel_scope, hid, date.today()
+                    tenant_id, hostel_scope, hid, tenant_today()
                 )
                 data = dashboard["room_occupancy"]
             else:  # bed_utilization

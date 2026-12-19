@@ -18,6 +18,7 @@ from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.exc import IntegrityError
 
 from app.core.database import get_session_factory
+from app.core.time import today as tenant_today
 
 TXN_TYPES = ("CAFETERIA", "HOSTEL", "MESS", "OTHER")
 TXN_PREFIXES = {"CAFETERIA": "CAF", "HOSTEL": "HOS", "MESS": "MES", "OTHER": "EXP"}
@@ -396,7 +397,7 @@ class StudentExpensesService:
         voucher_no = await AccountsService._next_voucher_no(session, tenant_id, "JOURNAL")
         voucher = Voucher(
             id=_id(), institution_id=tenant_id, voucher_no=voucher_no,
-            voucher_date=date.today(), voucher_type="JOURNAL",
+            voucher_date=tenant_today(), voucher_type="JOURNAL",
             source_domain="STUDENT_EXPENSES", payment_mode=(payment_mode or "CASH").upper(),
             reference_no=reference_id, description=description,
             total_debit=amount, total_credit=amount, status="POSTED",
@@ -1062,7 +1063,7 @@ class StudentExpensesService:
         amount = _dec(data.get("amount"))
         if amount <= 0:
             raise StudentExpensesError("INVALID_AMOUNT")
-        payment_date = _date(data.get("payment_date") or data.get("document_date") or date.today())
+        payment_date = _date(data.get("payment_date") or data.get("document_date") or tenant_today())
         idempotency_key = data.get("idempotency_key")
         factory = get_session_factory()
         deposit_id = None
@@ -1280,7 +1281,7 @@ class StudentExpensesService:
         txn_type = str(data.get("transaction_type") or "").upper()
         if txn_type not in TXN_TYPES:
             raise StudentExpensesError("INVALID_TRANSACTION_TYPE")
-        txn_date = _date(data.get("txn_date") or data.get("document_date") or date.today())
+        txn_date = _date(data.get("txn_date") or data.get("document_date") or tenant_today())
         raw_items = data.get("items") or []
         factory = get_session_factory()
         txn_id = None
@@ -1569,7 +1570,7 @@ class StudentExpensesService:
             raise StudentExpensesError("INVALID_AMOUNT")
         if not str(data.get("reason") or "").strip():
             raise StudentExpensesError("PAYBACK_REASON_REQUIRED")
-        refund_date = _date(data.get("refund_date") or date.today())
+        refund_date = _date(data.get("refund_date") or tenant_today())
         factory = get_session_factory()
         async with factory() as session:
             if data.get("idempotency_key"):
@@ -1809,7 +1810,7 @@ class StudentExpensesService:
         from app.models import HostelMember, MessAttendance
 
         filters = filters or {}
-        att_date = _date(filters.get("date") or date.today())
+        att_date = _date(filters.get("date") or tenant_today())
         session_code = str(filters.get("meal_session") or "LUNCH").upper()
         if session_code not in MEAL_SESSIONS:
             raise StudentExpensesError("INVALID_MEAL_SESSION")
@@ -1910,7 +1911,7 @@ class StudentExpensesService:
         factory = get_session_factory()
         async with factory() as session:
             student = await StudentExpensesService._resolve_student(session, tenant_id, data)
-            att_date = _date(data.get("date") or date.today())
+            att_date = _date(data.get("date") or tenant_today())
             session_code = str(data.get("meal_session") or "LUNCH").upper()
             if session_code not in MEAL_SESSIONS:
                 raise StudentExpensesError("INVALID_MEAL_SESSION")
@@ -1933,7 +1934,7 @@ class StudentExpensesService:
 
     @staticmethod
     async def bulk_mess_attendance(tenant_id: str, actor_id: str, data: dict) -> dict:
-        att_date = _date(data.get("date") or date.today())
+        att_date = _date(data.get("date") or tenant_today())
         session_code = str(data.get("meal_session") or "LUNCH").upper()
         if session_code not in MEAL_SESSIONS:
             raise StudentExpensesError("INVALID_MEAL_SESSION")
@@ -1968,7 +1969,7 @@ class StudentExpensesService:
         """QR/barcode/RFID scan: validates active mess registration for the session."""
         from app.models import HostelMember, MessAttendance
 
-        att_date = _date(data.get("date") or date.today())
+        att_date = _date(data.get("date") or tenant_today())
         session_code = str(data.get("meal_session") or "LUNCH").upper()
         if session_code not in MEAL_SESSIONS:
             raise StudentExpensesError("INVALID_MEAL_SESSION")
@@ -2066,8 +2067,8 @@ class StudentExpensesService:
         )
 
         filters = filters or {}
-        date_from = _date(filters["date_from"]) if filters.get("date_from") else date.today() - timedelta(days=29)
-        date_to = _date(filters["date_to"]) if filters.get("date_to") else date.today()
+        date_from = _date(filters["date_from"]) if filters.get("date_from") else tenant_today() - timedelta(days=29)
+        date_to = _date(filters["date_to"]) if filters.get("date_to") else tenant_today()
         if date_to < date_from:
             raise StudentExpensesError("INVALID_DATE_RANGE")
         factory = get_session_factory()
@@ -2133,16 +2134,16 @@ class StudentExpensesService:
             )).scalars().all()
             today_att = (await session.execute(
                 select(MessAttendance.status, func.count()).where(
-                    MessAttendance.institution_id == tenant_id, MessAttendance.attendance_date == date.today())
+                    MessAttendance.institution_id == tenant_id, MessAttendance.attendance_date == tenant_today())
                 .group_by(MessAttendance.status)
             )).all()
             by_type_map = {r[0]: _money(r[1]) for r in by_type_rows}
-            month_start = date.today().replace(day=1)
+            month_start = tenant_today().replace(day=1)
             monthly_expenses = (await session.execute(
                 select(func.coalesce(func.sum(StudentExpenseTransaction.amount), 0)).where(
                     StudentExpenseTransaction.institution_id == tenant_id,
                     StudentExpenseTransaction.txn_date >= month_start,
-                    StudentExpenseTransaction.txn_date <= date.today(),
+                    StudentExpenseTransaction.txn_date <= tenant_today(),
                     StudentExpenseTransaction.status == "POSTED",
                 )
             )).scalar_one()
@@ -2150,7 +2151,7 @@ class StudentExpensesService:
                 select(func.coalesce(func.sum(StudentDeposit.amount), 0)).where(
                     StudentDeposit.institution_id == tenant_id,
                     StudentDeposit.payment_date >= month_start,
-                    StudentDeposit.payment_date <= date.today(),
+                    StudentDeposit.payment_date <= tenant_today(),
                     StudentDeposit.status == "POSTED",
                 )
             )).scalar_one()
@@ -2230,8 +2231,8 @@ class StudentExpensesService:
 
         filters = filters or {}
         kind = (report_type or "student_expenses").lower()
-        date_from = _date(filters["date_from"]) if filters.get("date_from") else date.today() - timedelta(days=29)
-        date_to = _date(filters["date_to"]) if filters.get("date_to") else date.today()
+        date_from = _date(filters["date_from"]) if filters.get("date_from") else tenant_today() - timedelta(days=29)
+        date_to = _date(filters["date_to"]) if filters.get("date_to") else tenant_today()
         if date_to < date_from:
             raise StudentExpensesError("INVALID_DATE_RANGE")
         factory = get_session_factory()

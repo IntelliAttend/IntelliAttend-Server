@@ -16,6 +16,8 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
+from app.core.time import now as tenant_now
+
 REGISTER_COLUMNS: tuple[tuple[str, str, int], ...] = (
     ("voucher_no", "Voucher Number", 16),
     ("voucher_date", "Date", 13),
@@ -345,7 +347,7 @@ def apply_branded_excel_header(
     if period:
         merged(2, right_start, ncols, period, font=Font(size=9, color=BRAND_GREY),
                align=Alignment(horizontal="right", vertical="center"), height=16)
-    generated = datetime.now().strftime('%d/%m/%Y, %I:%M:%S %p')
+    generated = tenant_now().strftime('%d/%m/%Y, %I:%M:%S %p')
     generated_text = f"Generated: {generated}" + (f" by {generated_by}" if generated_by else "")
     merged(3, right_start, ncols, generated_text, font=Font(size=8, color=BRAND_GREY),
            align=Alignment(horizontal="right", vertical="center"), height=16)
@@ -483,7 +485,7 @@ def export_vouchers_excel(
 ) -> bytes:
     workbook = Workbook()
     workbook.creator = "IntelliAttend Accounts"
-    workbook.created = datetime.now()
+    workbook.created = tenant_now()
     sheet = workbook.active
     sheet.title = "Manage Vouchers"
 
@@ -883,7 +885,7 @@ def _header(
         for line in sub_lines:
             pdf.right_text(line, w - 26, sub_y, 9, color=GREY_RGB)
             sub_y -= 11
-    generated = f"Generated: {datetime.now().strftime('%d/%m/%Y, %I:%M:%S %p')}"
+    generated = f"Generated: {tenant_now().strftime('%d/%m/%Y, %I:%M:%S %p')}"
     pdf.right_text(generated, w - 26, h - 78, 8, color=GREY_RGB)
 
     pdf.line(26, h - 86, w - 26, h - 86, color=NAVY_RGB, width=1.4)
@@ -1155,7 +1157,7 @@ def export_vehicle_expenses_excel(
 ) -> bytes:
     workbook = Workbook()
     workbook.creator = "IntelliAttend Accounts"
-    workbook.created = datetime.now()
+    workbook.created = tenant_now()
     sheet = workbook.active
     sheet.title = "Vehicle Expenses"
 
@@ -1321,7 +1323,7 @@ def export_fuel_entries_excel(
 ) -> bytes:
     workbook = Workbook()
     workbook.creator = "IntelliAttend Accounts"
-    workbook.created = datetime.now()
+    workbook.created = tenant_now()
     sheet = workbook.active
     sheet.title = "Fuel Entry Register"
 
@@ -1386,7 +1388,7 @@ def export_fuel_report_excel(report: dict[str, Any], institution: Any = None) ->
     """Three-sheet Fuel Report workbook built from the generated report JSON."""
     workbook = Workbook()
     workbook.creator = "IntelliAttend Accounts"
-    workbook.created = datetime.now()
+    workbook.created = tenant_now()
     thin = Side(style="thin", color=BRAND_HEAD_BORDER)
     header_fill = PatternFill("solid", fgColor=BRAND_HEAD_FILL)
     header_font = Font(bold=True, size=10, color=BRAND_NAVY)
@@ -1722,7 +1724,7 @@ def export_cheques_excel(report: dict[str, Any], institution: Any) -> bytes:
     """To Be Cleared Cheques workbook: details + summary sheets."""
     workbook = Workbook()
     workbook.creator = "IntelliAttend Accounts"
-    workbook.created = datetime.now()
+    workbook.created = tenant_now()
     details = workbook.active
     details.title = "To Be Cleared Cheques"
     rows = report.get("items") or []
@@ -1824,7 +1826,7 @@ def export_cheques_pdf(report: dict[str, Any], institution: Any) -> bytes:
     y = _header(pdf, institution, "TO BE CLEARED CHEQUES", subtitle)
     pdf.watermark()
     pdf.text(
-        f"Generated: {datetime.now().strftime('%d-%m-%Y %H:%M')}",
+        f"Generated: {tenant_now().strftime('%d-%m-%Y %H:%M')}",
         18, y, 8,
     )
     y -= 18
@@ -1897,7 +1899,7 @@ def export_sent_cheques_excel(report: dict[str, Any], institution: Any) -> bytes
     """Sent for Clearance workbook: cheque details + bank summary."""
     workbook = Workbook()
     workbook.creator = "IntelliAttend Accounts"
-    workbook.created = datetime.now()
+    workbook.created = tenant_now()
     details = workbook.active
     details.title = "Sent for Clearance"
     rows = report.get("items") or []
@@ -1990,7 +1992,7 @@ def export_sent_cheques_pdf(report: dict[str, Any], institution: Any) -> bytes:
     )
     y = _header(pdf, institution, "SENT FOR CLEARANCE CHEQUES", subtitle)
     pdf.watermark()
-    pdf.text(f"Generated: {datetime.now().strftime('%d-%m-%Y %H:%M')}", 18, y, 8)
+    pdf.text(f"Generated: {tenant_now().strftime('%d-%m-%Y %H:%M')}", 18, y, 8)
     y -= 18
     columns = (
         ("Adm No", 76, "admission_no"),
@@ -2157,7 +2159,7 @@ def export_ledger_excel(report: dict[str, Any], institution: Any) -> bytes:
 
     workbook = Workbook()
     workbook.creator = "IntelliAttend Accounts"
-    workbook.created = datetime.now()
+    workbook.created = tenant_now()
     meta = report.get("meta") or {}
     nature = meta.get("nature")
 
@@ -2214,7 +2216,7 @@ def export_ledger_excel(report: dict[str, Any], institution: Any) -> bytes:
     )
     period = f"{meta.get('date_from') or 'Beginning'} to {meta.get('date_to') or 'Today'}"
     generated = (
-        f"Generated: {datetime.now().strftime('%d/%m/%Y, %I:%M:%S %p')}"
+        f"Generated: {tenant_now().strftime('%d/%m/%Y, %I:%M:%S %p')}"
         f" by {meta.get('generated_by') or 'IntelliAttend'}"
     )
     merged(1, 3, 6, _institution_name(institution).upper(),

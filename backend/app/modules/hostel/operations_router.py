@@ -5,6 +5,7 @@ from datetime import date, datetime
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.core.tenancy.capabilities import Capability
+from app.core.time import today as tenant_today
 from app.modules.access.dependencies import ContextualAccess, require_capability
 from app.modules.hostel import schemas
 from app.modules.hostel.operations_service import HostelOperationsService
@@ -238,7 +239,7 @@ async def expire_allocation(
 
 @router.get("/dashboard", response_model=schemas.HostelOperationsDashboardResponse)
 async def operations_dashboard(
-    day: date = date.today(),
+    day: date = tenant_today(),
     hostel_id: str | None = None,
     access: ContextualAccess = Depends(require_capability(Capability.HOSTEL_VIEW)),
 ):

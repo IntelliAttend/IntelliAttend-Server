@@ -17,6 +17,8 @@ from typing import Any
 
 import requests
 
+from app.core.time import today as tenant_today
+
 DEFAULT_TOKEN_PATH = Path(
     "/private/var/folders/w5/5lmjqkcs5w17l3dxzf1dmtnm0000gn/T/opencode/admin-token"
 )
@@ -30,7 +32,7 @@ if not TOKEN:
 
 SESSION = requests.Session()
 SESSION.headers.update({"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"})
-TODAY = date.today()
+TODAY = tenant_today()
 CREATED: dict[str, int] = {}
 SKIPPED: dict[str, int] = {}
 

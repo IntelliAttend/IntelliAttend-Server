@@ -5,6 +5,7 @@ from datetime import date
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.core.tenancy.capabilities import Capability
+from app.core.time import today as tenant_today
 from app.modules.access.dependencies import ContextualAccess, require_capability
 from app.modules.hostel import schemas
 from app.modules.hostel.attendance_integration_service import HostelAttendanceIntegration
@@ -35,7 +36,7 @@ def _fail(error: ValueError) -> None:
 
 @router.get("/roster", response_model=list[schemas.HostelAttendanceStudent])
 async def roster(
-    day: date = date.today(),
+    day: date = tenant_today(),
     room_id: str | None = None,
     hostel_id: str | None = None,
     access: ContextualAccess = Depends(require_capability(Capability.ATTENDANCE_VIEW)),
@@ -82,7 +83,7 @@ async def save_marks(
 
 @router.get("/summary", response_model=schemas.HostelAttendanceSummaryResponse)
 async def summary(
-    day: date = date.today(),
+    day: date = tenant_today(),
     hostel_id: str | None = None,
     access: ContextualAccess = Depends(require_capability(Capability.ATTENDANCE_VIEW)),
 ):

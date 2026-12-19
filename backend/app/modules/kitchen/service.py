@@ -16,6 +16,7 @@ from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 
 from app.core.database import get_session_factory
+from app.core.time import today as tenant_today
 from app.models.hostel import Hostel, HostelRoom, HostelSeat
 from app.models.inventory import StockLocation, Supplier, Unit, UnitConversion
 from app.models.kitchen import (
@@ -1823,7 +1824,7 @@ class KitchenService:
         async with factory() as session:
             payload = dict(data)
             ingredients = payload.pop("ingredients", [])
-            effective_from = payload.pop("effective_from", None) or date.today()
+            effective_from = payload.pop("effective_from", None) or tenant_today()
             recipe = Recipe(id=_new_id(), institution_id=tenant_id, **payload)
             session.add(recipe)
             await session.flush()
@@ -1904,7 +1905,7 @@ class KitchenService:
                 raise ValueError("RECIPE_NOT_FOUND")
             ingredients = data.get("ingredients", [])
             publish = bool(data.get("publish", False))
-            effective_from = data.get("effective_from") or date.today()
+            effective_from = data.get("effective_from") or tenant_today()
             max_no = (
                 await session.execute(
                     select(func.max(RecipeVersion.version_no)).where(
@@ -2847,7 +2848,7 @@ class KitchenService:
                 id=_new_id(),
                 institution_id=tenant_id,
                 hostel_id=hostel_id,
-                plan_date=data.get("plan_date") or date.today(),
+                plan_date=data.get("plan_date") or tenant_today(),
                 status="DRAFT",
                 notes="Generated from meal-plan shortages",
                 requested_by=actor_id,
@@ -3954,7 +3955,7 @@ class KitchenService:
     ) -> dict:
         factory = get_session_factory()
         async with factory() as session:
-            today = date.today()
+            today = tenant_today()
             member_stmt = select(func.count(HostelMember.id)).where(
                 HostelMember.institution_id == tenant_id,
                 HostelMember.is_active.is_(True),

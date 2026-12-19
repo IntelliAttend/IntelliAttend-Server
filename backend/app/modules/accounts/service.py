@@ -17,6 +17,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.database import get_session_factory
 from app.core.tenancy.repository import scope_select
+from app.core.time import today as tenant_today
 
 VOUCHER_TYPES = ("PAYMENT", "RECEIPT", "CONTRA", "JOURNAL", "DEBIT_NOTE", "CREDIT_NOTE")
 ACCOUNT_TYPES = ("CASH", "BANK", "RECEIVABLE", "PAYABLE", "GENERAL")
@@ -820,7 +821,7 @@ class AccountsService:
     ) -> str:
         from app.models import VoucherSequence
 
-        voucher_date = voucher_date or date.today()
+        voucher_date = voucher_date or tenant_today()
         settings = await AccountsService._accounts_settings_row(session, tenant_id)
         fy = await AccountsService._financial_year_for(session, tenant_id, voucher_date)
         fy_id = fy.id if fy is not None else None
@@ -871,7 +872,7 @@ class AccountsService:
 
         if voucher_type not in VOUCHER_TYPES:
             raise AccountsError("INVALID_VOUCHER_TYPE")
-        on_date = _date(voucher_date or date.today())
+        on_date = _date(voucher_date or tenant_today())
         factory = get_session_factory()
         async with factory() as session:
             settings = await AccountsService._accounts_settings_row(session, tenant_id)
@@ -1018,7 +1019,7 @@ class AccountsService:
         async with factory() as session:
             raw_settings = await AccountsService._accounts_settings_row(session, tenant_id)
             _assert_period_open(raw_settings, voucher_date)
-            today = date.today()
+            today = tenant_today()
             allow_future = bool(getattr(raw_settings, "allow_future_dates", False)) if raw_settings is not None else False
             if voucher_date > today and not allow_future:
                 raise AccountsError("FUTURE_DATE_NOT_ALLOWED")
@@ -1874,7 +1875,7 @@ class AccountsService:
             # Both are payments: expense debit, cash/bank credit.
             voucher_type = "PAYMENT"
         amount = AccountsService._entry_amount(data)
-        voucher_date = _date(data.get("voucher_date") or date.today())
+        voucher_date = _date(data.get("voucher_date") or tenant_today())
         party_name = str(data.get("party_name") or "").strip()
         payee_type_id = str(data.get("payee_type_id") or "").strip() or None
         narration = str(data.get("narration") or data.get("description") or "").strip()
@@ -3081,7 +3082,7 @@ class AccountsService:
                     LedgerEntry(
                         id=_id(), institution_id=tenant_id, voucher_id=row.id,
                         account_id=entry.account_id, head_id=entry.head_id,
-                        entry_date=date.today(), value_date=date.today(),
+                        entry_date=tenant_today(), value_date=tenant_today(),
                         debit=entry.credit, credit=entry.debit, balance_after=balance,
                         source_domain=row.source_domain, reference_no=row.reference_no,
                         narration=f"Reversal: {entry.narration or ''}".strip(),
@@ -3239,7 +3240,7 @@ class AccountsService:
         voucher_no = await AccountsService._next_voucher_no(session, tenant_id, "RECEIPT")
         voucher = Voucher(
             id=_id(), institution_id=tenant_id, voucher_no=voucher_no,
-            voucher_date=date.today(), voucher_type="RECEIPT", source_domain="FEES",
+            voucher_date=tenant_today(), voucher_type="RECEIPT", source_domain="FEES",
             campus_id=payload.get("campus_id"), payment_mode=mode,
             reference_no=receipt_id,
             description=f"Fee receipt {payload.get('number') or receipt_id}",
@@ -3388,7 +3389,7 @@ class AccountsService:
         payment_mode = str(payload.get("payment_mode") or "CASH").upper()
         voucher = Voucher(
             id=_id(), institution_id=tenant_id, voucher_no=voucher_no,
-            voucher_date=date.today(), voucher_type="JOURNAL", source_domain="STORES",
+            voucher_date=tenant_today(), voucher_type="JOURNAL", source_domain="STORES",
             payment_mode=payment_mode, reference_no=document_id,
             description=f"Stores {document_type} {payload.get('document_no') or document_id}",
             total_debit=amount, total_credit=amount, status="POSTED",
@@ -3534,7 +3535,7 @@ class AccountsService:
                     )
                 )
             ).scalar_one() or Decimal("0")
-            today = date.today()
+            today = tenant_today()
             today_collections = (
                 await session.execute(
                     select(func.coalesce(func.sum(LedgerEntry.credit), 0))
@@ -3946,7 +3947,7 @@ class AccountsService:
                 if settings is not None and settings.payment_modes
                 else list(DEFAULT_PAYMENT_MODES)
             )
-            today = date.today()
+            today = tenant_today()
             month_start = today.replace(day=1)
             fy_start, _fy_end = _fy_bounds(
                 int(settings.financial_year_start_month or 4) if settings else 4, today
@@ -4120,7 +4121,7 @@ class AccountsService:
         factory = get_session_factory()
         async with factory() as session:
             settings = await AccountsService._accounts_settings_row(session, tenant_id)
-            today = date.today()
+            today = tenant_today()
             month_start = today.replace(day=1)
             month_end = (
                 date(today.year + 1, 1, 1)
@@ -4392,7 +4393,7 @@ class AccountsService:
             master_types = [row.value for row in master_rows if row.kind == "TYPE"]
             master_stations = [row.value for row in master_rows if row.kind == "STATION"]
             master_categories = [row.value for row in master_rows if row.kind == "CATEGORY"]
-            today = date.today()
+            today = tenant_today()
             month_start = today.replace(day=1)
             fy_start, _fy_end = _fy_bounds(
                 int(settings.financial_year_start_month or 4) if settings else 4, today
@@ -5637,7 +5638,7 @@ class AccountsService:
         factory = get_session_factory()
         async with factory() as session:
             settings = await AccountsService._accounts_settings_row(session, tenant_id)
-            today = date.today()
+            today = tenant_today()
             fy_start, fy_end = _fy_bounds(
                 int(settings.financial_year_start_month or 4) if settings else 4, today
             )
@@ -6148,7 +6149,7 @@ class AccountsService:
             raise AccountsError("CHEQUE_AMOUNT_MUST_BE_POSITIVE")
         if amount > MAX_AMOUNT:
             raise AccountsError("AMOUNT_TOO_LARGE")
-        cheque_date = _date(data.get("cheque_date") or date.today())
+        cheque_date = _date(data.get("cheque_date") or tenant_today())
 
         student_id = data.get("student_id") or None
         if student_id:
@@ -6209,7 +6210,7 @@ class AccountsService:
                 prefix="ACK",
                 session=session,
             )
-        ack_date = _date(data.get("acknowledgement_date") or date.today())
+        ack_date = _date(data.get("acknowledgement_date") or tenant_today())
         expected = data.get("expected_clearance_date")
         expected_date = _date(expected) if expected else None
         if expected_date is not None and expected_date < cheque_date:
@@ -6274,7 +6275,7 @@ class AccountsService:
     def _cheque_list_filters(filters: dict | None) -> dict:
         filters = filters or {}
         return {
-            "as_on": filters.get("as_on") or date.today().isoformat(),
+            "as_on": filters.get("as_on") or tenant_today().isoformat(),
             "firm_id": filters.get("firm_id") or None,
             "bank_name": filters.get("bank_name") or None,
             "status": filters.get("status") or None,
@@ -6740,7 +6741,7 @@ class AccountsService:
         ids = list(dict.fromkeys(str(c).strip() for c in (cheque_ids or []) if str(c).strip()))
         if not ids:
             raise AccountsError("NO_CHEQUES_SELECTED")
-        sent_on_date = _date(sent_on) if sent_on else date.today()
+        sent_on_date = _date(sent_on) if sent_on else tenant_today()
         factory = get_session_factory()
         async with factory() as session:
             rows = (
@@ -7065,7 +7066,7 @@ class AccountsService:
                 LedgerEntry(
                     id=_id(), institution_id=tenant_id, voucher_id=voucher.id,
                     account_id=entry.account_id, head_id=entry.head_id,
-                    entry_date=date.today(), value_date=date.today(),
+                    entry_date=tenant_today(), value_date=tenant_today(),
                     debit=entry.credit, credit=entry.debit, balance_after=balance,
                     source_domain=voucher.source_domain, reference_no=voucher.reference_no,
                     narration=f"Reversal: {entry.narration or ''}".strip(),
@@ -7103,7 +7104,7 @@ class AccountsService:
         ids = list(dict.fromkeys(str(c).strip() for c in (cheque_ids or []) if str(c).strip()))
         if not ids:
             raise AccountsError("NO_CHEQUES_SELECTED")
-        cleared = _date(cleared_on) if cleared_on else date.today()
+        cleared = _date(cleared_on) if cleared_on else tenant_today()
         factory = get_session_factory()
         async with factory() as session:
             rows = (
@@ -7245,7 +7246,7 @@ class AccountsService:
             raise AccountsError("INVALID_RETURN_REASON")
         if reason == "Other" and not (remarks or "").strip():
             raise AccountsError("RETURN_REMARKS_REQUIRED")
-        returned = _date(returned_on) if returned_on else date.today()
+        returned = _date(returned_on) if returned_on else tenant_today()
         factory = get_session_factory()
         async with factory() as session:
             rows = (
@@ -7447,12 +7448,12 @@ class AccountsService:
             row.updated_by = actor_id
             if to_status == "SENT_FOR_CLEARANCE":
                 row.sent_for_clearance_date = (
-                    _date(data.get("deposit_date")) if data.get("deposit_date") else date.today()
+                    _date(data.get("deposit_date")) if data.get("deposit_date") else tenant_today()
                 )
                 row.deposit_date = row.sent_for_clearance_date
             if to_status in ("CLEARED", "BOUNCED"):
                 row.clearance_date = (
-                    _date(data.get("clearance_date")) if data.get("clearance_date") else date.today()
+                    _date(data.get("clearance_date")) if data.get("clearance_date") else tenant_today()
                 )
                 if data.get("transaction_reference"):
                     row.transaction_reference = data["transaction_reference"]

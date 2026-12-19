@@ -10,6 +10,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
+from app.core.time import now as tenant_now
 from app.modules.accounts.exports import (
     BLUE,
     BORDER,
@@ -92,7 +93,7 @@ def export_listing_excel(kind: str, listing: dict[str, Any]) -> bytes:
     header_row = _style_sheet(
         sheet, f"{listing.get('institution_name') or 'IntelliAttend'} — {label.title()}",
         [f"Filtered records: {listing.get('total')}", f"Filtered amount: {_money(listing.get('total_amount'))}",
-         f"Generated: {datetime.now().strftime('%d-%m-%Y %H:%M')}"],
+         f"Generated: {tenant_now().strftime('%d-%m-%Y %H:%M')}"],
         [label_ for _, label_, _ in spec], widths,
     )
     last = _write_rows(sheet, listing.get("items") or [], columns, header_row)
@@ -169,7 +170,7 @@ def export_report_excel(data: dict[str, Any]) -> bytes:
     header_row = _style_sheet(
         sheet, f"{data.get('institution_name') or 'Student Expenses'} — {data.get('report_type', 'report').replace('_', ' ').title()}",
         [f"Period: {data.get('date_from')} to {data.get('date_to')}",
-         f"Records: {data.get('total_rows')}", f"Generated: {datetime.now().strftime('%d-%m-%Y %H:%M')}"],
+         f"Records: {data.get('total_rows')}", f"Generated: {tenant_now().strftime('%d-%m-%Y %H:%M')}"],
         labels, [18] * len(labels),
     )
     last = _write_rows(sheet, data.get("rows") or [], keys, header_row)
