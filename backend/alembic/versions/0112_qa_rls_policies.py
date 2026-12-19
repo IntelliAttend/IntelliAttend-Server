@@ -38,7 +38,7 @@ def upgrade() -> None:
     if bind.dialect.name != "postgresql":
         return
     for table in TABLES:
-        if not bind.execute(sa.text("SELECT to_regclass(:t)"), {"t": table}).first():
+        if bind.execute(sa.text("SELECT to_regclass(:t)"), {"t": table}).scalar() is None:
             continue
         exists = bind.execute(
             sa.text(
