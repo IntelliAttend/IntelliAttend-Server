@@ -5,6 +5,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
 
 from app.core.database import get_session_factory
+from app.core.tenancy.context import get_tenant_context
 from app.core.tenancy.repository import scope_select
 from app.models.department import Course, Section
 from app.models.faculty_allocation import FacultyAllocation
@@ -32,6 +33,9 @@ class AllocationService:
             stmt = scope_select(select(FacultyAllocation), FacultyAllocation)
             count_stmt = select(func.count(FacultyAllocation.id))
 
+            ctx = get_tenant_context()
+            if ctx is not None:
+                institution_id = getattr(ctx, "tenant_id", None)
             if institution_id:
                 stmt = stmt.where(FacultyAllocation.institution_id == institution_id)
                 count_stmt = count_stmt.where(FacultyAllocation.institution_id == institution_id)
@@ -120,7 +124,7 @@ class AllocationService:
             return _serialize_allocation(alloc, faculty_map, course_map, section_map, reg_map)  # type: ignore[no-any-return]
 
     @staticmethod
-    async def create_allocation(data: dict) -> dict:
+    async def create_allocation(data: dict, institution_id: str | None = None) -> dict:
         factory = get_session_factory()
         async with factory() as session:
             # Check for duplicate

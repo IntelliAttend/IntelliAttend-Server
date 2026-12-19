@@ -43,6 +43,8 @@ from app.core.tenancy.repository import scope_select
 
 logger = logging.getLogger(__name__)
 
+_REVOCATION_CACHE: dict[str, float] = {}
+
 # auto_error=False: the admin SPA authenticates with the httpOnly
 # `ia_session` cookie (set by POST /auth/session) and only falls back to a
 # Bearer header when it has one in memory. Mobile/API clients keep using
@@ -881,3 +883,8 @@ async def _verify_firebase_token(token: str) -> dict[str, Any]:
             status_code=status.HTTP_403_FORBIDDEN,
             detail="User account has been disabled",
         )
+    except Exception as exc:  # noqa: BLE001 - identity provider outage must fail closed
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Identity provider unavailable",
+        ) from exc

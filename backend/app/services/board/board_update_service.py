@@ -1,3 +1,9 @@
+import re
+import struct
+
+_VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
+MAX_FIRMWARE_BYTES = 20 * 1024 * 1024
+
 import hashlib
 import json
 import logging
@@ -157,6 +163,7 @@ class BoardUpdateService:
         force: bool = True,
         rollout_percentage: int = 100,
         flutter_version: str = "",
+        filename: str | None = None,
     ) -> dict:
         """Upload a new update version. Stores installer on disk and manifest in DB.
         `version` is the 4-part dots format (5.5.0.12) used for filenames.
@@ -224,3 +231,27 @@ class BoardUpdateService:
                     }
                 )
         return versions
+
+
+def validate_version_token(version: str) -> str:
+    """Return the version if it is a safe token, else raise ValueError."""
+    if not version or len(version) > 32 or not _VERSION_RE.match(version) or ".." in version:
+        raise ValueError("INVALID_VERSION")
+    return version
+
+
+def validate_firmware_content(content: bytes, filename: str | None = None) -> None:
+    """Content-level firmware validation (PE/MZ signature, size)."""
+    if filename is not None and not filename.lower().endswith(".exe"):
+        raise ValueError("INVALID_FIRMWARE_TYPE")
+    if not content:
+        raise ValueError("FIRMWARE_EMPTY")
+    if len(content) > MAX_FIRMWARE_BYTES:
+        raise ValueError("FIRMWARE_TOO_LARGE")
+    if len(content) < 64 or content[:2] != b"MZ":
+        raise ValueError("INVALID_FIRMWARE_TYPE")
+    (e_lfanew,) = struct.unpack_from("<I", content, 0x3C)
+    if e_lfanew <= 0 or e_lfanew + 4 > len(content):
+        raise ValueError("INVALID_FIRMWARE_TYPE")
+    if content[e_lfanew : e_lfanew + 4] != b"PE\x00\x00":
+        raise ValueError("INVALID_FIRMWARE_TYPE")

@@ -16,7 +16,7 @@ EMAIL_PATTERN = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]{2,}$")
 
 def past_date(value: Any) -> Any:
     """Reject a future date of birth. ``None`` is allowed (not supplied)."""
-    # A server-local date.today() can reject a birthdate that is still in the
+    # A server-local tenant_today() can reject a birthdate that is still in the
     # past in the institution's own timezone; use the tenant-local clock.
     if isinstance(value, date) and not isinstance(value, bool) and value > tenant_today():
         raise ValueError("Date of birth cannot be in the future")

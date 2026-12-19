@@ -1,10 +1,32 @@
 from app.models.academic_term import AcademicTerm
+from app.models.accounts import (
+    Account,
+    AccountHead,
+    AccountOpening,
+    AccountsAuditEvent,
+    AccountsNotificationHistory,
+    AccountsNotificationSetting,
+    AccountsSettings,
+    Cheque,
+    ChequeEvent,
+    FinancialYear,
+    FuelEntry,
+    FuelMaster,
+    LedgerEntry,
+    PayeeType,
+    Vehicle,
+    VehicleExpense,
+    Voucher,
+    VoucherLine,
+    VoucherSequence,
+)
 from app.models.additional_info import StudentAdditionalInfo
 from app.models.admission import Admission
 from app.models.admission_batch import AdmissionBatch
 from app.models.admission_info import AdmissionContact, StudentAddress, StudentGuardian
 from app.models.artifact import Artifact, ArtifactUsage
 from app.models.attendance_session import (
+    AttendanceAudit,
     AttendanceRecord,
     AttendanceSession,
     AttendanceSummary,
@@ -19,26 +41,10 @@ from app.models.board_profile import BoardProfile
 from app.models.board_update_log import BoardUpdateLog
 from app.models.calendar_day import CalendarDay
 from app.models.campus import Campus
-from app.models.checklist import (
-    ChecklistInstance,
-    ChecklistItem,
-    ChecklistTemplate,
-)
-from app.models.department import (
-    Course,
-    CourseOffering,
-    Department,
-    Device,
-    Program,
-    Room,
-    Section,
-)
+from app.models.checklist import ChecklistInstance, ChecklistItem, ChecklistTemplate
+from app.models.department import Course, CourseOffering, Department, Device, Program, Room, Section
 from app.models.device_token import DeviceToken
-from app.models.discipline import (
-    DisciplineCategory,
-    DisciplineRecord,
-    DisciplineType,
-)
+from app.models.discipline import DisciplineCategory, DisciplineRecord, DisciplineType
 from app.models.document import StudentDocument
 from app.models.document_series import DocumentSeries
 from app.models.domain_event import DomainEventRecord
@@ -89,6 +95,27 @@ from app.models.fee import (
     FeeStructureLine,
 )
 from app.models.firmware_release import FirmwareRelease
+from app.models.hostel import (
+    Hostel,
+    HostelAllocation,
+    HostelAllocationHistory,
+    HostelBedAllocationHistory,
+    HostelBedTemporaryAvailability,
+    HostelBlock,
+    HostelFloor,
+    HostelGuestAllocation,
+    HostelGuestRecord,
+    HostelItem,
+    HostelItemInventory,
+    HostelPlan,
+    HostelPlanItem,
+    HostelPlanPurchase,
+    HostelPlanPurchaseItem,
+    HostelRoom,
+    HostelSeat,
+    HostelSeatBlock,
+    RoomCategory,
+)
 from app.models.id_card import IdCardDomain, IdCardOrder, IdCardTemplate
 from app.models.idcard_platform import (
     IdcardConfigurationAudit,
@@ -125,6 +152,37 @@ from app.models.institution_user_group import (
     InstitutionUserGroupRole,
 )
 from app.models.integration import ApiKey, WebhookDelivery, WebhookEndpoint
+from app.models.inventory import StockLocation, Supplier, Unit, UnitConversion
+from app.models.kitchen import (
+    DailyMealCount,
+    HostelMember,
+    Ingredient,
+    IngredientCategory,
+    IngredientUnitConversion,
+    KitchenAuditEvent,
+    KitchenConsumption,
+    KitchenConsumptionItem,
+    KitchenIssue,
+    KitchenIssueItem,
+    KitchenStockBalance,
+    KitchenStockBatch,
+    KitchenStockLedger,
+    KitchenWastage,
+    KitchenWastageItem,
+    MealPlan,
+    MealPlanItem,
+    MealPlanRequirement,
+    MealSession,
+    Menu,
+    MenuItem,
+    PurchasePlan,
+    PurchasePlanItem,
+    PurchaseReceipt,
+    PurchaseReceiptItem,
+    Recipe,
+    RecipeIngredient,
+    RecipeVersion,
+)
 from app.models.leave_request import LeaveRequest
 from app.models.media_push import MediaPushSession
 from app.models.medical_record import (
@@ -141,23 +199,14 @@ from app.models.notification_master import NotificationMaster
 from app.models.notification_metric import NotificationMetric
 from app.models.notification_preference import NotificationPreference
 from app.models.office_use import StudentOfficeFlag, StudentOfficeUse
-from app.models.org_structure import RoleBundle, ScopeAssignment, ScopeNode
+from app.models.org_structure import OrgAssignment, OrgUnit, RoleBundle, ScopeAssignment, ScopeNode
 from app.models.period_grid import Period, PeriodGrid, TimePattern
 from app.models.phone_otp import PhoneOtpChallenge
 from app.models.plan_definition import PlanDefinition
 from app.models.platform_admin import PlatformAdmin
 from app.models.platform_audit import PlatformAuditEvent
-from app.models.progression import (
-    AlumniRecord,
-    StudentPromotion,
-    StudentTransfer,
-)
-from app.models.report import (
-    ReportColumnDef,
-    ReportDefinition,
-    ReportSavedView,
-    ReportTemplate,
-)
+from app.models.progression import AlumniRecord, StudentPromotion, StudentTransfer
+from app.models.report import ReportColumnDef, ReportDefinition, ReportSavedView, ReportTemplate
 from app.models.resource import Resource
 from app.models.rfid import (
     RfidAccessPolicy,
@@ -173,6 +222,29 @@ from app.models.role_capability import RoleCapability
 from app.models.role_capability_override import RoleCapabilityOverride
 from app.models.sibling import StudentSibling
 from app.models.slot_definition import SlotDefinition
+from app.models.stores import (
+    ItemCategory,
+    StockBalance,
+    StockBatch,
+    StockLedger,
+    StoreCustomer,
+    StoreDocument,
+    StoreDocumentItem,
+    StoreItem,
+    StoresAuditEvent,
+    StoreTaxRate,
+)
+from app.models.student_expenses import (
+    ExpenseCategory,
+    MessAttendance,
+    StudentDeposit,
+    StudentExpenseAccount,
+    StudentExpenseItem,
+    StudentExpenseLedger,
+    StudentExpensesAuditEvent,
+    StudentExpenseTransaction,
+    StudentPayback,
+)
 from app.models.student_note import StudentNote
 from app.models.student_profile import StudentProfile
 from app.models.support_session import PlatformSupportSession
@@ -194,12 +266,9 @@ from app.models.timetable_version import TimetableEntry, TimetableEntryOverride,
 from app.models.transport import BusBoarding, BusDevice, BusPosition, BusTrip
 from app.models.user import User
 from app.models.user_campus import UserCampus
+from app.models.user_role_assignment import UserRoleAssignment
 from app.models.withdrawal import StudentWithdrawal
-from app.models.workflow import (
-    WorkflowDefinition,
-    WorkflowInstance,
-    WorkflowTransition,
-)
+from app.models.workflow import WorkflowDefinition, WorkflowInstance, WorkflowTransition
 
 __all__ = [
     "IdempotencyKey",
@@ -377,7 +446,6 @@ __all__ = [
     "BoardUpdateLog",
     "FacultyPeriodAlert",
     "MediaPushSession",
-    # Syllabus & Curriculum
     "Regulation",
     "SubjectSyllabus",
     "SyllabusUnit",
@@ -385,4 +453,97 @@ __all__ = [
     "SubjectTextbook",
     "CourseOutcome",
     "TopicCompletion",
+    "Account",
+    "AccountHead",
+    "AccountOpening",
+    "AccountsAuditEvent",
+    "AccountsNotificationHistory",
+    "AccountsNotificationSetting",
+    "AccountsSettings",
+    "Cheque",
+    "ChequeEvent",
+    "FuelMaster",
+    "FinancialYear",
+    "FuelEntry",
+    "LedgerEntry",
+    "PayeeType",
+    "Vehicle",
+    "VehicleExpense",
+    "Voucher",
+    "VoucherLine",
+    "VoucherSequence",
+    "OrgAssignment",
+    "OrgUnit",
+    "UserRoleAssignment",
+    "Hostel",
+    "HostelBlock",
+    "HostelFloor",
+    "RoomCategory",
+    "HostelRoom",
+    "HostelSeat",
+    "HostelAllocation",
+    "HostelAllocationHistory",
+    "HostelBedAllocationHistory",
+    "HostelBedTemporaryAvailability",
+    "HostelGuestAllocation",
+    "HostelGuestRecord",
+    "HostelSeatBlock",
+    "HostelItem",
+    "HostelItemInventory",
+    "HostelPlan",
+    "HostelPlanItem",
+    "HostelPlanPurchase",
+    "HostelPlanPurchaseItem",
+    "StockLocation",
+    "Unit",
+    "UnitConversion",
+    "Supplier",
+    "IngredientCategory",
+    "Ingredient",
+    "IngredientUnitConversion",
+    "HostelMember",
+    "MealSession",
+    "DailyMealCount",
+    "Menu",
+    "MenuItem",
+    "Recipe",
+    "RecipeVersion",
+    "RecipeIngredient",
+    "MealPlan",
+    "MealPlanItem",
+    "MealPlanRequirement",
+    "KitchenStockBatch",
+    "KitchenStockBalance",
+    "KitchenStockLedger",
+    "PurchasePlan",
+    "PurchasePlanItem",
+    "PurchaseReceipt",
+    "PurchaseReceiptItem",
+    "KitchenIssue",
+    "KitchenIssueItem",
+    "KitchenConsumption",
+    "KitchenConsumptionItem",
+    "KitchenWastage",
+    "KitchenWastageItem",
+    "KitchenAuditEvent",
+    "ItemCategory",
+    "StoreItem",
+    "StoreCustomer",
+    "StoreTaxRate",
+    "StockBatch",
+    "StockBalance",
+    "StockLedger",
+    "StoreDocument",
+    "StoreDocumentItem",
+    "StoresAuditEvent",
+    "ExpenseCategory",
+    "MessAttendance",
+    "StudentDeposit",
+    "StudentExpenseAccount",
+    "StudentExpenseItem",
+    "StudentExpenseLedger",
+    "StudentExpenseTransaction",
+    "StudentExpensesAuditEvent",
+    "StudentPayback",
+    "AttendanceAudit",
 ]

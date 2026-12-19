@@ -1,3 +1,7 @@
+from sqlalchemy import select
+
+from app.core.websocket_tickets import TicketError, validate_ticket_payload
+
 """
 Unified WebSocket — single endpoint for all IntelliAttend clients.
 
@@ -64,6 +68,7 @@ router = APIRouter()
 
 class WSTicketRequest(BaseModel):
     session_id: str | None = None
+    purpose: str = "web"
 
 
 @router.post("/api/v1/ws/ticket")
@@ -1697,3 +1702,121 @@ async def session_websocket(websocket: WebSocket, session_id: str):
             await websocket.close(code=1008, reason=f"Auth error: {str(e)}")
         except Exception as inner_e:
             logger.warning("SESSION WS failed to accept before close: %s", inner_e)
+
+
+async def _redeem_ws_ticket(ticket: str) -> dict | None:
+    """Redeem a single-use WS ticket -> resolved principal dict or None.
+
+    QE-002: validates expiry/purpose, re-resolves the principal from the
+    database and requires role + tenant to still match the ticket (fails
+    closed on any mismatch). Ticket values are never logged. Legacy
+    (pre-v2) board tickets skip DB re-resolution for transition
+    compatibility — they are board-purpose only by construction.
+    """
+
+    try:
+        from app.core.redis import redis_client as ws_redis
+    except Exception:
+        return None
+    if not ws_redis:
+        return None
+    try:
+        raw = await ws_redis.getdel(f"ws_ticket:{ticket}")
+    except Exception:
+        return None
+    if not raw:
+        return None
+    try:
+        payload = validate_ticket_payload(json.loads(raw))
+    except (TicketError, ValueError, TypeError):
+        return None
+
+    purpose = payload.get("purpose", "")
+    session_id = payload.get("session_id", "") or ""
+    ticket_user_id = payload.get("user_id", "") or ""
+    ticket_role = payload.get("role", "") or ""
+    board_id = payload.get("board_id") or ticket_user_id
+
+    if payload.get("legacy"):
+        return {
+            "user_id": ticket_user_id,
+            "role": ticket_role,
+            "tenant_id": "",
+            "section_id": None,
+            "faculty_id": ticket_user_id if ticket_role == "faculty" else None,
+            "purpose": purpose,
+            "session_id": session_id,
+            "board_id": board_id,
+        }
+
+    uid = payload.get("uid", "") or ""
+    ticket_tenant = payload.get("tenant_id", "") or ""
+
+    if not ticket_tenant:
+        # Platform principal: must still be an active platform admin.
+        if purpose != "web" or not uid or ticket_role != "super_admin":
+            return None
+        from app.core.tenancy.platform_auth import resolve_platform_admin
+
+        try:
+            admin = await resolve_platform_admin(uid)
+        except Exception:
+            return None
+        if admin is None:
+            return None
+        return {
+            "user_id": ticket_user_id,
+            "role": ticket_role,
+            "tenant_id": "",
+            "section_id": None,
+            "faculty_id": None,
+            "purpose": purpose,
+            "session_id": session_id,
+            "board_id": None,
+        }
+
+    user_repo = UserRepository()
+    user_doc = None
+    with system_context("ws-auth-ticket"):
+        if uid:
+            user_doc = await user_repo.get_user_by_firebase_uid(uid)
+        if not user_doc and ticket_user_id:
+            from app.core.database import get_session_factory
+            from app.models.user import User
+
+            # The ticket is minted server-side from the authenticated Firebase
+            # connection. Scope the fallback read to that tenant; never fetch a
+            # tenant-owned row by primary key across the tenant boundary.
+            set_tenant_context(
+                TenantContext(
+                    tenant_id=ticket_tenant,
+                    user_id=ticket_user_id,
+                    role=ticket_role,
+                )
+            )
+            factory = get_session_factory()
+            async with factory() as s:
+                stmt = scope_select(select(User), User).where(User.id == ticket_user_id)
+                user_doc = (await s.execute(stmt)).scalar_one_or_none()
+    if not user_doc:
+        return None
+    if (getattr(user_doc, "role", "") or "") != ticket_role:
+        return None
+    if str(getattr(user_doc, "institution_id", "") or "") != str(ticket_tenant):
+        return None
+    section_id = getattr(user_doc, "section_id", "") or None
+    if ticket_role == "student" and not section_id:
+        return None
+    resolved_id = getattr(user_doc, "id", "") or ticket_user_id
+    return {
+        "user_id": resolved_id,
+        "role": ticket_role,
+        "tenant_id": ticket_tenant,
+        "section_id": section_id,
+        "faculty_id": resolved_id if ticket_role == "faculty" else None,
+        "purpose": purpose,
+        "session_id": session_id,
+        "board_id": board_id if purpose == "board" else None,
+    }
+
+

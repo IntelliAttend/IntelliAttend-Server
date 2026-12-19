@@ -30,7 +30,7 @@ class DepartmentService:
             ]
 
     @staticmethod
-    async def create_department(data: dict) -> dict:
+    async def create_department(data: dict, institution_id: str | None = None) -> dict:
         factory = get_session_factory()
         async with factory() as session:
             tenant_id = get_required_tenant().tenant_id

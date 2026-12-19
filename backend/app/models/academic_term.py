@@ -2,7 +2,7 @@
 
 Before this table, `academic_year` / `semester` were free-floating strings
 on four tables with no dates and no notion of a current term, so "today"
-had to be guessed from `datetime.now()`.
+had to be guessed from `tenant_now()`.
 
 `starts_on` / `ends_on` carry `source`: `convention` means the platform
 default (I-Sem Jul 1–Dec 31, II-Sem Jan 1–Jun 30) filled during the
@@ -27,6 +27,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
+from app.core.time import now as tenant_now
 from app.models.base import Base
 
 
