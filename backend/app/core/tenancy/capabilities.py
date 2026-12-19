@@ -54,7 +54,88 @@ class Capability(StrEnum):
     LEAVE_APPROVE = "leave.approve"
     SETTINGS_EDIT = "settings.edit"
     USER_MANAGE = "user.manage"
-    # Identity cards + physical RFID credentials (see C:\Dev\todolist.Md)
+    ACCESS_ASSIGN = "access.assign"
+    KITCHEN_VIEW = "kitchen.view"
+    KITCHEN_MEMBER_MANAGE = "kitchen.member.manage"
+    KITCHEN_MENU_MANAGE = "kitchen.menu.manage"
+    KITCHEN_RECIPE_MANAGE = "kitchen.recipe.manage"
+    KITCHEN_INGREDIENT_MANAGE = "kitchen.ingredient.manage"
+    KITCHEN_STOCK_VIEW = "kitchen.stock.view"
+    KITCHEN_STOCK_POST = "kitchen.stock.post"
+    KITCHEN_PLAN_MANAGE = "kitchen.plan.manage"
+    KITCHEN_PLAN_APPROVE = "kitchen.plan.approve"
+    KITCHEN_PURCHASE_MANAGE = "kitchen.purchase.manage"
+    KITCHEN_PURCHASE_APPROVE = "kitchen.purchase.approve"
+    KITCHEN_ISSUE_POST = "kitchen.issue.post"
+    KITCHEN_CONSUMPTION_POST = "kitchen.consumption.post"
+    KITCHEN_WASTAGE_POST = "kitchen.wastage.post"
+    KITCHEN_REPORT_VIEW = "kitchen.report.view"
+    KITCHEN_REPORT_EXPORT = "kitchen.report.export"
+    KITCHEN_AUDIT_VIEW = "kitchen.audit.view"
+    HOSTEL_VIEW = "hostel.view"
+    HOSTEL_SEAT_MANAGE = "hostel.seat.manage"
+    HOSTEL_ALLOCATE = "hostel.allocate"
+    HOSTEL_REPORT_VIEW = "hostel.report.view"
+    HOSTEL_PLAN_VIEW = "hostel.plan.view"
+    HOSTEL_PLAN_MANAGE = "hostel.plan.manage"
+    HOSTEL_PLAN_PURCHASE = "hostel.plan.purchase"
+    HOSTEL_PLAN_REPORT_VIEW = "hostel.plan.report.view"
+    HOSTEL_GUEST_MANAGE = "hostel.guest.manage"
+    HOSTEL_BED_AVAILABILITY_VIEW = "hostel.bed.view"
+    HOSTEL_BED_AVAILABILITY_APPROVE = "hostel.bed.approve"
+    ACCOUNTS_VIEW = "accounts.view"
+    ACCOUNTS_DASHBOARD_VIEW = "accounts.dashboard.view"
+    ACCOUNTS_VOUCHER_CREATE = "accounts.voucher.create"
+    ACCOUNTS_VOUCHER_EDIT = "accounts.voucher.edit"
+    ACCOUNTS_VOUCHER_APPROVE = "accounts.voucher.approve"
+    ACCOUNTS_VOUCHER_CANCEL = "accounts.voucher.cancel"
+    ACCOUNTS_LEDGER_MANAGE = "accounts.ledger.manage"
+    ACCOUNTS_VEHICLE_EXPENSE_MANAGE = "accounts.vehicle-expense.manage"
+    ACCOUNTS_VEHICLE_EXPENSE_APPROVE = "accounts.vehicle-expense.approve"
+    ACCOUNTS_VEHICLE_EXPENSE_VIEW = "accounts.vehicle-expense.view"
+    ACCOUNTS_VEHICLE_EXPENSE_CREATE = "accounts.vehicle-expense.create"
+    ACCOUNTS_VEHICLE_EXPENSE_EDIT = "accounts.vehicle-expense.edit"
+    ACCOUNTS_VEHICLE_EXPENSE_CANCEL = "accounts.vehicle-expense.cancel"
+    ACCOUNTS_VEHICLE_EXPENSE_PRINT = "accounts.vehicle-expense.print"
+    ACCOUNTS_VEHICLE_EXPENSE_EXPORT = "accounts.vehicle-expense.export"
+    ACCOUNTS_FUEL_MANAGE = "accounts.fuel.manage"
+    ACCOUNTS_FUEL_APPROVE = "accounts.fuel.approve"
+    ACCOUNTS_FUEL_VIEW = "accounts.fuel.view"
+    ACCOUNTS_FUEL_CREATE = "accounts.fuel.create"
+    ACCOUNTS_FUEL_EDIT = "accounts.fuel.edit"
+    ACCOUNTS_FUEL_CANCEL = "accounts.fuel.cancel"
+    ACCOUNTS_FUEL_PRINT = "accounts.fuel.print"
+    ACCOUNTS_FUEL_EXPORT = "accounts.fuel.export"
+    ACCOUNTS_CHEQUE_RECONCILE = "accounts.cheque.reconcile"
+    ACCOUNTS_CHEQUE_VIEW = "accounts.cheque.view"
+    ACCOUNTS_CHEQUE_SUBMIT = "accounts.cheque.submit"
+    ACCOUNTS_CHEQUE_EXPORT = "accounts.cheque.export"
+    ACCOUNTS_CHEQUE_CLEAR = "accounts.cheque.clear"
+
+    STORES_VIEW = "stores.view"
+    STORES_ITEM_MANAGE = "stores.item.manage"
+    STORES_PURCHASE_MANAGE = "stores.purchase.manage"
+    STORES_PURCHASE_APPROVE = "stores.purchase.approve"
+    STORES_SALE_MANAGE = "stores.sale.manage"
+    STORES_OUTWARD_MANAGE = "stores.outward.manage"
+    STORES_INWARD_MANAGE = "stores.inward.manage"
+    STORES_STOCK_MANAGE = "stores.stock.manage"
+    STORES_REPORT_VIEW = "stores.report.view"
+    STORES_REPORT_EXPORT = "stores.report.export"
+
+    # ── Student Expenses ────────────────────────────────────────────
+    STUDENT_EXPENSES_VIEW = "student-expenses.view"
+    STUDENT_EXPENSES_MANAGE = "student-expenses.manage"
+    STUDENT_EXPENSES_DEPOSIT = "student-expenses.deposit"
+    STUDENT_EXPENSES_PAYBACK_APPROVE = "student-expenses.payback.approve"
+    STUDENT_EXPENSES_ATTENDANCE = "student-expenses.attendance"
+    STUDENT_EXPENSES_REPORT_VIEW = "student-expenses.report.view"
+    STUDENT_EXPENSES_REPORT_EXPORT = "student-expenses.report.export"
+    ACCOUNTS_REPORT_VIEW = "accounts.report.view"
+
+    # ── Stores ──────────────────────────────────────────────────────
+    ACCOUNTS_REPORT_EXPORT = "accounts.report.export"
+    ACCOUNTS_SETTINGS_MANAGE = "accounts.settings.manage"
     IDCARD_VIEW = "idcard.view"
     IDCARD_ISSUE = "idcard.issue"
     IDCARD_MANAGE = "idcard.manage"
@@ -68,6 +149,7 @@ class Capability(StrEnum):
     EMPLOYEE_VIEW = "employee.view"
     EMPLOYEE_MANAGE = "employee.manage"
     EMPLOYEE_ONBOARDING = "employee.onboarding"
+    ACCOUNTS_AUDIT_VIEW = "accounts.audit.view"
 
 
 #: Each coarse capability is the alias of exactly one enforcement
@@ -94,6 +176,84 @@ CAPABILITY_PERMISSION: dict[Capability, Permission] = {
     Capability.LEAVE_APPROVE: Permission.LEAVE_APPROVE,
     Capability.SETTINGS_EDIT: Permission.CONFIG_UPDATE,
     Capability.USER_MANAGE: Permission.USER_UPDATE,
+    Capability.ACCESS_ASSIGN: Permission.ACCESS_ASSIGN,
+    Capability.KITCHEN_VIEW: Permission.KITCHEN_VIEW,
+    Capability.KITCHEN_MEMBER_MANAGE: Permission.KITCHEN_MEMBER_MANAGE,
+    Capability.KITCHEN_MENU_MANAGE: Permission.KITCHEN_MENU_MANAGE,
+    Capability.KITCHEN_RECIPE_MANAGE: Permission.KITCHEN_RECIPE_MANAGE,
+    Capability.KITCHEN_INGREDIENT_MANAGE: Permission.KITCHEN_INGREDIENT_MANAGE,
+    Capability.KITCHEN_STOCK_VIEW: Permission.KITCHEN_STOCK_VIEW,
+    Capability.KITCHEN_STOCK_POST: Permission.KITCHEN_STOCK_POST,
+    Capability.KITCHEN_PLAN_MANAGE: Permission.KITCHEN_PLAN_MANAGE,
+    Capability.KITCHEN_PLAN_APPROVE: Permission.KITCHEN_PLAN_APPROVE,
+    Capability.KITCHEN_PURCHASE_MANAGE: Permission.KITCHEN_PURCHASE_MANAGE,
+    Capability.KITCHEN_PURCHASE_APPROVE: Permission.KITCHEN_PURCHASE_APPROVE,
+    Capability.KITCHEN_ISSUE_POST: Permission.KITCHEN_ISSUE_POST,
+    Capability.KITCHEN_CONSUMPTION_POST: Permission.KITCHEN_CONSUMPTION_POST,
+    Capability.KITCHEN_WASTAGE_POST: Permission.KITCHEN_WASTAGE_POST,
+    Capability.KITCHEN_REPORT_VIEW: Permission.KITCHEN_REPORT_VIEW,
+    Capability.KITCHEN_REPORT_EXPORT: Permission.KITCHEN_REPORT_EXPORT,
+    Capability.KITCHEN_AUDIT_VIEW: Permission.KITCHEN_AUDIT_VIEW,
+    Capability.HOSTEL_VIEW: Permission.HOSTEL_VIEW,
+    Capability.HOSTEL_SEAT_MANAGE: Permission.HOSTEL_SEAT_MANAGE,
+    Capability.HOSTEL_ALLOCATE: Permission.HOSTEL_ALLOCATE,
+    Capability.HOSTEL_REPORT_VIEW: Permission.HOSTEL_REPORT_VIEW,
+    Capability.HOSTEL_PLAN_VIEW: Permission.HOSTEL_PLAN_VIEW,
+    Capability.HOSTEL_PLAN_MANAGE: Permission.HOSTEL_PLAN_MANAGE,
+    Capability.HOSTEL_PLAN_PURCHASE: Permission.HOSTEL_PLAN_PURCHASE,
+    Capability.HOSTEL_PLAN_REPORT_VIEW: Permission.HOSTEL_PLAN_REPORT_VIEW,
+    Capability.HOSTEL_GUEST_MANAGE: Permission.HOSTEL_GUEST_MANAGE,
+    Capability.HOSTEL_BED_AVAILABILITY_VIEW: Permission.HOSTEL_BED_AVAILABILITY_VIEW,
+    Capability.HOSTEL_BED_AVAILABILITY_APPROVE: Permission.HOSTEL_BED_AVAILABILITY_APPROVE,
+    Capability.ACCOUNTS_VIEW: Permission.ACCOUNTS_VIEW,
+    Capability.ACCOUNTS_DASHBOARD_VIEW: Permission.ACCOUNTS_DASHBOARD_VIEW,
+    Capability.ACCOUNTS_VOUCHER_CREATE: Permission.ACCOUNTS_VOUCHER_CREATE,
+    Capability.ACCOUNTS_VOUCHER_EDIT: Permission.ACCOUNTS_VOUCHER_EDIT,
+    Capability.ACCOUNTS_VOUCHER_APPROVE: Permission.ACCOUNTS_VOUCHER_APPROVE,
+    Capability.ACCOUNTS_VOUCHER_CANCEL: Permission.ACCOUNTS_VOUCHER_CANCEL,
+    Capability.ACCOUNTS_LEDGER_MANAGE: Permission.ACCOUNTS_LEDGER_MANAGE,
+    Capability.ACCOUNTS_VEHICLE_EXPENSE_MANAGE: Permission.ACCOUNTS_VEHICLE_EXPENSE_MANAGE,
+    Capability.ACCOUNTS_VEHICLE_EXPENSE_APPROVE: Permission.ACCOUNTS_VEHICLE_EXPENSE_APPROVE,
+    Capability.ACCOUNTS_VEHICLE_EXPENSE_VIEW: Permission.ACCOUNTS_VEHICLE_EXPENSE_VIEW,
+    Capability.ACCOUNTS_VEHICLE_EXPENSE_CREATE: Permission.ACCOUNTS_VEHICLE_EXPENSE_CREATE,
+    Capability.ACCOUNTS_VEHICLE_EXPENSE_EDIT: Permission.ACCOUNTS_VEHICLE_EXPENSE_EDIT,
+    Capability.ACCOUNTS_VEHICLE_EXPENSE_CANCEL: Permission.ACCOUNTS_VEHICLE_EXPENSE_CANCEL,
+    Capability.ACCOUNTS_VEHICLE_EXPENSE_PRINT: Permission.ACCOUNTS_VEHICLE_EXPENSE_PRINT,
+    Capability.ACCOUNTS_VEHICLE_EXPENSE_EXPORT: Permission.ACCOUNTS_VEHICLE_EXPENSE_EXPORT,
+    Capability.ACCOUNTS_FUEL_MANAGE: Permission.ACCOUNTS_FUEL_MANAGE,
+    Capability.ACCOUNTS_FUEL_APPROVE: Permission.ACCOUNTS_FUEL_APPROVE,
+    Capability.ACCOUNTS_FUEL_VIEW: Permission.ACCOUNTS_FUEL_VIEW,
+    Capability.ACCOUNTS_FUEL_CREATE: Permission.ACCOUNTS_FUEL_CREATE,
+    Capability.ACCOUNTS_FUEL_EDIT: Permission.ACCOUNTS_FUEL_EDIT,
+    Capability.ACCOUNTS_FUEL_CANCEL: Permission.ACCOUNTS_FUEL_CANCEL,
+    Capability.ACCOUNTS_FUEL_PRINT: Permission.ACCOUNTS_FUEL_PRINT,
+    Capability.ACCOUNTS_FUEL_EXPORT: Permission.ACCOUNTS_FUEL_EXPORT,
+    Capability.ACCOUNTS_CHEQUE_RECONCILE: Permission.ACCOUNTS_CHEQUE_RECONCILE,
+    Capability.ACCOUNTS_CHEQUE_VIEW: Permission.ACCOUNTS_CHEQUE_VIEW,
+    Capability.ACCOUNTS_CHEQUE_SUBMIT: Permission.ACCOUNTS_CHEQUE_SUBMIT,
+    Capability.ACCOUNTS_CHEQUE_EXPORT: Permission.ACCOUNTS_CHEQUE_EXPORT,
+    Capability.ACCOUNTS_CHEQUE_CLEAR: Permission.ACCOUNTS_CHEQUE_CLEAR,
+    Capability.STORES_VIEW: Permission.STORES_VIEW,
+    Capability.STORES_ITEM_MANAGE: Permission.STORES_ITEM_MANAGE,
+    Capability.STORES_PURCHASE_MANAGE: Permission.STORES_PURCHASE_MANAGE,
+    Capability.STORES_PURCHASE_APPROVE: Permission.STORES_PURCHASE_APPROVE,
+    Capability.STORES_SALE_MANAGE: Permission.STORES_SALE_MANAGE,
+    Capability.STORES_OUTWARD_MANAGE: Permission.STORES_OUTWARD_MANAGE,
+    Capability.STORES_INWARD_MANAGE: Permission.STORES_INWARD_MANAGE,
+    Capability.STORES_STOCK_MANAGE: Permission.STORES_STOCK_MANAGE,
+    Capability.STORES_REPORT_VIEW: Permission.STORES_REPORT_VIEW,
+    Capability.STORES_REPORT_EXPORT: Permission.STORES_REPORT_EXPORT,
+    Capability.STUDENT_EXPENSES_VIEW: Permission.STUDENT_EXPENSES_VIEW,
+    Capability.STUDENT_EXPENSES_MANAGE: Permission.STUDENT_EXPENSES_MANAGE,
+    Capability.STUDENT_EXPENSES_DEPOSIT: Permission.STUDENT_EXPENSES_DEPOSIT,
+    Capability.STUDENT_EXPENSES_PAYBACK_APPROVE: Permission.STUDENT_EXPENSES_PAYBACK_APPROVE,
+    Capability.STUDENT_EXPENSES_ATTENDANCE: Permission.STUDENT_EXPENSES_ATTENDANCE,
+    Capability.STUDENT_EXPENSES_REPORT_VIEW: Permission.STUDENT_EXPENSES_REPORT_VIEW,
+    Capability.STUDENT_EXPENSES_REPORT_EXPORT: Permission.STUDENT_EXPENSES_REPORT_EXPORT,
+    Capability.ACCOUNTS_REPORT_VIEW: Permission.ACCOUNTS_REPORT_VIEW,
+    Capability.ACCOUNTS_REPORT_EXPORT: Permission.ACCOUNTS_REPORT_EXPORT,
+    Capability.ACCOUNTS_SETTINGS_MANAGE: Permission.ACCOUNTS_SETTINGS_MANAGE,
+    Capability.ACCOUNTS_AUDIT_VIEW: Permission.ACCOUNTS_AUDIT_VIEW,
     Capability.IDCARD_VIEW: Permission.IDCARD_VIEW,
     Capability.IDCARD_ISSUE: Permission.IDCARD_ISSUE,
     Capability.IDCARD_MANAGE: Permission.IDCARD_MANAGE,
@@ -121,6 +281,198 @@ CAPABILITY_MODULE: dict[Capability, str] = {
 }
 
 
+_KITCHEN_MANAGER_CAPABILITIES = frozenset(
+    {
+        Capability.KITCHEN_VIEW,
+        Capability.KITCHEN_MEMBER_MANAGE,
+        Capability.KITCHEN_MENU_MANAGE,
+        Capability.KITCHEN_RECIPE_MANAGE,
+        Capability.KITCHEN_INGREDIENT_MANAGE,
+        Capability.KITCHEN_STOCK_VIEW,
+        Capability.KITCHEN_STOCK_POST,
+        Capability.KITCHEN_PLAN_MANAGE,
+        Capability.KITCHEN_PLAN_APPROVE,
+        Capability.KITCHEN_PURCHASE_MANAGE,
+        Capability.KITCHEN_PURCHASE_APPROVE,
+        Capability.KITCHEN_ISSUE_POST,
+        Capability.KITCHEN_CONSUMPTION_POST,
+        Capability.KITCHEN_WASTAGE_POST,
+        Capability.KITCHEN_REPORT_VIEW,
+        Capability.KITCHEN_REPORT_EXPORT,
+        Capability.KITCHEN_AUDIT_VIEW,
+    }
+)
+
+_KITCHEN_STORE_CAPABILITIES = frozenset(
+    {
+        Capability.KITCHEN_VIEW,
+        Capability.KITCHEN_INGREDIENT_MANAGE,
+        Capability.KITCHEN_STOCK_VIEW,
+        Capability.KITCHEN_STOCK_POST,
+        Capability.KITCHEN_PURCHASE_MANAGE,
+        Capability.KITCHEN_ISSUE_POST,
+        Capability.KITCHEN_REPORT_VIEW,
+        Capability.STORES_VIEW,
+        Capability.STORES_ITEM_MANAGE,
+        Capability.STORES_PURCHASE_MANAGE,
+        Capability.STORES_SALE_MANAGE,
+        Capability.STORES_OUTWARD_MANAGE,
+        Capability.STORES_INWARD_MANAGE,
+        Capability.STORES_STOCK_MANAGE,
+        Capability.STORES_REPORT_VIEW,
+        Capability.STUDENT_EXPENSES_VIEW,
+        Capability.STUDENT_EXPENSES_DEPOSIT,
+        Capability.STUDENT_EXPENSES_ATTENDANCE,
+    }
+)
+
+_KITCHEN_ACCOUNTANT_CAPABILITIES = frozenset(
+    {
+        Capability.KITCHEN_VIEW,
+        Capability.KITCHEN_STOCK_VIEW,
+        Capability.KITCHEN_PURCHASE_APPROVE,
+        Capability.KITCHEN_REPORT_VIEW,
+        Capability.KITCHEN_REPORT_EXPORT,
+        Capability.KITCHEN_AUDIT_VIEW,
+    }
+)
+
+_KITCHEN_VIEWER_CAPABILITIES = frozenset(
+    {
+        Capability.KITCHEN_VIEW,
+        Capability.KITCHEN_STOCK_VIEW,
+        Capability.KITCHEN_REPORT_VIEW,
+    }
+)
+
+_STUDENT_EXPENSES_ADMIN_CAPABILITIES = frozenset(
+    {
+        Capability.STUDENT_EXPENSES_VIEW,
+        Capability.STUDENT_EXPENSES_MANAGE,
+        Capability.STUDENT_EXPENSES_DEPOSIT,
+        Capability.STUDENT_EXPENSES_PAYBACK_APPROVE,
+        Capability.STUDENT_EXPENSES_ATTENDANCE,
+        Capability.STUDENT_EXPENSES_REPORT_VIEW,
+        Capability.STUDENT_EXPENSES_REPORT_EXPORT,
+    }
+)
+
+_HOSTEL_CAPABILITIES = frozenset(
+    {
+        Capability.HOSTEL_VIEW,
+        Capability.HOSTEL_SEAT_MANAGE,
+        Capability.HOSTEL_ALLOCATE,
+        Capability.HOSTEL_REPORT_VIEW,
+    }
+)
+
+# Hostel staff own joining plans as well as seat inventory. Kitchen access
+# stays with kitchen personas; institution admin keeps only the base hostel
+# capabilities (see the explicit admin template entries below).
+_HOSTEL_PLAN_CAPABILITIES = frozenset(
+    {
+        Capability.HOSTEL_PLAN_VIEW,
+        Capability.HOSTEL_PLAN_MANAGE,
+        Capability.HOSTEL_PLAN_PURCHASE,
+        Capability.HOSTEL_PLAN_REPORT_VIEW,
+    }
+)
+# Wardens record attendance through the canonical Attendance Engine and run
+# guest check-in/check-out. Temporary bed approval is reserved for the hostel
+# administrator persona.
+_HOSTEL_WARDEN_OPERATIONS = frozenset(
+    {
+        Capability.ATTENDANCE_VIEW,
+        Capability.ATTENDANCE_MARK,
+        Capability.HOSTEL_GUEST_MANAGE,
+        Capability.HOSTEL_BED_AVAILABILITY_VIEW,
+    }
+)
+_HOSTEL_ADMIN_OPERATIONS = _HOSTEL_WARDEN_OPERATIONS | frozenset(
+    {Capability.HOSTEL_BED_AVAILABILITY_APPROVE}
+)
+_HOSTEL_ADMIN_CAPABILITIES = (
+    _HOSTEL_CAPABILITIES | _HOSTEL_PLAN_CAPABILITIES | _HOSTEL_ADMIN_OPERATIONS
+)
+_WARDEN_CAPABILITIES = (
+    _HOSTEL_CAPABILITIES | _HOSTEL_PLAN_CAPABILITIES | _HOSTEL_WARDEN_OPERATIONS
+)
+
+_ACCOUNTS_VIEWER_CAPABILITIES = frozenset(
+    {
+        Capability.ACCOUNTS_VIEW,
+        Capability.ACCOUNTS_DASHBOARD_VIEW,
+        Capability.ACCOUNTS_REPORT_VIEW,
+        Capability.ACCOUNTS_AUDIT_VIEW,
+        Capability.ACCOUNTS_VEHICLE_EXPENSE_VIEW,
+        Capability.ACCOUNTS_VEHICLE_EXPENSE_PRINT,
+        Capability.ACCOUNTS_FUEL_VIEW,
+        Capability.ACCOUNTS_FUEL_PRINT,
+        Capability.ACCOUNTS_FUEL_EXPORT,
+        Capability.ACCOUNTS_CHEQUE_VIEW,
+        Capability.STORES_VIEW,
+        Capability.STORES_REPORT_VIEW,
+        Capability.STUDENT_EXPENSES_VIEW,
+        Capability.STUDENT_EXPENSES_REPORT_VIEW,
+    }
+)
+_ACCOUNTS_ACCOUNTANT_CAPABILITIES = _ACCOUNTS_VIEWER_CAPABILITIES | frozenset(
+    {
+        Capability.ACCOUNTS_VOUCHER_CREATE,
+        Capability.ACCOUNTS_VOUCHER_EDIT,
+        Capability.ACCOUNTS_LEDGER_MANAGE,
+        Capability.ACCOUNTS_VEHICLE_EXPENSE_MANAGE,
+        Capability.ACCOUNTS_VEHICLE_EXPENSE_CREATE,
+        Capability.ACCOUNTS_VEHICLE_EXPENSE_EDIT,
+        Capability.ACCOUNTS_FUEL_MANAGE,
+        Capability.ACCOUNTS_FUEL_CREATE,
+        Capability.ACCOUNTS_FUEL_EDIT,
+        Capability.ACCOUNTS_FUEL_CANCEL,
+        Capability.ACCOUNTS_CHEQUE_RECONCILE,
+        Capability.ACCOUNTS_CHEQUE_SUBMIT,
+        Capability.ACCOUNTS_CHEQUE_CLEAR,
+        Capability.STORES_ITEM_MANAGE,
+        Capability.STORES_PURCHASE_MANAGE,
+        Capability.STORES_SALE_MANAGE,
+        Capability.STORES_OUTWARD_MANAGE,
+        Capability.STORES_INWARD_MANAGE,
+        Capability.STORES_STOCK_MANAGE,
+        Capability.STUDENT_EXPENSES_MANAGE,
+        Capability.STUDENT_EXPENSES_DEPOSIT,
+        Capability.STUDENT_EXPENSES_ATTENDANCE,
+    }
+)
+_ACCOUNTS_MANAGER_CAPABILITIES = _ACCOUNTS_ACCOUNTANT_CAPABILITIES | frozenset(
+    {
+        Capability.ACCOUNTS_VOUCHER_APPROVE,
+        Capability.ACCOUNTS_VOUCHER_CANCEL,
+        Capability.ACCOUNTS_VEHICLE_EXPENSE_APPROVE,
+        Capability.ACCOUNTS_VEHICLE_EXPENSE_CANCEL,
+        Capability.ACCOUNTS_FUEL_APPROVE,
+        Capability.ACCOUNTS_REPORT_EXPORT,
+        Capability.ACCOUNTS_VEHICLE_EXPENSE_EXPORT,
+        Capability.ACCOUNTS_CHEQUE_EXPORT,
+        Capability.STORES_PURCHASE_APPROVE,
+        Capability.STORES_REPORT_EXPORT,
+        Capability.STUDENT_EXPENSES_PAYBACK_APPROVE,
+        Capability.STUDENT_EXPENSES_REPORT_EXPORT,
+        Capability.ACCOUNTS_SETTINGS_MANAGE,
+    }
+)
+_ACCOUNTS_ADMIN_CAPABILITIES = _ACCOUNTS_MANAGER_CAPABILITIES | frozenset(
+    {Capability.ACCOUNTS_AUDIT_VIEW}
+)
+_ACCOUNTS_AUDITOR_CAPABILITIES = _ACCOUNTS_VIEWER_CAPABILITIES | frozenset(
+    {
+        Capability.ACCOUNTS_REPORT_EXPORT,
+        Capability.ACCOUNTS_VEHICLE_EXPENSE_EXPORT,
+        Capability.ACCOUNTS_CHEQUE_EXPORT,
+        Capability.STORES_REPORT_EXPORT,
+        Capability.STUDENT_EXPENSES_REPORT_EXPORT,
+    }
+)
+
+
 def capabilities_for_modules(modules: frozenset) -> frozenset[Capability]:
     """All capabilities whose owning module is enabled — the ceiling."""
     bought = {str(m) for m in modules}
@@ -129,24 +481,21 @@ def capabilities_for_modules(modules: frozenset) -> frozenset[Capability]:
 
 ALL_CAPABILITIES: frozenset[Capability] = frozenset(Capability)
 
-_CARD_CAPS = frozenset(
-    {Capability.IDCARD_VIEW, Capability.IDCARD_ISSUE, Capability.IDCARD_MANAGE}
-)
-_RFID_CAPS = frozenset(
-    {
-        Capability.RFID_INVENTORY,
-        Capability.RFID_ASSIGN,
-        Capability.RFID_SUSPEND,
-        Capability.RFID_REISSUE,
-        Capability.RFID_RETIRE,
-        Capability.RFID_LOOKUP,
-        Capability.RFID_SIMULATE,
-    }
-)
-_CARD_OPERATIONS = _CARD_CAPS | _RFID_CAPS
-
 # persona -> capabilities. Values are the template default; per-user
 # overrides (grants/revokes) are resolved at request time on top.
+_ADMIN_OPERATIONS = frozenset(
+    {
+        Capability.STUDENT_VIEW,
+        Capability.FACULTY_VIEW,
+        Capability.USER_MANAGE,
+        Capability.ACCESS_ASSIGN,
+        Capability.SETTINGS_EDIT,
+        Capability.REPORT_VIEW,
+    }
+)
+
+DEFAULT_TEMPLATE = "departmental"
+
 TEMPLATES: dict[str, dict[str, frozenset[Capability]]] = {
     "solo_operator": {
         "principal": ALL_CAPABILITIES,
@@ -155,6 +504,18 @@ TEMPLATES: dict[str, dict[str, frozenset[Capability]]] = {
         "hod": frozenset({Capability.TIMETABLE_PUBLISH, Capability.REPORT_VIEW}),
         "faculty": frozenset({Capability.ATTENDANCE_MARK, Capability.ATTENDANCE_VIEW}),
         "student": frozenset({Capability.ATTENDANCE_VIEW, Capability.TIMETABLE_VIEW}),
+        "kitchen_manager": _KITCHEN_MANAGER_CAPABILITIES,
+        "hostel_admin": _HOSTEL_ADMIN_CAPABILITIES,
+        "store_keeper": _KITCHEN_STORE_CAPABILITIES,
+        "accountant": _KITCHEN_ACCOUNTANT_CAPABILITIES,
+        "viewer": _KITCHEN_VIEWER_CAPABILITIES,
+        "warden": _WARDEN_CAPABILITIES,
+        "accounts_admin": _ACCOUNTS_ADMIN_CAPABILITIES,
+        "accounts_accountant": _ACCOUNTS_ACCOUNTANT_CAPABILITIES,
+        "accounts_manager": _ACCOUNTS_MANAGER_CAPABILITIES,
+        "accounts_auditor": _ACCOUNTS_AUDITOR_CAPABILITIES,
+        "accounts_read_only": _ACCOUNTS_VIEWER_CAPABILITIES,
+        "student_expenses_admin": _STUDENT_EXPENSES_ADMIN_CAPABILITIES,
     },
     "departmental": {
         "principal": ALL_CAPABILITIES,
@@ -166,19 +527,14 @@ TEMPLATES: dict[str, dict[str, frozenset[Capability]]] = {
                 Capability.USER_MANAGE,
                 Capability.SETTINGS_EDIT,
                 Capability.REPORT_VIEW,
-                *_CARD_OPERATIONS,
-                Capability.EMPLOYEE_VIEW,
-                Capability.EMPLOYEE_MANAGE,
-                Capability.EMPLOYEE_ONBOARDING,
             }
-        ),
+        ) | _HOSTEL_CAPABILITIES | _KITCHEN_MANAGER_CAPABILITIES | _ACCOUNTS_ADMIN_CAPABILITIES,
         "hod": frozenset(
             {
                 Capability.TIMETABLE_PUBLISH,
                 Capability.REPORT_VIEW,
                 Capability.FACULTY_VIEW,
                 Capability.LEAVE_APPROVE,
-                Capability.IDCARD_VIEW,
             }
         ),
         "faculty": frozenset(
@@ -192,8 +548,20 @@ TEMPLATES: dict[str, dict[str, frozenset[Capability]]] = {
         "registrar": frozenset(
             {Capability.EXAMS_SCHEDULE, Capability.ADMISSIONS_VERIFY, Capability.OFFICE_WORKFLOW}
         ),
-        "accounts": frozenset({Capability.FEES_VIEW, Capability.FEES_RECONCILE}),
-        "watchman": frozenset({Capability.RFID_LOOKUP}),
+        "accounts": frozenset({Capability.FEES_VIEW, Capability.FEES_RECONCILE})
+        | _ACCOUNTS_ACCOUNTANT_CAPABILITIES,
+        "kitchen_manager": _KITCHEN_MANAGER_CAPABILITIES,
+        "hostel_admin": _HOSTEL_ADMIN_CAPABILITIES,
+        "store_keeper": _KITCHEN_STORE_CAPABILITIES,
+        "accountant": _KITCHEN_ACCOUNTANT_CAPABILITIES,
+        "viewer": _KITCHEN_VIEWER_CAPABILITIES,
+        "warden": _WARDEN_CAPABILITIES,
+        "accounts_admin": _ACCOUNTS_ADMIN_CAPABILITIES,
+        "accounts_accountant": _ACCOUNTS_ACCOUNTANT_CAPABILITIES,
+        "accounts_manager": _ACCOUNTS_MANAGER_CAPABILITIES,
+        "accounts_auditor": _ACCOUNTS_AUDITOR_CAPABILITIES,
+        "accounts_read_only": _ACCOUNTS_VIEWER_CAPABILITIES,
+        "student_expenses_admin": _STUDENT_EXPENSES_ADMIN_CAPABILITIES,
     },
     "committee": {
         "principal": ALL_CAPABILITIES,
@@ -211,36 +579,26 @@ TEMPLATES["committee"] = {
             Capability.USER_MANAGE,
             Capability.SETTINGS_EDIT,
             Capability.REPORT_VIEW,
-            *_CARD_OPERATIONS,
-            Capability.EMPLOYEE_VIEW,
-            Capability.EMPLOYEE_MANAGE,
-            Capability.EMPLOYEE_ONBOARDING,
         }
-    ),
-    "registrar": frozenset(
-        {Capability.ADMISSIONS_VERIFY, Capability.OFFICE_WORKFLOW, Capability.IDCARD_ISSUE}
-    ),
+    ) | _HOSTEL_CAPABILITIES | _KITCHEN_MANAGER_CAPABILITIES | _ACCOUNTS_ADMIN_CAPABILITIES,
+    "registrar": frozenset({Capability.ADMISSIONS_VERIFY, Capability.OFFICE_WORKFLOW}),
     "exam_cell": frozenset({Capability.EXAMS_SCHEDULE, Capability.EXAMS_VIEW}),
     "accounts": frozenset({Capability.FEES_VIEW, Capability.FEES_RECONCILE}),
-    "hod": frozenset(
-        {Capability.TIMETABLE_PUBLISH, Capability.REPORT_VIEW, Capability.IDCARD_VIEW}
-    ),
+    "hod": frozenset({Capability.TIMETABLE_PUBLISH, Capability.REPORT_VIEW}),
     "faculty": frozenset({Capability.ATTENDANCE_MARK, Capability.ATTENDANCE_VIEW}),
-    "watchman": frozenset({Capability.RFID_LOOKUP}),
+    "kitchen_manager": _KITCHEN_MANAGER_CAPABILITIES,
+    "hostel_admin": _HOSTEL_ADMIN_CAPABILITIES,
+    "store_keeper": _KITCHEN_STORE_CAPABILITIES,
+    "accountant": _KITCHEN_ACCOUNTANT_CAPABILITIES,
+    "viewer": _KITCHEN_VIEWER_CAPABILITIES,
+    "warden": _WARDEN_CAPABILITIES,
+    "accounts_admin": _ACCOUNTS_ADMIN_CAPABILITIES,
+    "accounts_accountant": _ACCOUNTS_ACCOUNTANT_CAPABILITIES,
+    "accounts_manager": _ACCOUNTS_MANAGER_CAPABILITIES,
+    "accounts_auditor": _ACCOUNTS_AUDITOR_CAPABILITIES,
+    "accounts_read_only": _ACCOUNTS_VIEWER_CAPABILITIES,
+    "student_expenses_admin": _STUDENT_EXPENSES_ADMIN_CAPABILITIES,
 }
-
-
-DEFAULT_TEMPLATE = "departmental"
-
-
-def template_for_config(config: dict | None) -> str:
-    """Resolve a tenant's capability template from module config.
-
-    Unknown or missing values fall back to the documented default so a bad
-    override can never widen permissions.
-    """
-    value = (config or {}).get("capability_template")
-    return value if value in TEMPLATES else DEFAULT_TEMPLATE
 
 
 def default_capabilities(template: str, persona: str) -> frozenset[Capability]:
@@ -275,8 +633,27 @@ async def effective_template(session: Any, institution_id: str | None) -> str:
 
 PERSONAS: frozenset[str] = frozenset(
     {
-        "principal", "admin", "dean", "hod", "faculty", "student",
-        "registrar", "accounts", "exam_cell", "watchman",
+        "principal",
+        "admin",
+        "dean",
+        "hod",
+        "faculty",
+        "student",
+        "registrar",
+        "accounts",
+        "exam_cell",
+        "watchman",
+        "kitchen_manager",
+        "hostel_admin",
+        "store_keeper",
+        "accountant",
+        "viewer",
+        "warden",
+        "accounts_admin",
+        "accounts_accountant",
+        "accounts_manager",
+        "accounts_auditor",
+        "accounts_read_only",
     }
 )
 """Person-types a tenant operator can toggle — user.role values plus office personas."""
@@ -285,7 +662,7 @@ PERSONAS: frozenset[str] = frozenset(
 # institution, its capabilities move to the nearest active ancestor.
 PERSONA_ORDER: tuple[str, ...] = (
     "principal",
-    "admin", "dean", "registrar", "exam_cell", "accounts", "watchman",
+    "admin", "dean", "registrar", "exam_cell", "accounts", "watchman", "student_expenses_admin",
     "hod",
     "faculty",
     "student",
@@ -297,6 +674,7 @@ PERSONA_PARENT: dict[str, str] = {
     "exam_cell": "principal",
     "accounts": "principal",
     "watchman": "principal",
+"student_expenses_admin": "principal",
     "hod": "dean",
     "faculty": "hod",
     "student": "faculty",
@@ -311,6 +689,7 @@ ROLE_PERSONA: dict[str, str] = {
     "faculty": "faculty",
     "student": "student",
     "watchman": "watchman",
+"student_expenses_admin": "student_expenses_admin",
 }
 """Login role -> capability persona. Office personas are already role keys."""
 
@@ -443,13 +822,21 @@ __all__ = [
     "PERSONA_PARENT",
     "TOP_PERSONA",
     "Capability",
-    "DEFAULT_TEMPLATE",
     "TEMPLATES",
     "capabilities_for_modules",
     "default_capabilities",
     "persona_matrix",
     "resolve_capabilities",
-    "template_for_config",
     "resolve_structure",
     "rollup_target",
 ]
+
+
+def template_for_config(config: dict | None) -> str:
+    """Resolve a tenant's capability template from module config.
+
+    Unknown or missing values fall back to the documented default so a bad
+    override can never widen permissions.
+    """
+    value = (config or {}).get("capability_template")
+    return value if value in TEMPLATES else DEFAULT_TEMPLATE

@@ -88,32 +88,10 @@ class Permission(str, Enum):
     WORKFLOW_ADMIN = "workflow:admin"
 
     # ── Student Lifecycle ──────────────────────────────────────────
-    ADMISSION_VIEW = "admission:view"
     ADMISSION_SUBMIT = "admission:submit"
     ADMISSION_FEE = "admission:fee"
     ADMISSION_APPROVE = "admission:approve"
-    ADMISSION_CANCEL = "admission:cancel"
     ADMISSION_ENROL = "admission:enrol"
-    ADMISSION_DELETE = "admission:delete"
-
-    # ── Employee lifecycle ───────────────────────────────────────────────
-    EMPLOYEE_VIEW = "employee:view"
-    EMPLOYEE_CREATE = "employee:create"
-    EMPLOYEE_UPDATE = "employee:update"
-    EMPLOYEE_DEACTIVATE = "employee:deactivate"
-    EMPLOYEE_REACTIVATE = "employee:reactivate"
-    EMPLOYEE_VIEW_INACTIVE = "employee:view_inactive"
-    EMPLOYEE_ONBOARDING_INVITE = "employee.onboarding:invite"
-    EMPLOYEE_ONBOARDING_REVIEW = "employee.onboarding:review"
-    EMPLOYEE_ONBOARDING_APPROVE = "employee.onboarding:approve"
-    EMPLOYEE_ATTENDANCE_VIEW = "employee.attendance:view"
-    EMPLOYEE_ATTENDANCE_MANAGE = "employee.attendance:manage"
-    EMPLOYEE_REPORT_VIEW = "employee.report:view"
-    EMPLOYEE_REPORT_EXPORT = "employee.report:export"
-    EMPLOYEE_SALARY_VIEW = "employee.salary:view"
-    EMPLOYEE_SALARY_MANAGE = "employee.salary:manage"
-    EMPLOYEE_COMPLIANCE_VIEW = "employee.compliance:view"
-    EMPLOYEE_COMPLIANCE_MANAGE = "employee.compliance:manage"
     PROMOTION_APPROVE = "promotion:approve"
     TC_SUBMIT = "tc:submit"
     TC_CLEAR = "tc:clear"
@@ -132,14 +110,6 @@ class Permission(str, Enum):
     EXAM_CONDUCT = "exam:conduct"
     EXAM_EVALUATE = "exam:evaluate"
     EXAM_PUBLISH = "exam:publish"
-    # ── Examination paper management (authoring, not scheduling) ────
-    # The Exam Branch owns templates and papers; faculty contribute only
-    # the academic content of a paper assigned to them.
-    EXAM_TEMPLATE_MANAGE = "exam:template_manage"
-    EXAM_PAPER_MANAGE = "exam:paper_manage"
-    EXAM_PAPER_ASSIGN = "exam:paper_assign"
-    EXAM_PAPER_REVIEW = "exam:paper_review"
-    EXAM_PAPER_CONTRIBUTE = "exam:paper_contribute"
     REPORT_MANAGE = "report:manage"
     REPORT_EXPORT = "report:export"
     DISCIPLINE_VIEW = "discipline:view"
@@ -150,7 +120,120 @@ class Permission(str, Enum):
     INTEGRATION_MANAGE = "integration:manage"
     ACADEMIC_VIEW = "academic:view"
     ACADEMIC_MANAGE = "academic:manage"
-    # Identity cards & physical RFID credentials
+    ACCESS_ASSIGN = "access:assign"
+
+    # ── Hostel Management ───────────────────────────────────────────
+    HOSTEL_VIEW = "hostel:view"
+    HOSTEL_SEAT_MANAGE = "hostel:seat:manage"
+    HOSTEL_ALLOCATE = "hostel:allocate"
+    HOSTEL_REPORT_VIEW = "hostel:report:view"
+    HOSTEL_PLAN_VIEW = "hostel:plan:view"
+    HOSTEL_PLAN_MANAGE = "hostel:plan:manage"
+    HOSTEL_PLAN_PURCHASE = "hostel:plan:purchase"
+    HOSTEL_PLAN_REPORT_VIEW = "hostel:plan:report:view"
+    HOSTEL_GUEST_MANAGE = "hostel:guest:manage"
+    HOSTEL_BED_AVAILABILITY_VIEW = "hostel:bed:view"
+    HOSTEL_BED_AVAILABILITY_APPROVE = "hostel:bed:approve"
+
+    # ── Hostel Kitchen / Food Inventory ─────────────────────────────
+    KITCHEN_VIEW = "kitchen:view"
+    KITCHEN_MEMBER_MANAGE = "kitchen:member:manage"
+    KITCHEN_MENU_MANAGE = "kitchen:menu:manage"
+    KITCHEN_RECIPE_MANAGE = "kitchen:recipe:manage"
+    KITCHEN_INGREDIENT_MANAGE = "kitchen:ingredient:manage"
+    KITCHEN_STOCK_VIEW = "kitchen:stock:view"
+    KITCHEN_STOCK_POST = "kitchen:stock:post"
+    KITCHEN_PLAN_MANAGE = "kitchen:plan:manage"
+    KITCHEN_PLAN_APPROVE = "kitchen:plan:approve"
+    KITCHEN_PURCHASE_MANAGE = "kitchen:purchase:manage"
+    KITCHEN_PURCHASE_APPROVE = "kitchen:purchase:approve"
+    KITCHEN_ISSUE_POST = "kitchen:issue:post"
+    KITCHEN_CONSUMPTION_POST = "kitchen:consumption:post"
+    KITCHEN_WASTAGE_POST = "kitchen:wastage:post"
+    KITCHEN_REPORT_VIEW = "kitchen:report:view"
+    KITCHEN_REPORT_EXPORT = "kitchen:report:export"
+    KITCHEN_AUDIT_VIEW = "kitchen:audit:view"
+
+    # ── Accounts Management ──────────────────────────────────────────
+    ACCOUNTS_VIEW = "accounts:view"
+    ACCOUNTS_DASHBOARD_VIEW = "accounts:dashboard:view"
+    ACCOUNTS_VOUCHER_CREATE = "accounts:voucher:create"
+    ACCOUNTS_VOUCHER_EDIT = "accounts:voucher:edit"
+    ACCOUNTS_VOUCHER_APPROVE = "accounts:voucher:approve"
+    ACCOUNTS_VOUCHER_CANCEL = "accounts:voucher:cancel"
+    ACCOUNTS_LEDGER_MANAGE = "accounts:ledger:manage"
+    ACCOUNTS_VEHICLE_EXPENSE_MANAGE = "accounts:vehicle-expense:manage"
+    ACCOUNTS_VEHICLE_EXPENSE_APPROVE = "accounts:vehicle-expense:approve"
+    ACCOUNTS_VEHICLE_EXPENSE_VIEW = "accounts:vehicle-expense:view"
+    ACCOUNTS_VEHICLE_EXPENSE_CREATE = "accounts:vehicle-expense:create"
+    ACCOUNTS_VEHICLE_EXPENSE_EDIT = "accounts:vehicle-expense:edit"
+    ACCOUNTS_VEHICLE_EXPENSE_CANCEL = "accounts:vehicle-expense:cancel"
+    ACCOUNTS_VEHICLE_EXPENSE_PRINT = "accounts:vehicle-expense:print"
+    ACCOUNTS_VEHICLE_EXPENSE_EXPORT = "accounts:vehicle-expense:export"
+    ACCOUNTS_FUEL_MANAGE = "accounts:fuel:manage"
+    ACCOUNTS_FUEL_APPROVE = "accounts:fuel:approve"
+    ACCOUNTS_FUEL_VIEW = "accounts:fuel:view"
+    ACCOUNTS_FUEL_CREATE = "accounts:fuel:create"
+    ACCOUNTS_FUEL_EDIT = "accounts:fuel:edit"
+    ACCOUNTS_FUEL_CANCEL = "accounts:fuel:cancel"
+    ACCOUNTS_FUEL_PRINT = "accounts:fuel:print"
+    ACCOUNTS_FUEL_EXPORT = "accounts:fuel:export"
+    ACCOUNTS_CHEQUE_RECONCILE = "accounts:cheque:reconcile"
+    ACCOUNTS_CHEQUE_VIEW = "accounts:cheque:view"
+    ACCOUNTS_CHEQUE_SUBMIT = "accounts:cheque:submit"
+    ACCOUNTS_CHEQUE_EXPORT = "accounts:cheque:export"
+    ACCOUNTS_CHEQUE_CLEAR = "accounts:cheque:clear"
+
+    # ── Stores Management ───────────────────────────────────────────
+    STORES_VIEW = "stores:view"
+    STORES_ITEM_MANAGE = "stores:item:manage"
+    STORES_PURCHASE_MANAGE = "stores:purchase:manage"
+    STORES_PURCHASE_APPROVE = "stores:purchase:approve"
+    STORES_SALE_MANAGE = "stores:sale:manage"
+    STORES_OUTWARD_MANAGE = "stores:outward:manage"
+    STORES_INWARD_MANAGE = "stores:inward:manage"
+    STORES_STOCK_MANAGE = "stores:stock:manage"
+    STORES_REPORT_VIEW = "stores:report:view"
+    STORES_REPORT_EXPORT = "stores:report:export"
+
+    # ── Student Expenses ────────────────────────────────────────────
+    STUDENT_EXPENSES_VIEW = "student-expenses:view"
+    STUDENT_EXPENSES_MANAGE = "student-expenses:manage"
+    STUDENT_EXPENSES_DEPOSIT = "student-expenses:deposit"
+    STUDENT_EXPENSES_PAYBACK_APPROVE = "student-expenses:payback:approve"
+    STUDENT_EXPENSES_ATTENDANCE = "student-expenses:attendance"
+    STUDENT_EXPENSES_REPORT_VIEW = "student-expenses:report:view"
+    STUDENT_EXPENSES_REPORT_EXPORT = "student-expenses:report:export"
+    ACCOUNTS_REPORT_VIEW = "accounts:report:view"
+
+    # ── Stores Management ───────────────────────────────────────────
+    ACCOUNTS_REPORT_EXPORT = "accounts:report:export"
+    ACCOUNTS_SETTINGS_MANAGE = "accounts:settings:manage"
+    ADMISSION_VIEW = "admission:view"
+    ADMISSION_CANCEL = "admission:cancel"
+    ADMISSION_DELETE = "admission:delete"
+    EMPLOYEE_VIEW = "employee:view"
+    EMPLOYEE_CREATE = "employee:create"
+    EMPLOYEE_UPDATE = "employee:update"
+    EMPLOYEE_DEACTIVATE = "employee:deactivate"
+    EMPLOYEE_REACTIVATE = "employee:reactivate"
+    EMPLOYEE_VIEW_INACTIVE = "employee:view_inactive"
+    EMPLOYEE_ONBOARDING_INVITE = "employee.onboarding:invite"
+    EMPLOYEE_ONBOARDING_REVIEW = "employee.onboarding:review"
+    EMPLOYEE_ONBOARDING_APPROVE = "employee.onboarding:approve"
+    EMPLOYEE_ATTENDANCE_VIEW = "employee.attendance:view"
+    EMPLOYEE_ATTENDANCE_MANAGE = "employee.attendance:manage"
+    EMPLOYEE_REPORT_VIEW = "employee.report:view"
+    EMPLOYEE_REPORT_EXPORT = "employee.report:export"
+    EMPLOYEE_SALARY_VIEW = "employee.salary:view"
+    EMPLOYEE_SALARY_MANAGE = "employee.salary:manage"
+    EMPLOYEE_COMPLIANCE_VIEW = "employee.compliance:view"
+    EMPLOYEE_COMPLIANCE_MANAGE = "employee.compliance:manage"
+    EXAM_TEMPLATE_MANAGE = "exam:template_manage"
+    EXAM_PAPER_MANAGE = "exam:paper_manage"
+    EXAM_PAPER_ASSIGN = "exam:paper_assign"
+    EXAM_PAPER_REVIEW = "exam:paper_review"
+    EXAM_PAPER_CONTRIBUTE = "exam:paper_contribute"
     IDCARD_VIEW = "idcard:view"
     IDCARD_ISSUE = "idcard:issue"
     IDCARD_MANAGE = "idcard:manage"
@@ -161,6 +244,7 @@ class Permission(str, Enum):
     RFID_RETIRE = "rfid:retire"
     RFID_LOOKUP = "rfid:lookup"
     RFID_SIMULATE = "rfid:simulate"
+    ACCOUNTS_AUDIT_VIEW = "accounts:audit:view"
 
 
 class UserMode(str, Enum):
@@ -243,31 +327,10 @@ PERMISSION_MODULE: dict[Permission, str] = {
     Permission.CURRICULUM_VIEW: "syllabus",
     Permission.CURRICULUM_UPDATE: "syllabus",
     # ── the student lifecycle ──
-    Permission.ADMISSION_VIEW: "admissions",
     Permission.ADMISSION_SUBMIT: "admissions",
     Permission.ADMISSION_FEE: "admissions",
     Permission.ADMISSION_APPROVE: "admissions",
-    Permission.ADMISSION_CANCEL: "admissions",
     Permission.ADMISSION_ENROL: "admissions",
-    Permission.ADMISSION_DELETE: "admissions",
-    # ── employee lifecycle (HR) ──
-    Permission.EMPLOYEE_VIEW: "employees",
-    Permission.EMPLOYEE_CREATE: "employees",
-    Permission.EMPLOYEE_UPDATE: "employees",
-    Permission.EMPLOYEE_DEACTIVATE: "employees",
-    Permission.EMPLOYEE_REACTIVATE: "employees",
-    Permission.EMPLOYEE_VIEW_INACTIVE: "employees",
-    Permission.EMPLOYEE_ONBOARDING_INVITE: "employees",
-    Permission.EMPLOYEE_ONBOARDING_REVIEW: "employees",
-    Permission.EMPLOYEE_ONBOARDING_APPROVE: "employees",
-    Permission.EMPLOYEE_ATTENDANCE_VIEW: "attendance_core",
-    Permission.EMPLOYEE_ATTENDANCE_MANAGE: "attendance_core",
-    Permission.EMPLOYEE_REPORT_VIEW: "employees",
-    Permission.EMPLOYEE_REPORT_EXPORT: "employees",
-    Permission.EMPLOYEE_SALARY_VIEW: "employees",
-    Permission.EMPLOYEE_SALARY_MANAGE: "employees",
-    Permission.EMPLOYEE_COMPLIANCE_VIEW: "employees",
-    Permission.EMPLOYEE_COMPLIANCE_MANAGE: "employees",
     # ── money ──
     Permission.FEE_VIEW: "fees",
     Permission.FEE_MANAGE: "fees",
@@ -283,11 +346,6 @@ PERMISSION_MODULE: dict[Permission, str] = {
     Permission.EXAM_CONDUCT: "examinations",
     Permission.EXAM_EVALUATE: "examinations",
     Permission.EXAM_PUBLISH: "examinations",
-    Permission.EXAM_TEMPLATE_MANAGE: "examinations",
-    Permission.EXAM_PAPER_MANAGE: "examinations",
-    Permission.EXAM_PAPER_ASSIGN: "examinations",
-    Permission.EXAM_PAPER_REVIEW: "examinations",
-    Permission.EXAM_PAPER_CONTRIBUTE: "examinations",
     # ── notifications ──
     Permission.NOTIFICATION_SEND: "notifications",
     Permission.NOTIFICATION_VIEW: "notifications",
@@ -303,11 +361,108 @@ PERMISSION_MODULE: dict[Permission, str] = {
     Permission.PERIMETER_SYNC: "campus_perimeter",
     Permission.PERIMETER_LOOKUP: "campus_perimeter",
     Permission.PERIMETER_MANUAL_EXIT: "campus_perimeter",
-    # ── identity cards ──
+    # ── administration alias ──
+    Permission.ACCESS_ASSIGN: "admin_console",
+    # ── hostel management ──
+    Permission.HOSTEL_VIEW: "hostel_seats",
+    Permission.HOSTEL_SEAT_MANAGE: "hostel_seats",
+    Permission.HOSTEL_ALLOCATE: "hostel_seats",
+    Permission.HOSTEL_REPORT_VIEW: "hostel_seats",
+    Permission.HOSTEL_PLAN_VIEW: "hostel_seats",
+    Permission.HOSTEL_PLAN_MANAGE: "hostel_seats",
+    Permission.HOSTEL_PLAN_PURCHASE: "hostel_seats",
+    Permission.HOSTEL_PLAN_REPORT_VIEW: "hostel_seats",
+    Permission.HOSTEL_GUEST_MANAGE: "hostel_seats",
+    Permission.HOSTEL_BED_AVAILABILITY_VIEW: "hostel_seats",
+    Permission.HOSTEL_BED_AVAILABILITY_APPROVE: "hostel_seats",
+    # ── hostel kitchen ──
+    Permission.KITCHEN_VIEW: "kitchen_inventory",
+    Permission.KITCHEN_MEMBER_MANAGE: "kitchen_inventory",
+    Permission.KITCHEN_MENU_MANAGE: "kitchen_inventory",
+    Permission.KITCHEN_RECIPE_MANAGE: "kitchen_inventory",
+    Permission.KITCHEN_INGREDIENT_MANAGE: "kitchen_inventory",
+    Permission.KITCHEN_STOCK_VIEW: "kitchen_inventory",
+    Permission.KITCHEN_STOCK_POST: "kitchen_inventory",
+    Permission.KITCHEN_PLAN_MANAGE: "kitchen_inventory",
+    Permission.KITCHEN_PLAN_APPROVE: "kitchen_inventory",
+    Permission.KITCHEN_PURCHASE_MANAGE: "kitchen_inventory",
+    Permission.KITCHEN_PURCHASE_APPROVE: "kitchen_inventory",
+    Permission.KITCHEN_ISSUE_POST: "kitchen_inventory",
+    Permission.KITCHEN_CONSUMPTION_POST: "kitchen_inventory",
+    Permission.KITCHEN_WASTAGE_POST: "kitchen_inventory",
+    Permission.KITCHEN_REPORT_VIEW: "kitchen_inventory",
+    Permission.KITCHEN_REPORT_EXPORT: "kitchen_inventory",
+    Permission.KITCHEN_AUDIT_VIEW: "kitchen_inventory",
+    # ── accounts management ──
+    Permission.ACCOUNTS_VIEW: "accounts",
+    Permission.ACCOUNTS_DASHBOARD_VIEW: "accounts",
+    Permission.ACCOUNTS_VOUCHER_CREATE: "accounts",
+    Permission.ACCOUNTS_VOUCHER_EDIT: "accounts",
+    Permission.ACCOUNTS_VOUCHER_APPROVE: "accounts",
+    Permission.ACCOUNTS_VOUCHER_CANCEL: "accounts",
+    Permission.ACCOUNTS_LEDGER_MANAGE: "accounts",
+    Permission.ACCOUNTS_VEHICLE_EXPENSE_MANAGE: "accounts",
+    Permission.ACCOUNTS_VEHICLE_EXPENSE_APPROVE: "accounts",
+    Permission.ACCOUNTS_VEHICLE_EXPENSE_VIEW: "accounts",
+    Permission.ACCOUNTS_VEHICLE_EXPENSE_CREATE: "accounts",
+    Permission.ACCOUNTS_VEHICLE_EXPENSE_EDIT: "accounts",
+    Permission.ACCOUNTS_VEHICLE_EXPENSE_CANCEL: "accounts",
+    Permission.ACCOUNTS_VEHICLE_EXPENSE_PRINT: "accounts",
+    Permission.ACCOUNTS_VEHICLE_EXPENSE_EXPORT: "accounts",
+    Permission.ACCOUNTS_FUEL_MANAGE: "accounts",
+    Permission.ACCOUNTS_FUEL_APPROVE: "accounts",
+    Permission.ACCOUNTS_FUEL_VIEW: "accounts",
+    Permission.ACCOUNTS_FUEL_CREATE: "accounts",
+    Permission.ACCOUNTS_FUEL_EDIT: "accounts",
+    Permission.ACCOUNTS_FUEL_CANCEL: "accounts",
+    Permission.ACCOUNTS_FUEL_PRINT: "accounts",
+    Permission.ACCOUNTS_FUEL_EXPORT: "accounts",
+    Permission.ACCOUNTS_CHEQUE_RECONCILE: "accounts",
+    Permission.ACCOUNTS_CHEQUE_VIEW: "accounts",
+    Permission.ACCOUNTS_CHEQUE_SUBMIT: "accounts",
+    Permission.ACCOUNTS_CHEQUE_EXPORT: "accounts",
+    Permission.ACCOUNTS_CHEQUE_CLEAR: "accounts",
+    Permission.STORES_VIEW: "stores",
+    Permission.STORES_ITEM_MANAGE: "stores",
+    Permission.STORES_PURCHASE_MANAGE: "stores",
+    Permission.STORES_PURCHASE_APPROVE: "stores",
+    Permission.STORES_SALE_MANAGE: "stores",
+    Permission.STORES_OUTWARD_MANAGE: "stores",
+    Permission.STORES_INWARD_MANAGE: "stores",
+    Permission.STORES_STOCK_MANAGE: "stores",
+    Permission.STORES_REPORT_VIEW: "stores",
+    Permission.STORES_REPORT_EXPORT: "stores",
+    Permission.STUDENT_EXPENSES_VIEW: "student_expenses",
+    Permission.STUDENT_EXPENSES_MANAGE: "student_expenses",
+    Permission.STUDENT_EXPENSES_DEPOSIT: "student_expenses",
+    Permission.STUDENT_EXPENSES_PAYBACK_APPROVE: "student_expenses",
+    Permission.STUDENT_EXPENSES_ATTENDANCE: "student_expenses",
+    Permission.STUDENT_EXPENSES_REPORT_VIEW: "student_expenses",
+    Permission.STUDENT_EXPENSES_REPORT_EXPORT: "student_expenses",
+    Permission.ACCOUNTS_REPORT_VIEW: "accounts",
+    Permission.ACCOUNTS_REPORT_EXPORT: "accounts",
+    Permission.ACCOUNTS_SETTINGS_MANAGE: "accounts",
+    Permission.ACCOUNTS_AUDIT_VIEW: "accounts",
+    Permission.EMPLOYEE_VIEW: "employees",
+    Permission.EMPLOYEE_CREATE: "employees",
+    Permission.EMPLOYEE_UPDATE: "employees",
+    Permission.EMPLOYEE_DEACTIVATE: "employees",
+    Permission.EMPLOYEE_REACTIVATE: "employees",
+    Permission.EMPLOYEE_VIEW_INACTIVE: "employees",
+    Permission.EMPLOYEE_ONBOARDING_INVITE: "employees",
+    Permission.EMPLOYEE_ONBOARDING_REVIEW: "employees",
+    Permission.EMPLOYEE_ONBOARDING_APPROVE: "employees",
+    Permission.EMPLOYEE_ATTENDANCE_VIEW: "employees",
+    Permission.EMPLOYEE_ATTENDANCE_MANAGE: "employees",
+    Permission.EMPLOYEE_REPORT_VIEW: "employees",
+    Permission.EMPLOYEE_REPORT_EXPORT: "employees",
+    Permission.EMPLOYEE_SALARY_VIEW: "employees",
+    Permission.EMPLOYEE_SALARY_MANAGE: "employees",
+    Permission.EMPLOYEE_COMPLIANCE_VIEW: "employees",
+    Permission.EMPLOYEE_COMPLIANCE_MANAGE: "employees",
     Permission.IDCARD_VIEW: "id_cards",
     Permission.IDCARD_ISSUE: "id_cards",
     Permission.IDCARD_MANAGE: "id_cards",
-    # ── rfid access ──
     Permission.RFID_INVENTORY: "rfid_access",
     Permission.RFID_ASSIGN: "rfid_access",
     Permission.RFID_SUSPEND: "rfid_access",
@@ -315,4 +470,12 @@ PERMISSION_MODULE: dict[Permission, str] = {
     Permission.RFID_RETIRE: "rfid_access",
     Permission.RFID_LOOKUP: "rfid_access",
     Permission.RFID_SIMULATE: "rfid_access",
+    Permission.ADMISSION_VIEW: "admissions",
+    Permission.ADMISSION_CANCEL: "admissions",
+    Permission.ADMISSION_DELETE: "admissions",
+    Permission.EXAM_TEMPLATE_MANAGE: "examinations",
+    Permission.EXAM_PAPER_MANAGE: "examinations",
+    Permission.EXAM_PAPER_ASSIGN: "examinations",
+    Permission.EXAM_PAPER_REVIEW: "examinations",
+    Permission.EXAM_PAPER_CONTRIBUTE: "examinations",
 }

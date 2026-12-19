@@ -27,18 +27,11 @@ from app.core.tenancy.errors import (
     UnknownPlanError,
     UnsatisfiedDependencyError,
 )
-from app.core.tenancy.expiry import is_expired
 
 
 class ModuleStatus(StrEnum):
     SHIPPING = "shipping"
     RESERVED = "reserved"
-
-
-class AccessMode(StrEnum):
-    ACTIVE = "active"
-    GRACE_READ_ONLY = "grace_read_only"
-    DISABLED = "disabled"
 
 
 class Module(StrEnum):
@@ -56,9 +49,14 @@ class Module(StrEnum):
     LEAVES = "leaves"
     RESOURCES = "resources"
     FEES = "fees"
+    KITCHEN_INVENTORY = "kitchen_inventory"
+    HOSTEL_SEATS = "hostel_seats"
+    ACCOUNTS = "accounts"
+    STORES = "stores"
     ID_CARDS = "id_cards"
     RFID_ACCESS = "rfid_access"
     EMPLOYEES = "employees"
+    STUDENT_EXPENSES = "student_expenses"
 
 
 class Plan(StrEnum):
@@ -182,6 +180,83 @@ CATALOG: dict[Module, ModuleSpec] = {
         ModuleStatus.SHIPPING,
         "Fee catalogue, structures, agreements, collection, refunds, and the ledger.",
     ),
+    Module.KITCHEN_INVENTORY: ModuleSpec(
+        Module.KITCHEN_INVENTORY,
+        frozenset({Module.ADMIN_CONSOLE}),
+        ("Admin", "Kitchen"),
+        ModuleStatus.SHIPPING,
+        "Hostel members, meal counts, menus, versioned recipes, ingredient stock, planning, purchases, issues, consumption and wastage.",
+    ),
+    Module.HOSTEL_SEATS: ModuleSpec(
+        Module.HOSTEL_SEATS,
+        frozenset({Module.ADMIN_CONSOLE}),
+        ("Admin",),
+        ModuleStatus.SHIPPING,
+        "Hostel seat inventory: rooms, seats, occupancy, availability, transfers and reservations.",
+    ),
+    Module.ACCOUNTS: ModuleSpec(
+        Module.ACCOUNTS,
+        frozenset({Module.ADMIN_CONSOLE}),
+        ("Admin", "Accounts"),
+        ModuleStatus.SHIPPING,
+        "Accounts: chart of accounts, vouchers, double-entry ledger, cheques, fuel, vehicle expenses and financial reports.",
+    ),
+    Module.STORES: ModuleSpec(
+        Module.STORES,
+        frozenset({Module.ADMIN_CONSOLE}),
+        ("Admin", "Stores"),
+        ModuleStatus.SHIPPING,
+        "Stores: item and category masters, stock, purchases, sales, returns, branch outward/inward transfers, adjustments and store reports.",
+    ),
+    Module.STUDENT_EXPENSES: ModuleSpec(
+        Module.STUDENT_EXPENSES,
+        frozenset({Module.ADMIN_CONSOLE}),
+        ("Admin", "Student Expenses"),
+        ModuleStatus.SHIPPING,
+        "Student expenses: deposits, cafeteria, hostel and mess charges, paybacks and mess attendance.",
+    ),
+    Module.ID_CARDS: ModuleSpec(
+        Module.ID_CARDS,
+        frozenset({Module.ADMIN_CONSOLE}),
+        ("Admin", "Faculty", "Student"),
+        ModuleStatus.SHIPPING,
+        "Template catalogue, card booking, issue/reissue and printable artifacts.",
+    ),
+    Module.RFID_ACCESS: ModuleSpec(
+        Module.RFID_ACCESS,
+        frozenset({Module.ATTENDANCE_CORE}),
+        ("Admin", "Watchman", "SmartBoard", "BusUnit"),
+        ModuleStatus.SHIPPING,
+        "Physical card inventory, UID assignment, adaptive zone policies and tap ledger.",
+    ),
+    Module.EMPLOYEES: ModuleSpec(
+        Module.EMPLOYEES,
+        frozenset({Module.ADMIN_CONSOLE}),
+        ("Admin", "Faculty"),
+        ModuleStatus.SHIPPING,
+        "Employee directory, onboarding invitations, statutory masters and salary records.",
+    ),
+}
+
+
+# Each plan is the previous plan plus its own modules. Enterprise names every
+# module, including reserved ones. Activation grants only what is shipping.
+_CORE = frozenset(
+    {
+        Module.ATTENDANCE_CORE,
+        Module.ADMIN_CONSOLE,
+        Module.ADMISSIONS,
+        Module.FEES,
+        Module.EXAMINATIONS,
+    }
+)
+_SMART = _CORE | frozenset({Module.SMARTBOARD, Module.MEDIA_PUSH})
+_ENTERPRISE = frozenset(CATALOG)
+
+PLAN_MODULES: dict[Plan, frozenset[Module]] = {
+    Plan.CAMPUS_CORE: _CORE,
+    Plan.SMART_CAMPUS: _SMART,
+    Plan.CAMPUS_ENTERPRISE: _ENTERPRISE,
     Module.ID_CARDS: ModuleSpec(
         Module.ID_CARDS,
         frozenset({Module.ADMIN_CONSOLE}),
@@ -389,3 +464,17 @@ def assert_module(granted: frozenset[Module] | None, required: Module) -> None:
     """
     if granted is None or required not in granted:
         raise ModuleNotEnabledError(required.value)
+
+
+
+
+class AccessMode(StrEnum):
+    ACTIVE = "active"
+    GRACE_READ_ONLY = "grace_read_only"
+    DISABLED = "disabled"
+
+
+def is_expired(value, *, now):
+    return value is not None and value <= now
+
+

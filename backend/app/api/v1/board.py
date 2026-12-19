@@ -1,3 +1,5 @@
+from urllib.parse import urlparse
+
 """
 SmartBoard API Routes — Firebase Auth
 The SmartBoard authenticates via Firebase Auth with email/password,
@@ -1527,6 +1529,7 @@ async def get_session_present_students(
 
 class WSTicketRequest(BaseModel):
     session_id: str | None = None
+    purpose: str = "web"
 
 
 class WSTicketResponse(BaseModel):
@@ -1885,3 +1888,25 @@ async def download_latest_installer():
         logger.exception("GitHub fallback redirect failed")
 
     raise HTTPException(status_code=404, detail="No installer found")
+
+
+def _ws_base_url(request: Request) -> str:
+    """Derive the WS origin from the caller, never from a hardcoded host."""
+    origin = request.headers.get("origin")
+    if origin:
+        parsed = urlparse(origin)
+        if parsed.scheme in ("http", "https") and parsed.netloc:
+            return f"{'wss' if parsed.scheme == 'https' else 'ws'}://{parsed.netloc}"
+    forwarded = request.headers.get("x-forwarded-host")
+    if forwarded:
+        proto = request.headers.get("x-forwarded-proto", request.url.scheme)
+        return f"{'wss' if proto == 'https' else 'ws'}://{forwarded.split(',')[0].strip()}"
+    proto = request.url.scheme
+    return f"{'wss' if proto == 'https' else 'ws'}://{request.headers.get('host', 'localhost:8000')}"
+
+
+STATIC_DIR = os.environ.get("SMARTBOARD_STATIC_DIR", "/app/static/smartboard")
+GITHUB_REPO = "IntelliAttend/IntelliAttend-SmartBoard"
+GITHUB_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
+
+

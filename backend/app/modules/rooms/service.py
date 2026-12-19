@@ -56,7 +56,7 @@ class RoomService:
             ]
 
     @staticmethod
-    async def create_room(data: dict) -> dict:
+    async def create_room(data: dict, institution_id: str | None = None) -> dict:
         from app.models.board_profile import BoardProfile
 
         factory = get_session_factory()
