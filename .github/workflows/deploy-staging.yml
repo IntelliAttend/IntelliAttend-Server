@@ -111,6 +111,10 @@ jobs:
                   origins += re.findall(r'https?://[^"\s,\]]+', line)
               else:
                   lines.append(line)
+          # 3. Guarantee onboarding links (employee/admission) and QR verify
+          #    point at the deployed staging UI, not the developer localhost.
+          lines = [l for l in lines if not l.startswith("PUBLIC_APP_URL=")]
+          lines.append("PUBLIC_APP_URL=https://school-dev.intelliattend-admin.pages.dev")
           for origin in ("https://school-dev.intelliattend-admin.pages.dev",):
               if origin not in origins:
                   origins.append(origin)
