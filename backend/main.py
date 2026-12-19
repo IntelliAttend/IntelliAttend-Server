@@ -1661,6 +1661,8 @@ _G_STUDENT_EXPENSES = [Depends(_gated_route(_Module.STUDENT_EXPENSES))]
 app.include_router(hostel_router, tags=["Hostel: Seat Inventory"], dependencies=_G_HOSTEL)
 app.include_router(kitchen_router, tags=["Hostel: Kitchen"], dependencies=_G_KITCHEN)
 app.include_router(accounts_router, tags=["Accounts"], dependencies=_G_ACCOUNTS)
+app.include_router(access_router, tags=["Contextual Access"], dependencies=_G_ADMIN)
+app.include_router(planning_grids_router, tags=["Admin: Planning Grids"], dependencies=_G_ADMIN)
 app.include_router(stores_router, tags=["Stores"], dependencies=_G_STORES)
 app.include_router(student_expenses_router, tags=["Student Expenses"], dependencies=_G_STUDENT_EXPENSES)
 app.include_router(student_expenses_portal_users_router, tags=["Student Expenses Portal Users"])
