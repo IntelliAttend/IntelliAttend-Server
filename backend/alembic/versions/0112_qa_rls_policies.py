@@ -30,6 +30,28 @@ TABLES = (
     "purchase_receipt_items", "purchase_receipts", "recipe_ingredients", "recipe_versions",
     "recipes", "room_categories", "stock_locations", "suppliers", "unit_conversions",
     "units", "user_role_assignments",
+    "expense_categories",
+    "fuel_masters",
+    "item_categories",
+    "mess_attendance",
+    "store_customers",
+    "store_document_items",
+    "store_documents",
+    "store_items",
+    "store_stock_balances",
+    "store_stock_batches",
+    "store_stock_ledger",
+    "store_tax_rates",
+    "stores_audit_events",
+    "student_deposits",
+    "student_expense_accounts",
+    "student_expense_items",
+    "student_expense_ledger",
+    "student_expense_transactions",
+    "student_expenses_audit_events",
+    "student_paybacks",
+    "payee_types",
+
 )
 
 
