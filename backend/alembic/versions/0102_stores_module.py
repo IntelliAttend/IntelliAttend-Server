@@ -96,7 +96,7 @@ def _copy_custom_role_permissions() -> None:
                 """
                 INSERT INTO institution_role_permissions
                     (institution_id, role_key, permission, allowed, updated_at)
-                SELECT source.institution_id, source.role_key, :new_permission,
+                SELECT source.institution_id, source.role_key, CAST(:new_permission AS varchar),
                        true, now()
                 FROM institution_role_permissions AS source
                 WHERE source.permission = :old_permission
@@ -105,7 +105,7 @@ def _copy_custom_role_permissions() -> None:
                       SELECT 1 FROM institution_role_permissions AS existing
                       WHERE existing.institution_id = source.institution_id
                         AND existing.role_key = source.role_key
-                        AND existing.permission = :new_permission
+                        AND existing.permission = CAST(:new_permission AS varchar)
                   )
                 ON CONFLICT (institution_id, role_key, permission) DO NOTHING
                 """
