@@ -1,6 +1,6 @@
 """Sent for Clearance: cheque return fields, receipt traceability, reasons.
 
-Revision ID: qa0100_sent_for_clearance_cheques
+Revision ID: qaeaabba350a
 Revises: qa0099_to_be_cleared_cheques
 Create Date: 2026-12-08
 
@@ -20,7 +20,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 
 from alembic import op
 
-revision = "qa0100_sent_for_clearance_cheques"
+revision = "qaeaabba350a"
 down_revision = "qa0099_to_be_cleared_cheques"
 branch_labels = None
 depends_on = None

@@ -1,7 +1,7 @@
 """Fuel masters: configurable fuel types, stations and categories.
 
 Revision ID: qa0101_fuel_masters
-Revises: qa0100_sent_for_clearance_cheques
+Revises: qaeaabba350a
 Create Date: 2026-12-08
 
 One small lookup table, seeded from the fuel data already recorded so the
@@ -14,7 +14,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "qa0101_fuel_masters"
-down_revision = "qa0100_sent_for_clearance_cheques"
+down_revision = "qaeaabba350a"
 branch_labels = None
 depends_on = None
 
