@@ -183,8 +183,10 @@ jobs:
             docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging run -T --rm api-staging python scripts/reconcile_migration_state.py </dev/null
             docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging run -T --rm api-staging alembic upgrade head </dev/null
             # Gate on ground truth: refuse a deploy that leaves staging behind head.
-            CURRENT=$(docker exec intelliattend-api-staging alembic current 2>&1 | tail -1 | awk '{print $1}')
-            HEAD=$(docker exec intelliattend-api-staging alembic heads 2>&1 | tail -1 | awk '{print $1}')
+            # Use the freshly built image (not the still-running old container)
+            # so the new revision is visible to `alembic current`.
+            CURRENT=$(docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging run -T --rm api-staging alembic current </dev/null 2>&1 | tail -1 | awk '{print $1}')
+            HEAD=$(docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging run -T --rm api-staging alembic heads </dev/null 2>&1 | tail -1 | awk '{print $1}')
             echo "staging alembic current=$CURRENT head=$HEAD"
             [ -n "$CURRENT" ] && [ "$CURRENT" = "$HEAD" ] || { echo "Staging DB is not at Alembic head" >&2; exit 1; }
             # Only now start the stack with the already-migrated schema.
