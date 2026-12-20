@@ -164,7 +164,10 @@ jobs:
             export COMPOSE_PROJECT_NAME=intelliattend-staging
             export STAGING_API_PORT=8001
             export STAGING_DB_PORT=5433
-            docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging up -d --build
+            # Build the new image but do NOT start it yet: Alembic must run
+            # before the new backend serves traffic, otherwise code expecting
+            # the new schema can hit the old one during the migration window.
+            docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging build api-staging
             # 0001 is a no-op baseline: a blank database cannot reach head with
             # `alembic upgrade head` alone. Load the structure snapshot first
             # (idempotent via --if-empty), then let Alembic own the schema.
@@ -184,6 +187,8 @@ jobs:
             HEAD=$(docker exec intelliattend-api-staging alembic heads 2>&1 | tail -1 | awk '{print $1}')
             echo "staging alembic current=$CURRENT head=$HEAD"
             [ -n "$CURRENT" ] && [ "$CURRENT" = "$HEAD" ] || { echo "Staging DB is not at Alembic head" >&2; exit 1; }
+            # Only now start the stack with the already-migrated schema.
+            docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging up -d --no-build
             docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging ps
           BUILD
 

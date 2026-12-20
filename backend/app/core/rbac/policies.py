@@ -103,6 +103,8 @@ ROLE_PERMISSIONS: dict[str, list[Permission]] = {
         Permission.ACCOUNTS_SETTINGS_MANAGE,
         Permission.ACCOUNTS_AUDIT_VIEW,
         # Stores management
+        Permission.TIMETABLE_PUBLISH,
+        Permission.ADMISSION_ENROL,
     ],
     # ── Principal: institution-wide read, approve leaves ───────────
     UserRole.PRINCIPAL: [
@@ -140,6 +142,7 @@ ROLE_PERMISSIONS: dict[str, list[Permission]] = {
         Permission.STUDENT_EXPENSES_VIEW,
         Permission.STUDENT_EXPENSES_REPORT_VIEW,
         Permission.STUDENT_EXPENSES_REPORT_EXPORT,
+        Permission.FEE_VIEW,
     ],
     # ── Admin (College Admin): manage academic operations ──────────
     UserRole.ADMIN: [
@@ -294,6 +297,8 @@ ROLE_PERMISSIONS: dict[str, list[Permission]] = {
     Permission.EMPLOYEE_SALARY_MANAGE,
     Permission.EMPLOYEE_COMPLIANCE_VIEW,
     Permission.EMPLOYEE_COMPLIANCE_MANAGE,
+        Permission.ROOM_PROVISION,
+        Permission.TIMETABLE_PUBLISH,
     ],
     # ── HOD: department-scoped management ──────────────────────────
     UserRole.HOD: [
@@ -315,6 +320,7 @@ ROLE_PERMISSIONS: dict[str, list[Permission]] = {
         Permission.GATEPASS_ISSUE,
         Permission.LEAVE_APPROVE,
         Permission.LEAVE_VIEW,
+        Permission.FEE_VIEW,
     ],
     # ── Faculty: assigned-class operations ─────────────────────────
     UserRole.FACULTY: [

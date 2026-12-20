@@ -342,20 +342,6 @@ NAVIGATION = (
 )
 
 
-# Temporary server-side mirror of the frontend mapRoleToAxis. Institutions do
-# not yet populate role_definitions.axis (all 90 staging roles have axis=NULL),
-# so without this mirror an axes filter would hide every navigation item.
-# TEMPORARY: removed together with frontend mapRoleToAxis in Phase 3.
-_LEGACY_ROLE_AXIS = {
-    "student": "student", "faculty": "faculty", "admin": "academic",
-    "super_admin": "infra", "hod": "hod", "principal": "oversight",
-    "watchman": "operational", "institution_admin": "infra", "board": "board",
-}
-
-def _resolved_axis(role: str | None, server_axis: str | None) -> str:
-    return server_axis or _LEGACY_ROLE_AXIS.get(role or "", "academic")
-
-
 def _nav_permitted(n: dict, *, modules: set[str], permissions: set[str],
                    capability_denied: set[str], axis: str) -> bool:
     """Single filter for NAVIGATION, shared by tenant and platform responses."""
@@ -668,7 +654,7 @@ async def my_context(ctx: AuthContext = Depends(authorize())):
         "navigation": [n for n in NAVIGATION if _nav_permitted(
             n, modules=module_codes, permissions=set(ctx.permissions),
             capability_denied=set(capability_denied),
-            axis=_resolved_axis(ctx.role, (role_definition or {}).get("axis")),
+            axis=(role_definition or {}).get("axis") or "academic",
         )],
     }
 
