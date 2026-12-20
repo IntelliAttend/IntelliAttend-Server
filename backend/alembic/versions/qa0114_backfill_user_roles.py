@@ -39,5 +39,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    bind = op.get_bind()
-    bind.execute(text("DELETE FROM user_roles WHERE id LIKE 'ur_%'"))
+    # Data backfill only: the rows may have been edited or re-granted since
+    # upgrade, and system_roles.seed_user_role_assignments() uses the same
+    # `ur_` id prefix. Deleting by prefix would destroy legitimate assignments.
+    pass
