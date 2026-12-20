@@ -349,11 +349,12 @@ Other types default to `application/octet-stream`.
 Add to `.env`:
 
 ```bash
-# ── R2 Cloud Object Storage ─────────────────────────────────
-R2_ACCOUNT_ID=<REDACTED - stored in GitHub secret>
-R2_ACCESS_KEY_ID=<REDACTED - stored in GitHub secret>
-R2_SECRET_ACCESS_KEY=<REDACTED - stored in GitHub secret>
-R2_BUCKET_NAME=intelliattend-assets
+# ── Object storage ──────────────────────────────────────────
+STORAGE_ADAPTER=r2
+R2_ACCOUNT_ID=<REDACTED - stored in environment secret>
+R2_ACCESS_KEY_ID=<REDACTED - stored in environment secret>
+R2_SECRET_ACCESS_KEY=<REDACTED - stored in environment secret>
+R2_BUCKET_NAME=<explicit per environment: intelliattend-staging-assets | intelliattend-assets>
 
 # ── ClamAV (in-memory malware scan) ────────────────────────
 CLAMAV_ENABLED=false                # Set true when ClamAV container is running
@@ -361,6 +362,11 @@ CLAMAV_HOST=127.0.0.1
 CLAMAV_PORT=3310
 CLAMAV_TIMEOUT_SECONDS=30
 ```
+
+There is no default R2 bucket and no local-storage fallback in staging or
+production: `Settings` refuses to start if R2 credentials, bucket, or adapter
+are incomplete. Local development must opt into `STORAGE_ADAPTER=local`
+explicitly.
 
 ---
 
@@ -398,14 +404,22 @@ All new files created for this pipeline:
 
 ## R2 Infrastructure (Cloudflare)
 
-| Resource | Value |
-|----------|-------|
-| Bucket name | `intelliattend-assets` |
-| Location | APAC (auto) |
-| Storage class | Standard |
-| CORS | Allowed origins `*`, methods `GET`/`HEAD`, max-age 3600s |
-| Pre-signed URL TTL | 60 minutes (3600 seconds) |
-| Upload limit | Resources: ClamAV + dedup, no multipart (`put_object`); promo: 10 MB; board media: 50 MB |
+| Resource | Staging | Production |
+|----------|---------|------------|
+| Bucket name | `intelliattend-staging-assets` | `intelliattend-assets` |
+| R2 API token | staging-only, scoped to staging bucket | production-only, scoped to production bucket |
+| Location | APAC (auto) | APAC (auto) |
+| Storage class | Standard | Standard |
+| CORS | Allowed origin `https://school-dev.intelliattend-admin.pages.dev`, methods `GET`/`HEAD`, max-age 3600s | Allowed origins `*`, methods `GET`/`HEAD`, max-age 3600s |
+| Pre-signed URL TTL | 60 minutes (3600 seconds) | 60 minutes (3600 seconds) |
+| Upload limit | Resources: ClamAV + dedup, no multipart (`put_object`); promo: 10 MB; board media: 50 MB | same |
+
+Staging and production must never share a bucket or token. The staging deploy
+workflow injects `STORAGE_ADAPTER=r2` plus the `STAGING_R2_*` secrets, then
+runs `backend/scripts/verify_r2_storage.py --expect-environment staging` inside
+the live API container (put → head → get → presigned GET → delete →
+head-absent). Any failure fails the deploy. Setup details are in
+[`R2_STAGING_SETUP.md`](R2_STAGING_SETUP.md).
 
 ### Operator surface
 
@@ -421,13 +435,20 @@ All three require `authorize()` plus `require_super_admin()`. No credentials or
 endpoint/account IDs are returned to the browser. The AdminPanel page is at
 `/dashboard/infrastructure/platform/storage`.
 
-### Wrangler CLI (for future bucket management)
+### Wrangler CLI (bucket management)
+
+Bucket names follow `intelliattend-<environment>-<purpose>`. Staging uses
+`intelliattend-staging-assets`; production keeps `intelliattend-assets` until
+the explicit production cutover. See
+[`R2_STAGING_SETUP.md`](R2_STAGING_SETUP.md).
 
 ```bash
-export CLOUDFLARE_API_TOKEN=cfat_...
+wrangler whoami
 wrangler r2 bucket list
-wrangler r2 bucket create intelliattend-assets-new
-wrangler r2 object get intelliattend-assets --path some/key.pdf
+wrangler r2 bucket create intelliattend-staging-assets --location apac
+wrangler r2 bucket cors set intelliattend-staging-assets \
+  --file docs/infrastructure/r2/staging-cors.json --force
+wrangler r2 object get intelliattend-staging-assets --path some/key.pdf
 ```
 
 ---
@@ -486,22 +507,17 @@ python -m alembic current
 
 ### Quick Test (CLI)
 
-```python
-# Test R2 connectivity
-python3 -c "
-import boto3
-from botocore.config import Config
-c = boto3.client('s3',
-    endpoint_url='https://{account_id}.r2.cloudflarestorage.com',
-    aws_access_key_id='...',
-    aws_secret_access_key='...',
-    config=Config(region_name='auto', s3={'addressing_style': 'virtual'}))
-c.put_object(Bucket='intelliattend-assets', Key='test.txt', Body=b'hello')
-url = c.generate_presigned_url('get_object', Params={'Bucket': 'intelliattend-assets', 'Key': 'test.txt'}, ExpiresIn=3600)
-print(url)
-"
+The authoritative live check runs inside the API container and performs a full
+R2 round-trip including a presigned HTTPS fetch:
 
-# Test API upload (with server running)
+```bash
+docker exec intelliattend-api-staging \
+  python scripts/verify_r2_storage.py --expect-environment staging
+```
+
+Manual API upload (with server running):
+
+```bash
 curl -X POST http://localhost:8000/api/v1/resources/upload \
   -H "Authorization: Bearer <firebase-token>" \
   -F "file=@test.pdf" \
