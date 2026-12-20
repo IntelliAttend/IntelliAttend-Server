@@ -16,10 +16,16 @@ def test_settings_reject_emulator_host_in_production(monkeypatch):
     with pytest.raises(ValueError, match="FIREBASE_AUTH_EMULATOR_HOST"):
         Settings(
             ENVIRONMENT=env,
+            DEBUG=False,
             JWT_SECRET="local-dev-jwt-secret-0123456789abcdef0123456789",
             QR_SECRET_KEY="local-dev-qr-secret-0123456789abcdef0123456789",
             FIREBASE_PROJECT_ID="intelliattend-a2564",
             FIREBASE_AUTH_EMULATOR_HOST="127.0.0.1:9099",
+            STORAGE_ADAPTER="r2",
+            R2_ACCOUNT_ID="test-account",
+            R2_ACCESS_KEY_ID="test-access-key",
+            R2_SECRET_ACCESS_KEY="test-secret-key",
+            R2_BUCKET_NAME="test-bucket",
         )
 
 
@@ -29,9 +35,15 @@ def test_settings_reject_emulator_env_var_in_production(monkeypatch):
     with pytest.raises(ValueError, match="FIREBASE_AUTH_EMULATOR_HOST"):
         Settings(
             ENVIRONMENT=env,
+            DEBUG=False,
             JWT_SECRET="local-dev-jwt-secret-0123456789abcdef0123456789",
             QR_SECRET_KEY="local-dev-qr-secret-0123456789abcdef0123456789",
             FIREBASE_PROJECT_ID="intelliattend-a2564",
+            STORAGE_ADAPTER="r2",
+            R2_ACCOUNT_ID="test-account",
+            R2_ACCESS_KEY_ID="test-access-key",
+            R2_SECRET_ACCESS_KEY="test-secret-key",
+            R2_BUCKET_NAME="test-bucket",
         )
 
 
