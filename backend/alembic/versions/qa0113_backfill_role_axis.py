@@ -5,6 +5,7 @@ frontend label map. Now that the map is retired, every role row must carry an
 explicit axis so its sidebar is resolvable from the database alone.
 """
 from sqlalchemy import text
+
 from alembic import op
 
 revision = "qa0113_backfill_role_axis"
@@ -43,6 +44,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    bind = op.get_bind()
-    bind.execute(text("UPDATE institution_roles SET axis = NULL WHERE axis IS NOT NULL"))
+    # Data backfill only: institutions own and may have changed these axes
+    # since upgrade. Clearing every axis would destroy that configuration.
+    pass
 

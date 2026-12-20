@@ -1,9 +1,9 @@
-﻿name: Deploy to Staging
+name: Deploy to Staging
 
 # Isolated staging on its OWN droplet (see STAGING_HOST secret).
 #   - Separate Firebase project/credentials (dev-only project intelliattend-a2564)
 #   - Separate Postgres DB (intelliattend_school_staging) + Redis
-#   - Synthetic/empty data only â€” NEVER a production dump
+#   - Synthetic/empty data only — NEVER a production dump
 #   - API bound to :8001 on the staging droplet; firewall permits SSH only
 #   - Smoke suite gates promotion: PR school-dev -> school-main -> production
 
@@ -124,7 +124,7 @@ jobs:
               lines = [l for l in lines if not l.startswith(("STORAGE_ADAPTER=", "STORAGE_LOCAL_PATH="))]
               lines.append("STORAGE_ADAPTER=local")
               lines.append("STORAGE_LOCAL_PATH=/tmp/intelliattend-artifacts")
-              print("R2 unconfigured in secret env â€” staging falls back to local object storage")
+              print("R2 unconfigured in secret env — staging falls back to local object storage")
           with open(sys.argv[1], "w", encoding="utf-8") as fh:
               fh.write("\n".join(lines) + "\n")
           PY
@@ -216,7 +216,7 @@ jobs:
           ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" bash -s << 'SMOKE'
             set -e
             python3 /tmp/staging_smoke.py http://127.0.0.1:8001
-            # CORS preflight from the deployed admin origin must succeed â€”
+            # CORS preflight from the deployed admin origin must succeed —
             # browser writes die silently otherwise (audit P0).
             curl -s -D - -o /dev/null -m 8 -X OPTIONS \
               http://127.0.0.1:8001/api/v1/platform/setup/publish \
