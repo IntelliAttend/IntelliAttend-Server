@@ -36,7 +36,7 @@ async def get_room(
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_room(
     body: schemas.CreateRoomRequest,
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.ROOM_PROVISION, Permission.CONFIG_UPDATE], any_of=True)),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ROOM_PROVISION, Permission.CONFIG_UPDATE])),
 ):
     try:
         result = await RoomService.create_room(body.model_dump())
@@ -54,7 +54,7 @@ async def create_room(
 async def update_room(
     room_id: str,
     body: schemas.UpdateRoomRequest,
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.ROOM_PROVISION, Permission.CONFIG_UPDATE], any_of=True)),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ROOM_PROVISION, Permission.CONFIG_UPDATE])),
 ):
     try:
         await RoomService.update_room(room_id, body.model_dump(exclude_none=True))
@@ -68,7 +68,7 @@ async def update_room(
 @router.delete("/{room_id}")
 async def delete_room(
     room_id: str,
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.ROOM_PROVISION, Permission.CONFIG_UPDATE], any_of=True)),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ROOM_PROVISION, Permission.CONFIG_UPDATE])),
 ):
     try:
         await RoomService.delete_room(room_id)
@@ -88,7 +88,7 @@ async def delete_room(
 async def update_room_gps(
     room_id: str,
     body: schemas.GPSUpdateRequest,
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.ROOM_PROVISION, Permission.CONFIG_UPDATE], any_of=True)),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ROOM_PROVISION, Permission.CONFIG_UPDATE])),
 ):
     try:
         await RoomService.update_gps(room_id, body.lat, body.lng, body.radius)

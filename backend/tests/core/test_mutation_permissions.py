@@ -46,16 +46,9 @@ def test_no_bare_authorize_on_mutation_routes():
     assert not offenders, f"mutation routes with bare authorize(): {offenders}"
 
 
-def test_staging_fallback_any_of_is_declared():
-    """Some staging role matrices predate room/enrol/timetable/fee grants."""
-    checks = {
-        "app/modules/rooms/router.py": "CONFIG_UPDATE",
-        "app/modules/enrollments/router.py": "STUDENT_CREATE",
-        "app/modules/timetable/router.py": "COURSE_CREATE",
-        "app/modules/timetable/version_router.py": "COURSE_CREATE",
-        "app/modules/fees/router.py": "WORKFLOW_ADMIN",
-    }
-    for rel, fallback in checks.items():
-        text = (BACKEND / rel).read_text(encoding="utf-8")
-        assert f"Permission.{fallback}" in text, f"{rel} missing fallback {fallback}"
-        assert "any_of=True" in text, f"{rel} missing any_of fallback"
+def test_no_any_of_fallbacks_remain():
+    """Role matrices must carry primary permissions; no any_of fallbacks."""
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2] / "app"
+    offenders = [str(p) for p in root.rglob("*.py") if "any_of=True" in p.read_text(encoding="utf-8")]
+    assert offenders == [], offenders

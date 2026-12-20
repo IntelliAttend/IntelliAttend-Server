@@ -40,7 +40,7 @@ async def list_enrollments(
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_enrollment(
     body: dict,
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_ENROL, Permission.STUDENT_CREATE], any_of=True)),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_ENROL, Permission.STUDENT_CREATE])),
 ):
     try:
         result = await EnrollmentService.create_enrollment(body)
@@ -57,7 +57,7 @@ async def create_enrollment(
 async def update_enrollment(
     enrollment_id: int,
     body: dict,
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_ENROL, Permission.STUDENT_CREATE], any_of=True)),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_ENROL, Permission.STUDENT_CREATE])),
 ):
     try:
         await EnrollmentService.update_enrollment(enrollment_id, body)
@@ -71,7 +71,7 @@ async def update_enrollment(
 @router.delete("/{enrollment_id}")
 async def delete_enrollment(
     enrollment_id: int,
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_ENROL, Permission.STUDENT_CREATE], any_of=True)),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_ENROL, Permission.STUDENT_CREATE])),
 ):
     try:
         await EnrollmentService.delete_enrollment(enrollment_id)
