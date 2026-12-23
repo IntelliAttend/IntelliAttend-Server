@@ -14,6 +14,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.core.tenancy.context import tenant_scope
 from app.models import (
+    AcademicTerm,
     Account,
     AccountsSettings,
     Cheque,
@@ -21,13 +22,14 @@ from app.models import (
     Institution,
     LedgerEntry,
     Voucher,
-    AcademicTerm,
 )
 from app.models.base import Base
 from app.modules.accounts.service import AccountsError, AccountsService
 
 TENANT = "inst-voucher-entry"
-TODAY = date.today()
+from app.core.time import tenant_today
+
+TODAY = tenant_today()
 
 
 async def _setup(monkeypatch, *, allow_past=True, past_limit=365):

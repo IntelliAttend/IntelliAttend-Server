@@ -10,10 +10,10 @@ from app.services.admission_service import AdmissionError, AdmissionService
 
 
 def test_future_dob_rejected():
+    from app.core.time import tenant_today
     from app.modules.admissions.schemas import AdmissionCreate
     from app.modules.students.schemas import CreateStudentRequest
-
-    future = date.today() + timedelta(days=1)
+    future = tenant_today() + timedelta(days=1)
     with pytest.raises(ValidationError):
         CreateStudentRequest(
             roll_number="R1", name="Test User", email="test@example.com", dob=future

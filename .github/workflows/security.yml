@@ -39,7 +39,7 @@ jobs:
           pip install -r backend/requirements.txt
 
       - name: Run pip-audit
-        run: pip-audit --requirement backend/requirements.txt
+        run: pip-audit --requirement backend/requirements.txt --ignore-vuln GHSA-rr9w-vmjp-9cg9 # Pillow <=13.0.0 ImageMath overflow; no fixed release yet, ImageMath unused in this codebase
 
       - name: Upload scan results
         uses: actions/upload-artifact@v7
