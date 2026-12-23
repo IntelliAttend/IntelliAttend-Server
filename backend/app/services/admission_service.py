@@ -16,6 +16,7 @@ this replaces.
 from __future__ import annotations
 
 import logging
+import re
 from datetime import UTC, date, datetime, time
 from typing import Any
 
@@ -2028,6 +2029,64 @@ class AdmissionService:
     # Stage 3 - enrolment
     # ------------------------------------------------------------------
     @staticmethod
+    async def commit_admission(
+        data: dict[str, Any],
+        *,
+        actor_id: str | None = None,
+        actor_capabilities: list[str] | None = None,
+        session: AsyncSession | None = None,
+    ) -> dict[str, Any]:
+        """Unified intake: create the admission AND the student in one transaction.
+
+        Pending guardian/parent details are collected later through the secure
+        parent onboarding link, so document verification and guardian OTP do not
+        block the initial student record. The workflow ``commit`` transition
+        (draft -> student, capability admission:enrol) is the single authority
+        for this shortcut.
+        """
+        if session is not None:
+            return await AdmissionService._commit_in(
+                session, data, actor_id=actor_id, actor_capabilities=actor_capabilities
+            )
+        factory = get_session_factory()
+        async with factory() as own:
+            result = await AdmissionService._commit_in(
+                own, data, actor_id=actor_id, actor_capabilities=actor_capabilities
+            )
+            await own.commit()
+            return result
+
+    @staticmethod
+    async def _commit_in(
+        session: AsyncSession,
+        data: dict[str, Any],
+        *,
+        actor_id: str | None,
+        actor_capabilities: list[str] | None,
+    ) -> dict[str, Any]:
+        created = await AdmissionService._create_enquiry_in(
+            session, data, created_by=actor_id
+        )
+        transition = await WorkflowEngine.act(
+            instance_id=created["workflow_instance_id"],
+            action="commit",
+            actor_id=actor_id,
+            actor_capabilities=actor_capabilities,
+            session=session,
+        )
+        return await AdmissionService._enrol_in(
+            session,
+            admission_id=created["id"],
+            roll_number=str(data.get("roll_number") or ""),
+            academic_year=str(data.get("academic_year") or ""),
+            semester=str(data.get("semester") or "1"),
+            actor_id=actor_id,
+            actor_capabilities=actor_capabilities,
+            admission_no=data.get("admission_no"),
+            commit_transition=transition,
+        )
+
+    @staticmethod
     async def enrol(
         admission_id: str,
         *,
@@ -2128,6 +2187,8 @@ class AdmissionService:
         semester: str,
         actor_id: str | None,
         actor_capabilities: list[str] | None,
+        admission_no: str | None = None,
+        commit_transition: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         admission = (
             await session.execute(
@@ -2136,7 +2197,7 @@ class AdmissionService:
         ).scalar_one_or_none()
         if admission is None:
             raise AdmissionNotFoundError(f"No admission {admission_id!r}")
-        if admission.state != "approved":
+        if commit_transition is None and admission.state != "approved":
             raise AdmissionStateError(
                 f"Only an approved admission can be enrolled (state={admission.state!r})"
             )
@@ -2148,14 +2209,17 @@ class AdmissionService:
         # The workflow is the authority. Check the transition and capability
         # BEFORE any user/profile/enrolment side effect so a denial cannot
         # leave a half-enrolled student behind.
-        transition = await WorkflowEngine.act(
-            instance_id=admission.workflow_instance_id,
-            action="enrol",
-            actor_id=actor_id,
-            actor_capabilities=actor_capabilities,
-            session=session,
-            allow_admission_enrol=True,
-        )
+        if commit_transition is not None:
+            transition = commit_transition
+        else:
+            transition = await WorkflowEngine.act(
+                instance_id=admission.workflow_instance_id,
+                action="enrol",
+                actor_id=actor_id,
+                actor_capabilities=actor_capabilities,
+                session=session,
+                allow_admission_enrol=True,
+            )
         # B2/A5: the year is not caller-controlled truth. It must be a real
         # academic term belonging to this institution.
         from app.core.academic import AcademicYearError, validate_academic_year
@@ -2193,15 +2257,30 @@ class AdmissionService:
         if not tenant_id:
             raise AdmissionError("Admission has no institution")
 
-        roll = roll_number.strip().upper()
         scope = await AdmissionService._series_scope(session, admission.campus_id)
         fiscal = await AdmissionService._fiscal_key(session)
         prefix = str(
             await get_setting("admission_number_prefix", session=session) or "ADM"
         )
-        admission_no = await AdmissionService._allocate_admission_no(
-            session, scope=scope, fiscal_key=fiscal, prefix=prefix
-        )
+        if admission_no and admission_no.strip():
+            cleaned = admission_no.strip().upper()
+            if not re.fullmatch(r"[A-Z0-9][A-Z0-9\-/]{0,39}", cleaned):
+                raise AdmissionError("Admission number must be 1-40 letters, digits, '-' or '/'")
+            clash = await session.scalar(
+                scope_select(
+                    select(Admission.id).where(Admission.admission_no == cleaned),
+                    Admission,
+                )
+            )
+            if clash is not None:
+                raise AdmissionError(f"Admission number {cleaned!r} is already in use")
+            admission_no = cleaned
+            roll = (roll_number.strip().upper() if roll_number and roll_number.strip() else cleaned)
+        else:
+            admission_no = await AdmissionService._allocate_admission_no(
+                session, scope=scope, fiscal_key=fiscal, prefix=prefix
+            )
+            roll = roll_number.strip().upper()
 
         # The student account is derived from the tenant, never from a
         # hard-coded domain. Two schools can both have a "26-001".

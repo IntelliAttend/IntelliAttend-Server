@@ -44,6 +44,7 @@ from app.core.workflow import (
 from app.models.institution import Institution
 from app.modules.admissions.schemas import (
     AdmissionAct,
+    AdmissionCommit,
     AdmissionCreate,
     AdmissionEnrol,
     AdmissionGuardianOtpVerifyRequest,
@@ -147,6 +148,61 @@ async def create_admission(
         )
     except AdmissionError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@router.post("/commit", status_code=201)
+async def commit_admission(
+    body: AdmissionCommit,
+    idempotency_key: str = Header(..., alias="Idempotency-Key"),
+    ctx: AuthContext = Depends(
+        authorize(permissions=[Permission.ADMISSION_SUBMIT, Permission.ADMISSION_ENROL])
+    ),
+):
+    """Create an admission and its student record in one atomic step."""
+    if not ctx.institution_id:
+        raise HTTPException(status_code=403, detail={"error_code": "TENANT_MISMATCH"})
+    factory = get_session_factory()
+    try:
+        async with factory() as session:
+            try:
+                record, replay = await begin_idempotency(
+                    session,
+                    institution_id=ctx.institution_id,
+                    key=idempotency_key,
+                    endpoint="POST /api/v1/admissions/commit",
+                    body=body,
+                )
+                if replay is not None:
+                    return JSONResponse(
+                        status_code=replay["status_code"], content=replay["body"]
+                    )
+                result = await AdmissionService.commit_admission(
+                    body.model_dump(),
+                    actor_id=ctx.user_id,
+                    actor_capabilities=ctx.permissions,
+                    session=session,
+                )
+                await complete_idempotency(
+                    session, record, status_code=201, response_body=result
+                )
+                await session.commit()
+                return JSONResponse(status_code=201, content=result)
+            except Exception:
+                await session.rollback()
+                raise
+    except IdempotencyConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"error_code": exc.code, "message": str(exc)},
+        ) from exc
+    except (AdmissionNotFoundError, WorkflowNotFoundError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (AdmissionStateError, IllegalTransitionError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except CapabilityDeniedError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except AdmissionError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/guardian-otp/send")
