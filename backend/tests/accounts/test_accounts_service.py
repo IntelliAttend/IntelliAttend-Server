@@ -18,7 +18,9 @@ from app.models.institution import Institution
 from app.modules.accounts.service import AccountsError, AccountsService
 
 TENANT = "inst-accounts-test"
-TODAY = date.today()
+from app.core.time import tenant_today
+
+TODAY = tenant_today()
 
 
 async def _engine_factory(monkeypatch):
@@ -162,9 +164,9 @@ async def test_cheque_history_is_append_only(monkeypatch):
         assert rows[0]["status"] == "CLEARED"
         assert rows[0]["deposit_date"] == (TODAY + timedelta(days=1)).isoformat()
 
-        from app.models import ChequeEvent
         from sqlalchemy import select
 
+        from app.models import ChequeEvent
         from app.modules.accounts import service as accounts_service
 
         async with accounts_service.get_session_factory()() as session:
