@@ -13,6 +13,7 @@ on:
     paths:
       - "backend/**"
       - "docker-compose.staging.yml"
+      - "scripts/staging_render_env.py"
       - "scripts/staging_smoke.py"
       - ".github/workflows/deploy-staging.yml"
   workflow_dispatch:
@@ -35,6 +36,14 @@ jobs:
     environment: test
     steps:
       - uses: actions/checkout@v4
+
+      - name: Validate staging R2 secrets
+        env:
+          STAGING_R2_ACCOUNT_ID: ${{ secrets.STAGING_R2_ACCOUNT_ID }}
+          STAGING_R2_ACCESS_KEY_ID: ${{ secrets.STAGING_R2_ACCESS_KEY_ID }}
+          STAGING_R2_SECRET_ACCESS_KEY: ${{ secrets.STAGING_R2_SECRET_ACCESS_KEY }}
+          STAGING_R2_BUCKET_NAME: ${{ secrets.STAGING_R2_BUCKET_NAME }}
+        run: python3 scripts/staging_render_env.py --check
 
       # GitHub-hosted runners do not ship with doctl. Install the pinned CLI
       # used by the temporary firewall allow/revoke steps below.
@@ -89,48 +98,26 @@ jobs:
         env:
           ENV_FILE: ${{ secrets.ENV_FILE_STAGING }}
           FB_KEY: ${{ secrets.FIREBASE_CREDENTIALS_STAGING }}
+          STAGING_R2_ACCOUNT_ID: ${{ secrets.STAGING_R2_ACCOUNT_ID }}
+          STAGING_R2_ACCESS_KEY_ID: ${{ secrets.STAGING_R2_ACCESS_KEY_ID }}
+          STAGING_R2_SECRET_ACCESS_KEY: ${{ secrets.STAGING_R2_SECRET_ACCESS_KEY }}
+          STAGING_R2_BUCKET_NAME: ${{ secrets.STAGING_R2_BUCKET_NAME }}
         run: |
           ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" \
             'mkdir -p /opt/intelliattend-staging/backend'
-          # Patch the secret env on the runner before installing it:
-          #  1. Guarantee the deployed admin origin is CORS-allowed. The
-          #     secret predates the Cloudflare frontend, and its localhost-only
-          #     list silently breaks every cross-origin write (masked as
-          #     generic failures in the UI).
-          #  2. If R2 credentials are absent, fall back to the local object
-          #     store so uploads work on staging instead of 503-ing. Real R2
-          #     values in the secret always win (fallback only when empty).
+          # Render the secret env on the runner before installing it:
+          #  - guarantee the deployed admin origin is CORS-allowed and
+          #    PUBLIC_APP_URL points at the staging UI;
+          #  - inject the staging-only R2 credentials from dedicated secrets
+          #    and force STORAGE_ADAPTER=r2. Staging never falls back to local
+          #    disk; missing secrets fail this step before anything reaches the
+          #    host.
           PATCHED_FILE=$(mktemp)
-          python3 - "$PATCHED_FILE" <<'PY'
-          import json, os, re, sys
-          text = os.environ.get("ENV_FILE", "")
-          origins = []
-          lines = []
-          for line in text.splitlines():
-              if line.startswith("CORS_ORIGINS="):
-                  origins += re.findall(r'https?://[^"\s,\]]+', line)
-              else:
-                  lines.append(line)
-          # 3. Guarantee onboarding links (employee/admission) and QR verify
-          #    point at the deployed staging UI, not the developer localhost.
-          lines = [l for l in lines if not l.startswith("PUBLIC_APP_URL=")]
-          lines.append("PUBLIC_APP_URL=https://school-dev.intelliattend-admin.pages.dev")
-          for origin in ("https://school-dev.intelliattend-admin.pages.dev",):
-              if origin not in origins:
-                  origins.append(origin)
-          lines.append("CORS_ORIGINS=" + json.dumps(origins))
-          joined = "\n".join(lines)
-          if not re.search(r'^R2_ACCOUNT_ID=\S+', joined, re.M):
-              lines = [l for l in lines if not l.startswith(("STORAGE_ADAPTER=", "STORAGE_LOCAL_PATH="))]
-              lines.append("STORAGE_ADAPTER=local")
-              lines.append("STORAGE_LOCAL_PATH=/tmp/intelliattend-artifacts")
-              print("R2 unconfigured in secret env — staging falls back to local object storage")
-          with open(sys.argv[1], "w", encoding="utf-8") as fh:
-              fh.write("\n".join(lines) + "\n")
-          PY
+          python3 scripts/staging_render_env.py --output "$PATCHED_FILE"
           printf '%s' "$(cat "$PATCHED_FILE")" | ssh $SSH_OPTS \
             "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" \
             'cat > /opt/intelliattend-staging/backend/.env.staging'
+          rm -f "$PATCHED_FILE"
           printf '%s' "$FB_KEY" | ssh $SSH_OPTS \
             "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" \
             'cat > /opt/intelliattend-staging/backend/serviceAccountKey.json'
@@ -207,6 +194,20 @@ jobs:
             echo "::error::Staging health check failed on the staging droplet."
             exit 1
           HEALTH
+
+      - name: Verify Cloudflare R2 round-trip on staging
+        run: |
+          ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" bash -s << 'R2VERIFY'
+            set -e
+            cd /opt/intelliattend-staging
+            export COMPOSE_PROJECT_NAME=intelliattend-staging
+            export STAGING_API_PORT=8001
+            export STAGING_DB_PORT=5433
+            # Runs inside the live API container so it uses the exact env the
+            # service booted with. Fails if the adapter is local or if R2
+            # credentials/bucket/CORS-presigned access are broken.
+            docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging exec -T api-staging python scripts/verify_r2_storage.py --expect-environment staging
+          R2VERIFY
 
       - name: Smoke suite (contract + auth guards + redis readiness)
         run: |

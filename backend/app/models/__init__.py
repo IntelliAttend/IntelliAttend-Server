@@ -25,6 +25,7 @@ from app.models.admission import Admission
 from app.models.admission_batch import AdmissionBatch
 from app.models.admission_info import AdmissionContact, StudentAddress, StudentGuardian
 from app.models.artifact import Artifact, ArtifactUsage
+from app.models.artifact_capture_code import ArtifactCaptureCode
 from app.models.attendance_session import (
     AttendanceAudit,
     AttendanceRecord,
@@ -275,6 +276,7 @@ __all__ = [
     "Base",
     "Artifact",
     "ArtifactUsage",
+    "ArtifactCaptureCode",
     "AlumniRecord",
     "ApiKey",
     "DisciplineCategory",

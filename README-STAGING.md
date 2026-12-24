@@ -116,8 +116,14 @@ synthetic data. Real backups stay on the production droplet outside the repo.
 - A previous committed dump contained **real production rows** (password
   hashes, tokens) and was removed. Never restore a production dump into
   staging or a developer machine; use synthetic data only.
-- Off by default on staging: SMTP, WhatsApp/OpenWA, ClamAV, R2, OTEL,
+- Off by default on staging: SMTP, WhatsApp/OpenWA, ClamAV, OTEL,
   GlitchTip — nothing external is ever messaged or billed.
+- **Cloudflare R2 is required on staging** (`STORAGE_ADAPTER=r2`, bucket
+  `intelliattend-staging-assets`). The staging droplet gets its credentials
+  from GitHub secrets `STAGING_R2_ACCOUNT_ID`, `STAGING_R2_ACCESS_KEY_ID`,
+  `STAGING_R2_SECRET_ACCESS_KEY`, `STAGING_R2_BUCKET_NAME`; a local staging
+  stack needs the same values filled in `backend/.env.staging`. Missing or
+  partial values fail closed at boot/deploy — there is no local-disk fallback.
 
 ## 7. Firebase key (gitignored, obtained locally)
 

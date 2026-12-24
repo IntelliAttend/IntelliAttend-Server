@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 PROD_FIREBASE_PROJECT = "intelliattend-a2564"
 PROD_DB_NAME = "intelliattend_school"
+PROD_R2_BUCKET = "intelliattend-assets"
 
 # Files that developers copy, read, or run outside production.
 DEV_FACING_FILES = [
@@ -61,6 +62,11 @@ def main() -> int:
         text = path.read_text(encoding="utf-8", errors="replace")
         if PROD_FIREBASE_PROJECT in text:
             errors.append(f"{rel}: references production Firebase project {PROD_FIREBASE_PROJECT}")
+        if re.search(
+            rf"R2_BUCKET_NAME\s*=\s*[\"']?{re.escape(PROD_R2_BUCKET)}[\"']?(?:\s|$)",
+            text,
+        ):
+            errors.append(f"{rel}: points staging/dev at production R2 bucket {PROD_R2_BUCKET}")
 
     for rel in DEV_COMPOSE_FILES:
         path = ROOT / rel
