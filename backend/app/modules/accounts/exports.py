@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import io
 import pathlib
+import re
 from datetime import UTC, date, datetime
 from typing import Any, Iterable
 
 from openpyxl import Workbook
+from openpyxl.drawing.image import Image as ExcelImage
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
@@ -74,6 +76,40 @@ def _logo_png_bytes() -> bytes | None:
         return _LOGO_CACHE["png"]
     except Exception:
         return None
+
+
+def _asset_bytes(filename: str, *, watermark_opacity: float | None = None) -> bytes | None:
+    """Load a PNG from the AdminPanel assets directory (optional alpha scaling)."""
+    try:
+        from PIL import Image
+
+        candidates = [
+            pathlib.Path(__file__).resolve().parents[3]
+            / "IntelliAttend-AdminPanel" / "src" / "assets" / filename,
+            pathlib.Path("/Users/bijjalasrisai/Dev/IntelliAttend-AdminPanel/src/assets") / filename,
+            pathlib.Path.cwd() / "src" / "assets" / filename,
+        ]
+        src = next((c for c in candidates if c.is_file()), None)
+        if src is None:
+            return None
+        img = Image.open(src).convert("RGBA")
+        if watermark_opacity is not None:
+            alpha = img.split()[3].point(lambda a: int(a * watermark_opacity))
+            img.putalpha(alpha)
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        return buf.getvalue()
+    except Exception:
+        return None
+
+
+def _clean_remark(value: Any) -> str:
+    """Drop HTML/script test junk and cap Remarks so Excel rows stay readable."""
+    text = str(value or "")
+    if re.search(r"<\s*script|<[^>]+>", text, re.I):
+        return ""
+    text = re.sub(r"\s+", " ", text).strip()
+    return text[:120] + ("\u2026" if len(text) > 120 else "")
 
 
 def _jpeg_xobject_stream() -> tuple[bytes, int, int] | None:
@@ -478,6 +514,402 @@ def style_branded_sheet_from_meta(sheet: Any, title: str, meta: list[str], colum
 
 
 
+def _row_amount(row: dict[str, Any]) -> float:
+    return float(row.get("total_debit") or 0)
+
+
+def _is_cancelled(row: dict[str, Any]) -> bool:
+    return str(row.get("status") or "").upper() == "CANCELLED"
+
+
+def _voucher_type(row: dict[str, Any]) -> str:
+    return str(row.get("voucher_type") or "").upper()
+
+
+def _payment_mode(row: dict[str, Any]) -> str:
+    return str(row.get("payment_mode") or "UNSPECIFIED").upper()
+
+
+def _section_header(sheet: Any, row: int, title: str, ncols: int) -> int:
+    sheet.merge_cells(start_row=row, start_column=1, end_row=row, end_column=ncols)
+    cell = sheet.cell(row=row, column=1, value=title)
+    cell.font = Font(bold=True, size=11, color=NAVY)
+    cell.fill = PatternFill("solid", fgColor="DCE9F7")
+    cell.alignment = Alignment(vertical="center", indent=1)
+    sheet.row_dimensions[row].height = 22
+    return row + 1
+
+
+def _table_header(sheet: Any, row: int, headings: list[str]) -> int:
+    for col, heading in enumerate(headings, start=1):
+        cell = sheet.cell(row=row, column=col, value=heading)
+        cell.font = Font(bold=True, size=9, color=NAVY)
+        cell.fill = PatternFill("solid", fgColor=LIGHT)
+        cell.border = Border(bottom=Side(style="thin", color=BORDER))
+        cell.alignment = Alignment(vertical="center", horizontal="center", wrap_text=True)
+    sheet.row_dimensions[row].height = 26
+    return row + 1
+
+
+def _write_summary_table(
+    sheet: Any,
+    start_row: int,
+    headings: list[str],
+    data_rows: list[list[Any]],
+    money_cols: set[int],
+    total_label: str | None = None,
+) -> int:
+    row = _table_header(sheet, start_row, headings)
+    first_data = row
+    for values in data_rows:
+        for col, value in enumerate(values, start=1):
+            cell = sheet.cell(row=row, column=col, value=value)
+            cell.font = Font(size=9)
+            cell.border = Border(bottom=Side(style="hair", color=BORDER))
+            if col in money_cols:
+                cell.number_format = '#,##0.00'
+                cell.alignment = Alignment(horizontal="right", vertical="center")
+            else:
+                cell.alignment = Alignment(vertical="center", wrap_text=True)
+        sheet.row_dimensions[row].height = 18
+        row += 1
+    if total_label is not None:
+        for col in range(1, len(headings) + 1):
+            cell = sheet.cell(row=row, column=col)
+            cell.font = Font(bold=True, size=9, color=NAVY)
+            cell.fill = PatternFill("solid", fgColor="DCE9F7")
+            cell.border = Border(top=Side(style="thin", color=NAVY))
+            if col in money_cols:
+                cell.number_format = '#,##0.00'
+                cell.alignment = Alignment(horizontal="right", vertical="center")
+        sheet.cell(row=row, column=1, value=total_label)
+        for col in money_cols:
+            sheet.cell(row=row, column=col, value=sum(
+                float(sheet.cell(row=r, column=col).value or 0)
+                for r in range(first_data, row)
+            ))
+        sheet.row_dimensions[row].height = 20
+        row += 1
+    return row + 2
+
+
+def _operations_summary_sheet(workbook: Workbook, rows: list[dict[str, Any]]) -> None:
+    """Add a second sheet itemising every operation, mode and staff payout."""
+    sheet = workbook.create_sheet("Operations Summary")
+    active = [row for row in rows if not _is_cancelled(row)]
+    cancelled = [row for row in rows if _is_cancelled(row)]
+    ncols = 7
+
+    sheet.merge_cells(start_row=1, start_column=1, end_row=1, end_column=ncols)
+    title = sheet.cell(row=1, column=1, value="VOUCHER OPERATIONS SUMMARY")
+    title.font = Font(bold=True, size=14, color=NAVY)
+    sheet.row_dimensions[1].height = 28
+    sheet.merge_cells(start_row=2, start_column=1, end_row=2, end_column=ncols)
+    note = sheet.cell(
+        row=2, column=1,
+        value="Cancelled vouchers are excluded from all totals and shown separately for audit.",
+    )
+    note.font = Font(italic=True, size=9, color="64748B")
+    sheet.row_dimensions[2].height = 18
+
+    # 1. By payment mode: cash / UPI / NEFT received vs paid
+    row = _section_header(sheet, 4, "1. BY PAYMENT MODE (CASH, UPI, ETC.)", ncols)
+    modes = sorted({_payment_mode(r) for r in rows} or {"CASH"})
+    mode_rows: list[list[Any]] = []
+    for mode in modes:
+        m_active = [r for r in active if _payment_mode(r) == mode]
+        m_cancelled = [r for r in cancelled if _payment_mode(r) == mode]
+        received = sum(_row_amount(r) for r in m_active if _voucher_type(r) == "RECEIPT")
+        paid = sum(_row_amount(r) for r in m_active if _voucher_type(r) == "PAYMENT")
+        other = sum(_row_amount(r) for r in m_active if _voucher_type(r) not in {"RECEIPT", "PAYMENT"})
+        mode_rows.append([
+            mode.title(), received, paid, other,
+            received + paid + other,
+            sum(_row_amount(r) for r in m_cancelled),
+            len(m_active),
+        ])
+    row = _write_summary_table(
+        sheet, row,
+        ["Payment Mode", "Amount Received (In)", "Amount Paid / Spent (Out)",
+         "Other Active", "Net Total (Active)", "Cancelled (Excluded)", "Active Vouchers"],
+        mode_rows, money_cols={2, 3, 4, 5, 6}, total_label="TOTAL",
+    )
+
+    # 2. Amount given to workers / employees (active payment vouchers)
+    row = _section_header(sheet, row, "2. AMOUNT GIVEN TO WORKERS / EMPLOYEES (ACTIVE PAYMENTS)", ncols)
+    payout_groups: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+    for r in active:
+        if _voucher_type(r) != "PAYMENT":
+            continue
+        key = (
+            str(r.get("payee_type_name") or r.get("party_name") or "Unspecified"),
+            str(r.get("debit_account_name") or "—"),
+            _payment_mode(r).title(),
+        )
+        payout_groups.setdefault(key, []).append(r)
+    payout_rows = [
+        [payee, head, mode, len(group), sum(_row_amount(r) for r in group), '', '']
+        for (payee, head, mode), group in sorted(payout_groups.items())
+    ]
+    row = _write_summary_table(
+        sheet, row,
+        ["Payee Type / Employee", "Head / Account", "Mode", "Vouchers",
+         "Amount Given (Rs.)", "", ""],
+        payout_rows, money_cols={5},
+        total_label="TOTAL GIVEN TO WORKERS / EMPLOYEES" if payout_rows else None,
+    )
+
+    # 3. Final position
+    row = _section_header(sheet, row, "3. FINAL POSITION", ncols)
+    received_total = sum(_row_amount(r) for r in active if _voucher_type(r) == "RECEIPT")
+    paid_total = sum(_row_amount(r) for r in active if _voucher_type(r) == "PAYMENT")
+    other_total = sum(_row_amount(r) for r in active if _voucher_type(r) not in {"RECEIPT", "PAYMENT"})
+    net_total = sum(_row_amount(r) for r in active)
+    cancelled_total = sum(_row_amount(r) for r in cancelled)
+    final_rows = [
+        ["Total Amount Received (In)", received_total, "", "", "", "", ""],
+        ["Total Amount Paid / Spent (Out)", paid_total, "", "", "", "", ""],
+        ["Other Active Vouchers (Journal / Contra)", other_total, "", "", "", "", ""],
+        ["NET TOTAL (EXCLUDING CANCELLED)", net_total, "", "", "", "", ""],
+        ["Cancelled Vouchers (Excluded)", cancelled_total, "", "", "", "", ""],
+        ["Gross Amount (All Rows)", net_total + cancelled_total, "", "", "", "", ""],
+    ]
+    _write_summary_table(sheet, row, ["Description", "Amount (Rs.)", "", "", "", "", ""], final_rows, money_cols={2})
+
+    for idx, width in enumerate([34, 22, 24, 18, 22, 22, 18], start=1):
+        sheet.column_dimensions[get_column_letter(idx)].width = width
+    _excel_page_setup(sheet)
+
+
+SCHOOL_NAME = "SRI SHANTINIKETAN CBSE SCHOOL"
+SCHOOL_AFFILIATION = "Affiliation No. 130730 \u2022 CBSE"
+SCHOOL_ADDRESS = "Kanthi Nagar, Nandyal"
+
+
+def _excel_watermark(sheet: Any, anchor: str, size: tuple[int, int] = (420, 356)) -> None:
+    """Stamp a faint IntelliAttend logo watermark in the centre of the sheet."""
+    data = _asset_bytes("intelliattend_logo.png", watermark_opacity=0.10)
+    if not data:
+        return
+    try:
+        img = ExcelImage(io.BytesIO(data))
+        img.width, img.height = size
+        sheet.add_image(img, anchor)
+    except Exception:
+        pass
+
+
+def _voucher_centered_header(
+    sheet: Any,
+    ncols: int,
+    filters: dict[str, Any],
+    summary_boxes: tuple[tuple[str, Any], ...],
+    widths: list[int],
+) -> int:
+    """School letterhead: school logo left, all text centered, no right logo."""
+    # Thin teal authority bar at the very top (like the PDF letterhead), no lines between text.
+    for col in range(1, ncols + 1):
+        sheet.cell(row=1, column=col).fill = PatternFill("solid", fgColor="0D9488")
+    sheet.row_dimensions[1].height = 8
+
+    school_logo = _asset_bytes("sri_shantiniketan_logo.png")
+    if school_logo:
+        try:
+            img = ExcelImage(io.BytesIO(school_logo))
+            img.width, img.height = 96, 96
+            sheet.add_image(img, "A2")
+        except Exception:
+            pass
+
+    def centered_row(
+        row_num: int,
+        value: str,
+        *,
+        size: float,
+        bold: bool = False,
+        color: str = "64748B",
+        height: float = 18,
+    ) -> None:
+        sheet.merge_cells(start_row=row_num, start_column=1, end_row=row_num, end_column=ncols)
+        cell = sheet.cell(row=row_num, column=1, value=value)
+        cell.font = Font(bold=bold, size=size, color=color)
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+        sheet.row_dimensions[row_num].height = height
+
+    extra_filters = [
+        f"{key.replace('_', ' ').title()}: {value}"
+        for key, value in filters.items()
+        if value not in (None, "", 0)
+        and key not in {"page", "page_size", "sort_by", "sort_dir", "date_from", "date_to"}
+    ]
+    period = f"{filters.get('date_from') or 'Beginning'} to {filters.get('date_to') or 'Today'}"
+    filter_label = " \u2014 ".join([period, "   |   ".join(extra_filters) if extra_filters else "All Vouchers"])
+
+    centered_row(2, SCHOOL_NAME, size=16, bold=True, color=NAVY, height=74)
+    centered_row(3, SCHOOL_AFFILIATION, size=9, color="475569", height=18)
+    centered_row(4, SCHOOL_ADDRESS, size=9, color="94A3B8", height=18)
+    sheet.row_dimensions[5].height = 14
+    centered_row(6, "ACCOUNTS SECTION", size=12, bold=True, color=NAVY, height=24)
+    centered_row(7, filter_label, size=9, color="64748B", height=18)
+
+    # No divider lines between text rows — clean letterhead.
+    sheet.row_dimensions[8].height = 6
+
+    spans = [(1, 4), (5, 8), (9, 11), (12, ncols)]
+    for (label, value), (from_col, to_col) in zip(summary_boxes, spans):
+        sheet.merge_cells(start_row=9, start_column=from_col, end_row=9, end_column=to_col)
+        sheet.merge_cells(start_row=10, start_column=from_col, end_row=10, end_column=to_col)
+        lcell = sheet.cell(row=9, column=from_col, value=str(label))
+        vcell = sheet.cell(row=10, column=from_col, value=str(value))
+        lcell.font = Font(bold=True, size=8, color=NAVY)
+        vcell.font = Font(bold=True, size=12, color=NAVY)
+        lcell.alignment = Alignment(horizontal="left", vertical="center", indent=1)
+        vcell.alignment = Alignment(horizontal="left", vertical="center", indent=1)
+        for row_num in (9, 10):
+            for col in range(from_col, to_col + 1):
+                c = sheet.cell(row=row_num, column=col)
+                c.fill = PatternFill("solid", fgColor="DCE9F7")
+    sheet.row_dimensions[9].height = 18
+    sheet.row_dimensions[10].height = 24
+    sheet.row_dimensions[11].height = 6
+
+    header_row = 12
+    for col, (_, heading, _) in enumerate(REGISTER_COLUMNS, start=1):
+        cell = sheet.cell(row=header_row, column=col, value=heading)
+        cell.font = Font(bold=True, size=9, color=NAVY)
+        cell.fill = PatternFill("solid", fgColor="D9E8F5")
+        cell.alignment = Alignment(vertical="center", horizontal="center", wrap_text=True)
+    sheet.row_dimensions[header_row].height = 28
+    for col, width in enumerate(widths, start=1):
+        sheet.column_dimensions[get_column_letter(col)].width = width
+    return header_row + 1
+
+
+def _voucher_bottom_details(
+    sheet: Any,
+    start_row: int,
+    ncols: int,
+    rows: list[dict[str, Any]],
+    active_rows: list[dict[str, Any]],
+    cancelled_rows: list[dict[str, Any]],
+) -> int:
+    """Bottom one-by-one summary, payouts ('paid to'), and receipts ('received from')."""
+    from app.services.fee_service import cashbox_pool
+
+    cash_paid = sum(_row_amount(r) for r in active_rows if cashbox_pool(_payment_mode(r)) == "cash")
+    upi_bank_paid = sum(_row_amount(r) for r in active_rows if cashbox_pool(_payment_mode(r)) == "upi_bank")
+    received_total = sum(_row_amount(r) for r in active_rows if _voucher_type(r) == "RECEIPT")
+    paid_total = sum(_row_amount(r) for r in active_rows if _voucher_type(r) == "PAYMENT")
+    cancelled_amount = sum(_row_amount(r) for r in cancelled_rows)
+    net_total = sum(_row_amount(r) for r in active_rows)
+
+    row = start_row + 2
+    row = _section_header(sheet, row, "BOTTOM SUMMARY (ONE BY ONE)", ncols)
+    lines = [
+        ("Total Amount in Cash (Paid via Cash Vouchers)", cash_paid, False),
+        ("Total Amount in UPI / Bank (Paid via UPI / Bank Vouchers)", upi_bank_paid, False),
+        ("Total Amount Received (In)", received_total, False),
+        ("Total Amount Spent (Out)", paid_total, False),
+        ("Cancelled Vouchers (Excluded)", cancelled_amount, False),
+        ("NET TOTAL (EXCLUDING CANCELLED)", net_total, True),
+    ]
+    for label, amount, bold in lines:
+        sheet.merge_cells(start_row=row, start_column=1, end_row=row, end_column=6)
+        lcell = sheet.cell(row=row, column=1, value=label)
+        acell = sheet.cell(row=row, column=7, value=round(amount, 2))
+        acell.number_format = '#,##0.00'
+        acell.alignment = Alignment(horizontal="right", vertical="center")
+        for col in range(1, ncols + 1):
+            c = sheet.cell(row=row, column=col)
+            c.border = Border(bottom=Side(style="hair", color=BORDER))
+            if bold:
+                c.fill = PatternFill("solid", fgColor="DCE9F7")
+                c.font = Font(bold=True, size=9, color=NAVY)
+            else:
+                c.font = Font(size=9, color="334155")
+        lcell.alignment = Alignment(horizontal="left", vertical="center", indent=1)
+        sheet.row_dimensions[row].height = 20
+        row += 1
+
+    # Paid to: workers / employees / parties, one line per active payment voucher
+    row += 1
+    row = _section_header(sheet, row, "PAID TO \u2014 WORKERS / EMPLOYEES / PARTIES (ONE BY ONE)", ncols)
+    payout_spans = [(1, 3), (4, 5), (6, 7), (8, 10), (11, 12), (13, ncols)]
+    payout_heads = ["Recipient", "Payee Type", "Payment Mode", "Voucher No", "Date", "Amount (Rs.)"]
+    for heading, (from_col, to_col) in zip(payout_heads, payout_spans):
+        sheet.merge_cells(start_row=row, start_column=from_col, end_row=row, end_column=to_col)
+        c = sheet.cell(row=row, column=from_col, value=heading)
+        c.font = Font(bold=True, size=9, color=NAVY)
+        c.fill = PatternFill("solid", fgColor=LIGHT)
+        c.alignment = Alignment(horizontal="center", vertical="center")
+    sheet.row_dimensions[row].height = 22
+    row += 1
+    payments = [r for r in active_rows if _voucher_type(r) == "PAYMENT"]
+    for r in payments:
+        vals = [
+            str(r.get("party_name") or "—"),
+            str(r.get("payee_type_name") or "—"),
+            _payment_mode(r).title(),
+            str(r.get("voucher_no") or "—"),
+            str(r.get("voucher_date") or "")[:10],
+            round(_row_amount(r), 2),
+        ]
+        for value, (from_col, to_col) in zip(vals, payout_spans):
+            sheet.merge_cells(start_row=row, start_column=from_col, end_row=row, end_column=to_col)
+            c = sheet.cell(row=row, column=from_col, value=value)
+            c.font = Font(size=9)
+            c.border = Border(bottom=Side(style="hair", color=BORDER))
+            if from_col == 13:
+                c.number_format = '#,##0.00'
+                c.alignment = Alignment(horizontal="right", vertical="center")
+            else:
+                c.alignment = Alignment(horizontal="left", vertical="center")
+        sheet.row_dimensions[row].height = 18
+        row += 1
+    if not payments:
+        sheet.cell(row=row, column=1, value="No active payment vouchers in this filter.").font = Font(italic=True, size=9, color="64748B")
+        row += 1
+
+    # Received from: students / parties, one line per active receipt voucher
+    row += 1
+    row = _section_header(sheet, row, "RECEIVED FROM \u2014 STUDENTS / PARTIES (ONE BY ONE)", ncols)
+    recv_spans = [(1, 4), (5, 7), (8, 10), (11, 12), (13, ncols)]
+    recv_heads = ["Payer / Received From", "Payment Mode", "Voucher No", "Date", "Amount (Rs.)"]
+    for heading, (from_col, to_col) in zip(recv_heads, recv_spans):
+        sheet.merge_cells(start_row=row, start_column=from_col, end_row=row, end_column=to_col)
+        c = sheet.cell(row=row, column=from_col, value=heading)
+        c.font = Font(bold=True, size=9, color=NAVY)
+        c.fill = PatternFill("solid", fgColor=LIGHT)
+        c.alignment = Alignment(horizontal="center", vertical="center")
+    sheet.row_dimensions[row].height = 22
+    row += 1
+    receipts = [r for r in active_rows if _voucher_type(r) == "RECEIPT"]
+    for r in receipts:
+        vals = [
+            str(r.get("party_name") or "—"),
+            _payment_mode(r).title(),
+            str(r.get("voucher_no") or "—"),
+            str(r.get("voucher_date") or "")[:10],
+            round(_row_amount(r), 2),
+        ]
+        for value, (from_col, to_col) in zip(vals, recv_spans):
+            sheet.merge_cells(start_row=row, start_column=from_col, end_row=row, end_column=to_col)
+            c = sheet.cell(row=row, column=from_col, value=value)
+            c.font = Font(size=9)
+            c.border = Border(bottom=Side(style="hair", color=BORDER))
+            if from_col == 13:
+                c.number_format = '#,##0.00'
+                c.alignment = Alignment(horizontal="right", vertical="center")
+            else:
+                c.alignment = Alignment(horizontal="left", vertical="center")
+        sheet.row_dimensions[row].height = 18
+        row += 1
+    if not receipts:
+        sheet.cell(row=row, column=1, value="No active receipt vouchers in this filter.").font = Font(italic=True, size=9, color="64748B")
+        row += 1
+    return row
+
+
 def export_vouchers_excel(
     rows: list[dict[str, Any]],
     institution: Any,
@@ -489,55 +921,75 @@ def export_vouchers_excel(
     sheet = workbook.active
     sheet.title = "Manage Vouchers"
 
-    filter_text = "   •   ".join(
-        f"{key.replace('_', ' ').title()}: {value}"
-        for key, value in filters.items()
-        if value not in (None, "", 0) and key not in {"page", "page_size", "sort_by", "sort_dir"}
-    ) or "All vouchers"
-    total_amount = sum(float(row.get("total_debit") or 0) for row in rows)
-    date_from = filters.get("date_from") or "Beginning"
-    date_to = filters.get("date_to") or "Today"
-    first_row = apply_branded_excel_header(
+    active_rows = [row for row in rows if not _is_cancelled(row)]
+    cancelled_rows = [row for row in rows if _is_cancelled(row)]
+    total_amount = sum(_row_amount(row) for row in active_rows)
+    cancelled_amount = sum(_row_amount(row) for row in cancelled_rows)
+    received_total = sum(_row_amount(row) for row in active_rows if _voucher_type(row) == "RECEIPT")
+
+    first_row = _voucher_centered_header(
         sheet,
-        title="Voucher Register",
         ncols=len(REGISTER_COLUMNS),
-        institution=institution,
-        scope=_institution_name(institution) + (f" • {filter_text}" if filter_text else ""),
-        period=f"{date_from} to {date_to}",
-        summary_boxes=(("RECORDS", len(rows)), ("TOTAL AMOUNT", _money(total_amount))),
-        columns=[heading for _, heading, _ in REGISTER_COLUMNS],
+        filters=filters,
+        summary_boxes=(
+            ("ACTIVE VOUCHERS", len(active_rows)),
+            ("TOTAL SPENT / NET", _money(total_amount)),
+            ("RECEIPTS (IN)", _money(received_total)),
+            ("CANCELLED (EXCLUDED)", _money(cancelled_amount)),
+        ),
         widths=[width for _, _, width in REGISTER_COLUMNS],
     )
 
     for row_index, row in enumerate(rows, start=first_row):
+        is_cancelled = _is_cancelled(row)
         for column_index, (key, _, _) in enumerate(REGISTER_COLUMNS, start=1):
-            cell = sheet.cell(row=row_index, column=column_index, value=_cell(row.get(key), key))
-            cell.font = Font(size=9)
+            value = _clean_remark(row.get(key)) if key == "description" else _cell(row.get(key), key)
+            cell = sheet.cell(row=row_index, column=column_index, value=value)
+            cell.font = Font(size=9, italic=is_cancelled, color="94A3B8" if is_cancelled else "000000")
             cell.alignment = Alignment(
                 vertical="center",
                 wrap_text=key in {"party_name", "description", "debit_account_name", "credit_account_name"},
             )
             cell.border = Border(bottom=Side(style="hair", color=BORDER))
-            if row_index % 2 == 1:
+            if is_cancelled:
+                cell.fill = PatternFill("solid", fgColor="FEE2E2")
+            elif row_index % 2 == 1:
                 cell.fill = PatternFill("solid", fgColor=LIGHT)
             if key == "total_debit":
                 cell.number_format = '#,##0.00'
                 cell.alignment = Alignment(horizontal="right", vertical="center")
             if key in {"voucher_date", "cheque_date"} and isinstance(cell.value, date):
                 cell.number_format = "dd-mm-yyyy"
+        sheet.row_dimensions[row_index].height = 20
 
     total_row = first_row + len(rows)
-    sheet.cell(row=total_row, column=1, value=f"TOTAL ({len(rows)} vouchers)")
+    sheet.cell(
+        row=total_row, column=1,
+        value=f"TOTAL ({len(active_rows)} active \u2022 {len(cancelled_rows)} cancelled excluded)",
+    )
     sheet.cell(row=total_row, column=7, value=total_amount)
     sheet.cell(row=total_row, column=7).number_format = '#,##0.00'
     _excel_total_row(sheet, total_row, len(REGISTER_COLUMNS))
     sheet.cell(row=total_row, column=7).alignment = Alignment(horizontal="right", vertical="center")
+
+    last_row = _voucher_bottom_details(
+        sheet, total_row, len(REGISTER_COLUMNS), rows, active_rows, cancelled_rows
+    )
+
+    # Centered faint IntelliAttend watermark on the register sheet
+    watermark_row = first_row + max(2, min(12, len(rows) // 2))
+    _excel_watermark(sheet, f"{get_column_letter(len(REGISTER_COLUMNS) // 2)}{watermark_row}")
+
     _excel_footer(
-        sheet, total_row, len(REGISTER_COLUMNS),
-        left_text=f"Total Amount: {_money(total_amount)}",
-        right_text=f"{len(rows)} voucher(s)",
+        sheet, last_row - 2, len(REGISTER_COLUMNS),
+        left_text=f"Net Total (excl. cancelled): {_money(total_amount)}",
+        right_text=f"{len(active_rows)} active / {len(cancelled_rows)} cancelled",
     )
     _excel_page_setup(sheet)
+
+    _operations_summary_sheet(workbook, rows)
+    _excel_watermark(workbook["Operations Summary"], "C10")
+    _excel_page_setup(workbook["Operations Summary"])
 
     buffer = io.BytesIO()
     workbook.save(buffer)

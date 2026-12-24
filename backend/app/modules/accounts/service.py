@@ -1993,6 +1993,24 @@ class AccountsService:
             over_threshold = AccountsService._over_approval_threshold(settings, amount)
             posted = bool(can_post and not draft and not over_threshold)
             status = "DRAFT" if draft else ("POSTED" if posted else "PENDING_APPROVAL")
+            # Cap payouts by the available cash or UPI/bank balance derived from
+            # fee collections minus active payment vouchers (task: max they can
+            # give from cash or UPI).
+            if voucher_type == "PAYMENT" and status != "DRAFT":
+                from app.services.fee_service import cashbox_pool, cashbox_summary
+
+                pool = cashbox_pool(payment_mode)
+                if pool is not None:
+                    box = await cashbox_summary(session)
+                    available = (
+                        box["cash_available"] if pool == "cash" else box["upi_bank_available"]
+                    )
+                    if amount > available:
+                        raise AccountsError(
+                            "INSUFFICIENT_CASH_BALANCE"
+                            if pool == "cash"
+                            else "INSUFFICIENT_UPI_BALANCE"
+                        )
             now = _now()
             row = Voucher(
                 id=_id(),

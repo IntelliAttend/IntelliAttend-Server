@@ -1,5 +1,7 @@
 """Accounts API. Every route is capability-gated and tenant-scoped."""
 
+from datetime import date
+
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 
 from app.core.authorization import AuthContext, authorize
@@ -28,6 +30,8 @@ _ERROR_STATUS = {
     "FUEL_READING_BEHIND_PREVIOUS": status.HTTP_422_UNPROCESSABLE_ENTITY,
     "INVALID_FUEL_TYPE": status.HTTP_422_UNPROCESSABLE_ENTITY,
     "INVALID_FUEL_STATION": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "INSUFFICIENT_CASH_BALANCE": status.HTTP_409_CONFLICT,
+    "INSUFFICIENT_UPI_BALANCE": status.HTTP_409_CONFLICT,
     "DUPLICATE_CHEQUE": status.HTTP_409_CONFLICT,
     "CHEQUE_NO_REQUIRED": status.HTTP_422_UNPROCESSABLE_ENTITY,
     "INVALID_CHEQUE_NO": status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -549,11 +553,12 @@ async def export_vouchers(
         else "application/pdf"
     )
     extension = "xlsx" if format == "excel" else "pdf"
+    filename = f"Voucher_Register_Sri_Shantiniketan_{date.today().isoformat()}.{extension}"
     return Response(
         content=data,
         media_type=media_type,
         headers={
-            "Content-Disposition": f'attachment; filename="Voucher_Register.{extension}"'
+            "Content-Disposition": f'attachment; filename="{filename}"'
         },
     )
 

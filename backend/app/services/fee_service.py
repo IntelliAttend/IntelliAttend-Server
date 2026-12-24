@@ -72,6 +72,83 @@ def _round(value: float) -> float:
     return round(float(value or 0) + 1e-9, 2)
 
 
+CASH_MODE = "CASH"
+BANK_UPI_MODES = frozenset({
+    "UPI", "NEFT", "RTGS", "IMPS", "BANK", "BANK_TRANSFER", "CREDIT", "CHEQUE",
+})
+
+
+def cashbox_pool(mode: str | None) -> str | None:
+    """Map a payment mode to the cash or UPI/bank balance pool it draws from."""
+    normalized = str(mode or "").upper()
+    if normalized == CASH_MODE:
+        return "cash"
+    if normalized in BANK_UPI_MODES:
+        return "upi_bank"
+    return None
+
+
+async def cashbox_summary(session: AsyncSession) -> dict[str, Any]:
+    """Available cash / UPI-bank balances for the tenant.
+
+    Available = fee collections by mode − active payment vouchers by mode.
+    Cancelled receipts and cancelled/draft vouchers are excluded, so cancelling
+    a voucher automatically restores its amount to the corresponding bar.
+    """
+    from app.models import Voucher
+
+    receipts = (
+        await session.execute(
+            scope_select(select(FeeReceipt), FeeReceipt).where(FeeReceipt.cancelled_at.is_(None))
+        )
+    ).scalars().all()
+    vouchers = (
+        await session.execute(
+            scope_select(select(Voucher), Voucher).where(
+                Voucher.voucher_type == "PAYMENT",
+                Voucher.status.in_(("POSTED", "PENDING_APPROVAL")),
+            )
+        )
+    ).scalars().all()
+
+    collected = {"cash": 0.0, "upi_bank": 0.0}
+    paid = {"cash": 0.0, "upi_bank": 0.0}
+    collections_by_mode: dict[str, float] = {}
+    vouchers_by_mode: dict[str, float] = {}
+
+    for receipt in receipts:
+        amount = float(receipt.amount or 0)
+        mode = str(receipt.mode or "UNSPECIFIED").upper()
+        collections_by_mode[mode] = round(collections_by_mode.get(mode, 0.0) + amount, 2)
+        pool = cashbox_pool(mode)
+        if pool:
+            collected[pool] += amount
+
+    for voucher in vouchers:
+        amount = float(voucher.total_debit or 0)
+        mode = str(voucher.payment_mode or "UNSPECIFIED").upper()
+        vouchers_by_mode[mode] = round(vouchers_by_mode.get(mode, 0.0) + amount, 2)
+        pool = cashbox_pool(mode)
+        if pool:
+            paid[pool] += amount
+
+    cash_collected = round(collected["cash"], 2)
+    upi_bank_collected = round(collected["upi_bank"], 2)
+    cash_paid = round(paid["cash"], 2)
+    upi_bank_paid = round(paid["upi_bank"], 2)
+    return {
+        "cash_collected": cash_collected,
+        "upi_bank_collected": upi_bank_collected,
+        "cash_paid": cash_paid,
+        "upi_bank_paid": upi_bank_paid,
+        "cash_available": round(cash_collected - cash_paid, 2),
+        "upi_bank_available": round(upi_bank_collected - upi_bank_paid, 2),
+        "total_spent": round(cash_paid + upi_bank_paid, 2),
+        "collections_by_mode": collections_by_mode,
+        "voucher_paid_by_mode": vouchers_by_mode,
+    }
+
+
 class FeeService:
     """Stateless helpers over the fee tables."""
 

@@ -802,6 +802,17 @@ async def fee_changes(
         return {"items": items}
 
 
+@router.get("/cashbox-summary")
+async def cashbox_summary_endpoint(
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW, Permission.REPORT_VIEW])),
+):
+    from app.services.fee_service import cashbox_summary
+
+    factory = get_session_factory()
+    async with factory() as session:
+        return await cashbox_summary(session)
+
+
 @router.get("/dues")
 async def dues(
     limit: int = Query(200, ge=1, le=1000),
