@@ -47,8 +47,6 @@ class SectionService:
             for sec in sections:
                 # ADMIN-003: roster counts use the same "active person"
                 # predicate as the other people surfaces.
-                from app.models.user import User
-
                 count_result = await session.execute(
                     scope_select(
                         select(func.count(func.distinct(Enrollment.student_id)))
@@ -110,8 +108,6 @@ class SectionService:
             student_ids = [r.student_id for r in student_rows]
             student_names: dict[str, str] = {}
             if student_ids:
-                from app.models.user import User
-
                 name_result = await session.execute(
                     scope_select(select(User.id, User.name), User).where(User.id.in_(student_ids))
                 )
@@ -191,8 +187,6 @@ class SectionService:
             faculty_ids = list({s["faculty_id"] for s in slots if s.get("faculty_id")})
             faculty_names: dict[str, str] = {}
             if faculty_ids:
-                from app.models.user import User
-
                 name_result = await session.execute(
                     scope_select(select(User.id, User.name), User).where(User.id.in_(faculty_ids))
                 )

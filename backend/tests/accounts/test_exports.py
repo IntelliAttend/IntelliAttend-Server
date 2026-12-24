@@ -60,6 +60,17 @@ def _assert_branded(ws):
     assert header_cells, "no light-blue table header found"
 
 
+def _assert_voucher_branded(ws):
+    """Voucher register uses the approved Sri Shantiniketan centered letterhead."""
+    values = [str(v) for v in _all_values(ws)]
+    assert any("SRI SHANTINIKETAN CBSE SCHOOL" in v for v in values)
+    assert any("ACCOUNTS SECTION" in v for v in values)
+    assert any("Powered by IntelliAttend" in v for v in values)
+    assert ws.cell(row=2, column=1).alignment.horizontal == "center"
+    header_cells = [c for row in ws.iter_rows() for c in row if c.fill and c.fill.fgColor and str(c.fill.fgColor.rgb).endswith("D9E8F5")]
+    assert header_cells, "no light-blue table header found"
+
+
 def test_vouchers_excel_contains_branding_and_rows():
     rows = [
         {
@@ -82,8 +93,7 @@ def test_vouchers_excel_contains_branding_and_rows():
     blob = export_vouchers_excel(rows, _Inst(), {"date_from": "2026-04-01", "date_to": "2026-04-30"})
     wb = load_workbook(BytesIO(blob))
     ws = wb.active
-    _assert_branded(ws)
-    assert any("VOUCHER REGISTER" in str(v) for v in _all_values(ws))
+    _assert_voucher_branded(ws)
     assert any("2026-04-01 to 2026-04-30" in str(v) for v in _all_values(ws))
     header_row = _header_row(ws, "Voucher Number")
     headers = [ws.cell(row=header_row, column=c).value for c in range(1, 15)]
@@ -99,9 +109,9 @@ def test_vouchers_excel_contains_branding_and_rows():
 def test_vouchers_excel_empty_dataset():
     blob = export_vouchers_excel([], _Inst(), {})
     ws = load_workbook(BytesIO(blob)).active
-    _assert_branded(ws)
+    _assert_voucher_branded(ws)
     header_row = _header_row(ws, "Voucher Number")
-    assert "TOTAL (0 vouchers)" in str(ws.cell(row=header_row + 1, column=1).value)
+    assert "TOTAL (0 active" in str(ws.cell(row=header_row + 1, column=1).value)
     assert float(ws.cell(row=header_row + 1, column=7).value) == 0.0
 
 

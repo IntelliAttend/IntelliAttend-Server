@@ -1,11 +1,10 @@
 """Accounts API. Every route is capability-gated and tenant-scoped."""
 
-from datetime import date
-
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 
 from app.core.authorization import AuthContext, authorize
 from app.core.rbac.permissions import Permission
+from app.core.time import today
 from app.modules.accounts.service import AccountsError, AccountsService
 
 router = APIRouter(prefix="/api/v1/accounts", tags=["Accounts"])
@@ -553,7 +552,7 @@ async def export_vouchers(
         else "application/pdf"
     )
     extension = "xlsx" if format == "excel" else "pdf"
-    filename = f"Voucher_Register_Sri_Shantiniketan_{date.today().isoformat()}.{extension}"
+    filename = f"Voucher_Register_Sri_Shantiniketan_{today().isoformat()}.{extension}"
     return Response(
         content=data,
         media_type=media_type,
