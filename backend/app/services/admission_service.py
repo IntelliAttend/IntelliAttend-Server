@@ -2193,7 +2193,6 @@ class AdmissionService:
         if not tenant_id:
             raise AdmissionError("Admission has no institution")
 
-        roll = roll_number.strip().upper()
         scope = await AdmissionService._series_scope(session, admission.campus_id)
         fiscal = await AdmissionService._fiscal_key(session)
         prefix = str(
@@ -2202,6 +2201,7 @@ class AdmissionService:
         admission_no = await AdmissionService._allocate_admission_no(
             session, scope=scope, fiscal_key=fiscal, prefix=prefix
         )
+        roll = roll_number.strip().upper() if roll_number and roll_number.strip() else admission_no
 
         # The student account is derived from the tenant, never from a
         # hard-coded domain. Two schools can both have a "26-001".
