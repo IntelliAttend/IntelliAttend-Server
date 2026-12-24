@@ -635,6 +635,7 @@ app.add_middleware(
         "X-Org-Unit",
         "X-Impersonation-Session",
         "X-IA-Session",
+        "Idempotency-Key",
     ],
 )
 
