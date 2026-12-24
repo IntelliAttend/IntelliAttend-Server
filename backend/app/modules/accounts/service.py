@@ -1839,8 +1839,10 @@ class AccountsService:
             "attachments": [
                 {
                     "id": artifact.id,
-                    "file_name": artifact.original_name
-                    or artifact.storage_path.rsplit("/", 1)[-1],
+                    # Artifact stores the tenant-scoped object key, not a
+                    # separate original_name column; derive the filename from
+                    # the key so vouchers with attachments never 500 here.
+                    "file_name": artifact.storage_path.rsplit("/", 1)[-1],
                     "mime": artifact.mime,
                     "size_bytes": artifact.size_bytes,
                     "security_status": artifact.security_status,
