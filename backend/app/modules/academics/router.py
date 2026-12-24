@@ -174,9 +174,11 @@ async def confirm_term(
     factory = get_session_factory()
     async with factory() as session:
         try:
-            return await TermService.confirm_dates(
+            result = await TermService.confirm_dates(
                 session, term_id, starts_on=body.starts_on, ends_on=body.ends_on
             )
+            await session.commit()
+            return result
         except TermError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
