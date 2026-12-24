@@ -2279,10 +2279,9 @@ class AdmissionService:
             admission_no = cleaned
             roll = (roll_number.strip().upper() if roll_number and roll_number.strip() else cleaned)
         else:
-            admission_no = await AdmissionService._allocate_admission_no(
-                session, scope=scope, fiscal_key=fiscal, prefix=prefix
+            raise AdmissionError(
+                "Admission / roll number is required — enter it manually"
             )
-            roll = roll_number.strip().upper()
 
         # The student account is derived from the tenant, never from a
         # hard-coded domain. Two schools can both have a "26-001".
