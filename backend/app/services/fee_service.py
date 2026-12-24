@@ -858,6 +858,8 @@ class FeeService:
         remarks: str | None = None,
         academic_year: str | None = None,
         campus_id: str | None = None,
+        account_id: str | None = None,
+        split_allocations: list[dict[str, Any]] | None = None,
         session: AsyncSession | None = None,
     ) -> dict[str, Any]:
         """Take a payment and issue a receipt.
@@ -881,6 +883,8 @@ class FeeService:
                 remarks=remarks,
                 academic_year=academic_year,
                 campus_id=campus_id,
+                account_id=account_id,
+                split_allocations=split_allocations,
             )
         factory = get_session_factory()
         async with factory() as own:
@@ -898,6 +902,8 @@ class FeeService:
                 remarks=remarks,
                 academic_year=academic_year,
                 campus_id=campus_id,
+                account_id=account_id,
+                split_allocations=split_allocations,
             )
             await own.commit()
             return out
@@ -918,6 +924,8 @@ class FeeService:
         remarks: str | None,
         academic_year: str | None,
         campus_id: str | None,
+        account_id: str | None = None,
+        split_allocations: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         if amount <= 0:
             raise FeeError("A receipt amount must be positive")
@@ -934,6 +942,14 @@ class FeeService:
             head = guard_fetch_or_none(await session.get(FeeHead, head_id))
             if head is None:
                 raise FeeError("FEE_HEAD_NOT_FOUND")
+        if split_allocations is not None:
+            if len(split_allocations) < 1:
+                raise FeeError("Split allocations cannot be empty")
+            if abs(sum(float(s["amount"]) for s in split_allocations) - amount) > 0.01:
+                raise FeeError("Split allocations must sum to the receipt amount")
+            for s in split_allocations:
+                if guard_fetch_or_none(await session.get(FeeHead, s["head_id"])) is None:
+                    raise FeeError("FEE_HEAD_NOT_FOUND")
 
         if agreement_id is None:
             stmt = select(FeeAgreement).where(
@@ -1016,6 +1032,8 @@ class FeeService:
             academic_year=academic_year,
             campus_id=campus_id,
             remarks=remarks,
+            account_id=account_id,
+            split_allocations=split_allocations,
         )
         stamp_instance(receipt)
         session.add(receipt)
@@ -1045,6 +1063,8 @@ class FeeService:
             "amount": float(receipt.amount or 0),
             "mode": mode,
             "agreement_id": agreement_id,
+            "received_by": received_by,
+            "split_allocations": split_allocations,
             "received_at": receipt.received_at.isoformat(),
         }
 
@@ -1595,6 +1615,12 @@ class FeeService:
 
         head_ids = {l.head_id for l in agreed_lines}
         head_ids |= {r.head_id for r in receipts if r.head_id}
+        head_ids |= {
+            s["head_id"]
+            for r in receipts
+            for s in (r.split_allocations or [])
+            if s.get("head_id")
+        }
         head_ids |= {a.head_id for a in adjustments if a.head_id}
         head_ids |= {rf.head_id for rf in paid_refunds if rf.head_id}
         heads = {}
@@ -1617,7 +1643,16 @@ class FeeService:
         paid_by_head: dict[str, float] = {}
         unallocated_paid = 0.0
         for r in receipts:
-            if r.head_id:
+            if r.split_allocations:
+                for s in r.split_allocations:
+                    hid = s.get("head_id")
+                    if hid:
+                        paid_by_head[hid] = _round(
+                            paid_by_head.get(hid, 0) + float(s.get("amount") or 0)
+                        )
+                    else:
+                        unallocated_paid = _round(unallocated_paid + float(s.get("amount") or 0))
+            elif r.head_id:
                 paid_by_head[r.head_id] = _round(
                     paid_by_head.get(r.head_id, 0) + float(r.amount or 0)
                 )
@@ -1745,6 +1780,7 @@ class FeeService:
                     "amount": r.amount,
                     "mode": r.mode,
                     "head_id": r.head_id,
+                    "split_allocations": r.split_allocations,
                     "period_label": r.period_label,
                     "received_at": r.received_at.isoformat() if r.received_at else None,
                 }
@@ -1819,8 +1855,14 @@ class FeeService:
 
     @staticmethod
     async def list_receipts(
-        session: AsyncSession, *, student_id: str | None = None, number: str | None = None, limit: int = 200, include_cancelled: bool = False
+        session: AsyncSession, *, student_id: str | None = None, number: str | None = None,
+        limit: int = 200, include_cancelled: bool = False, date_from: str | None = None,
+        date_to: str | None = None, mode: str | None = None, head_id: str | None = None,
+        academic_year: str | None = None, received_by: str | None = None,
+        campus_id: str | None = None, account_id: str | None = None,
     ) -> list[dict[str, Any]]:
+        from datetime import datetime as _dt, time as _time
+
         stmt = scope_select(select(FeeReceipt), FeeReceipt)
         if not include_cancelled:
             stmt = stmt.where(FeeReceipt.cancelled_at.is_(None))
@@ -1828,12 +1870,36 @@ class FeeService:
             stmt = stmt.where(FeeReceipt.student_id == student_id)
         if number:
             stmt = stmt.where(FeeReceipt.number.ilike(f"%{number}%"))
+        if date_from:
+            stmt = stmt.where(FeeReceipt.received_at >= _dt.combine(_dt.fromisoformat(date_from[:10]), _time.min).replace(tzinfo=UTC))
+        if date_to:
+            stmt = stmt.where(FeeReceipt.received_at <= _dt.combine(_dt.fromisoformat(date_to[:10]), _time.max).replace(tzinfo=UTC))
+        if mode:
+            stmt = stmt.where(FeeReceipt.mode == mode)
+        if head_id:
+            stmt = stmt.where(FeeReceipt.head_id == head_id)
+        if academic_year:
+            stmt = stmt.where(FeeReceipt.academic_year == academic_year)
+        if received_by:
+            stmt = stmt.where(FeeReceipt.received_by == received_by)
+        if campus_id:
+            stmt = stmt.where(FeeReceipt.campus_id == campus_id)
+        if account_id:
+            stmt = stmt.where(FeeReceipt.account_id == account_id)
         stmt = stmt.order_by(FeeReceipt.received_at.desc()).limit(limit)
         rows = list((await session.execute(stmt)).scalars().all())
+        collector_ids = {r.received_by for r in rows if r.received_by}
+        collector_names: dict[str, str] = {}
+        if collector_ids:
+            users = (await session.execute(select(User).where(User.id.in_(collector_ids)))).scalars().all()
+            collector_names = {u.id: u.name for u in users}
         return [{
             "id": r.id, "number": r.number, "student_id": r.student_id, "amount": r.amount,
             "mode": r.mode, "reference": r.reference, "received_at": r.received_at.isoformat() if r.received_at else None,
             "period_label": r.period_label, "academic_year": r.academic_year, "remarks": r.remarks, "cancelled_at": r.cancelled_at.isoformat() if r.cancelled_at else None,
+            "head_id": r.head_id, "received_by": r.received_by, "received_from": r.received_from,
+            "cashier_name": collector_names.get(r.received_by) if r.received_by else None,
+            "split_allocations": r.split_allocations, "campus_id": r.campus_id, "account_id": r.account_id,
             "currency_code": r.currency_code,
         } for r in rows]
 
@@ -1919,7 +1985,8 @@ class FeeService:
             "period_label": r.period_label, "academic_year": r.academic_year, "remarks": r.remarks,
             "cancelled_at": r.cancelled_at.isoformat() if r.cancelled_at else None,
             "head_id": r.head_id, "agreement_id": r.agreement_id, "received_from": r.received_from,
-            "currency_code": r.currency_code,
+            "received_by": r.received_by, "split_allocations": r.split_allocations,
+            "account_id": r.account_id, "currency_code": r.currency_code,
             "print_url": f"/api/v1/fees/receipts/{r.id}/print",
         }
 

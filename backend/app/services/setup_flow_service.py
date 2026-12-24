@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.settings import resolve_setting
 from app.core.tenancy.repository import scope_select
+from app.models.accounts import Account, AccountHead, AccountsSettings, PayeeType
 from app.models.academic_term import AcademicTerm
 from app.models.admission import Admission
 from app.models.admission_batch import AdmissionBatch
@@ -26,8 +27,9 @@ from app.models.campus import Campus
 from app.models.department import Course, Department, Program, Section
 from app.models.exam_series import ExamSeries
 from app.models.faculty_profile import FacultyProfile
-from app.models.fee import FeeStructure
+from app.models.fee import FeeFirm, FeeHead, FeeStructure
 from app.models.institution import Institution
+from app.models.stores import StoreItem
 from app.models.tenant_onboarding_record import TenantOnboardingRecord
 from app.models.user import User
 
@@ -258,10 +260,52 @@ async def get_setup_flow(
         )
         previous_done = done
     completed = sum(1 for s in steps if s["done"])
+    checks = [
+        ("Institutional cash / bank accounts", Account, "/dashboard/academic/accounts", 1),
+        ("Account heads", AccountHead, "/dashboard/academic/accounts", 1),
+        ("Accounts settings", AccountsSettings, "/dashboard/academic/accounts", 1),
+        ("Payee types", PayeeType, "/dashboard/academic/accounts", 1),
+        ("Fee firms (Books, Transport, Hostel)", FeeFirm, "/dashboard/academic/fees?tab=1", 2),
+        ("Fee heads", FeeHead, "/dashboard/academic/fees?tab=1", 4),
+        ("Books / inventory items", StoreItem, "/dashboard/academic/stores", 1),
+    ]
+    financial_checks = []
+    for label, model, href, minimum in checks:
+        count = await _count(session, model, institution_id)
+        financial_checks.append({
+            "label": label,
+            "count": count,
+            "minimum": minimum,
+            "done": count >= minimum,
+            "href": href,
+        })
+    service_structures = list(
+        (
+            await session.execute(
+                scope_select(
+                    select(FeeStructure).where(
+                        FeeStructure.institution_id == institution_id,
+                        FeeStructure.service.is_not(None),
+                    ),
+                    FeeStructure,
+                )
+            )
+        ).scalars().all()
+    )
+    financial_checks.append({
+        "label": "Service-based fee structures (Day Scholar / Transport / Residential)",
+        "count": len(service_structures),
+        "minimum": 1,
+        "done": bool(service_structures),
+        "href": "/dashboard/academic/fees?tab=2",
+    })
+    warnings = [c["label"] for c in financial_checks if not c["done"]]
     return {
         "institution_type": institution_type,
         "steps": steps,
         "completed": completed,
         "total": len(steps),
-        "ready": completed == len(steps),
+        "ready": completed == len(steps) and not warnings,
+        "financial_checks": financial_checks,
+        "warnings": warnings,
     }

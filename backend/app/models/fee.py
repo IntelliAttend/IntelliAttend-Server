@@ -315,6 +315,12 @@ class FeeReceipt(Base):
     academic_year: Mapped[str | None] = mapped_column(String(7), nullable=True, index=True)
     campus_id: Mapped[str | None] = mapped_column(String(50), nullable=True, index=True)
     remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
+    split_allocations: Mapped[list | None] = mapped_column(
+        JSONB, nullable=True, comment="Optional head-wise split of the receipt amount"
+    )
+    account_id: Mapped[str | None] = mapped_column(
+        String(36), nullable=True, comment="Institutional cash/bank account receiving the fee"
+    )
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     cancelled_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
     created_at: Mapped[datetime] = mapped_column(

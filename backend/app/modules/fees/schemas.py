@@ -75,6 +75,11 @@ class FeeApplyRequest(BaseModel):
     admission_id: str | None = Field(None, max_length=40)
 
 
+class SplitAllocation(BaseModel):
+    head_id: str = Field(..., min_length=1, max_length=40)
+    amount: float = Field(..., gt=0)
+
+
 class FeeCollectRequest(BaseModel):
     student_id: str = Field(..., min_length=1, max_length=128)
     amount: float = Field(..., gt=0)
@@ -86,7 +91,11 @@ class FeeCollectRequest(BaseModel):
     period_label: str | None = Field(None, max_length=40)
     academic_year: str | None = Field(None, max_length=7, description="YYYY-YY")
     campus_id: str | None = Field(None, max_length=50)
+    account_id: str | None = Field(None, max_length=36)
     remarks: str | None = Field(None, max_length=1000)
+    split_allocations: list[SplitAllocation] | None = Field(
+        None, description="Optional head-wise split whose amounts sum to amount"
+    )
 
 
 class FeeAdjustRequest(BaseModel):

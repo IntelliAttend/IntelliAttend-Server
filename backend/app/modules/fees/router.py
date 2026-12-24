@@ -244,6 +244,8 @@ async def collect(
                     academic_year=body.academic_year,
                     remarks=body.remarks,
                     campus_id=body.campus_id,
+                    account_id=body.account_id,
+                    split_allocations=[s.model_dump() for s in body.split_allocations] if body.split_allocations else None,
                 )
                 await complete_idempotency(
                     session, record, status_code=200, response_body=result
@@ -260,6 +262,118 @@ async def collect(
         ) from exc
     except FeeError as exc:
         raise _fail(exc) from exc
+
+
+@router.post("/receipts/{receipt_id}/notify-whatsapp")
+async def notify_receipt_whatsapp(
+    receipt_id: str,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_COLLECT, Permission.FEE_VIEW])),
+):
+    """Send a formatted fee-receipt confirmation to the student's guardian."""
+    from datetime import datetime as _dt
+    from sqlalchemy import select
+
+    from app.core.tenancy.repository import scope_select
+    from app.models.fee import FeeHead
+    from app.models.department import Section
+    from app.models.institution import Institution
+    from app.models.student_profile import StudentProfile
+    from app.models.user import User
+    from app.services.whatsapp_service import phone_to_jid, send_text
+
+    factory = get_session_factory()
+    async with factory() as session:
+        receipt = await FeeService.get_receipt(session, receipt_id)
+        student = scope_select(
+            select(User).where(User.id == receipt["student_id"], User.institution_id == ctx.institution_id),
+            User,
+        )
+        user = (await session.execute(student)).scalar_one_or_none()
+        profile = (
+            await session.execute(
+                scope_select(select(StudentProfile).where(StudentProfile.user_id == receipt["student_id"]), StudentProfile)
+            )
+        ).scalar_one_or_none()
+        phone = (profile.father_phone if profile else None) or (user.phone if user else None)
+        jid = phone_to_jid(phone)
+        if not jid:
+            return {"delivery_status": "skipped", "reason": "NO_GUARDIAN_PHONE"}
+
+        ledger = await FeeService.ledger(session, receipt["student_id"], academic_year=receipt.get("academic_year"))
+        totals = ledger["totals"]
+        name = user.name if user else receipt["student_id"]
+        guardian = (profile.father_name if profile else None) or receipt.get("received_from") or "Guardian"
+        school = (
+            await session.execute(select(Institution).where(Institution.id == ctx.institution_id))
+        ).scalar_one_or_none()
+        school_name = school.display_name or school.name if school else "School"
+        section_name = None
+        if profile and profile.section_id:
+            sec = (
+                await session.execute(
+                    scope_select(select(Section).where(Section.id == profile.section_id), Section)
+                )
+            ).scalar_one_or_none()
+            section_name = sec.name if sec else None
+        class_info = " · ".join(x for x in [profile.class_level if profile else None, section_name] if x)
+
+        splits = receipt.get("split_allocations") or []
+        head_ids = [s["head_id"] for s in splits if s.get("head_id")]
+        head_rows = (
+            await session.execute(scope_select(select(FeeHead).where(FeeHead.id.in_(head_ids)), FeeHead))
+        ).scalars().all() if head_ids else []
+        head_names = {h.id: h.name for h in head_rows}
+        split_lines = "\n".join(
+            f"• {head_names.get(s['head_id'], s['head_id'])}: ₹{float(s['amount']):,.2f}" for s in splits
+        ) or f"• {receipt.get('head_id') or 'General fee'}: ₹{float(receipt['amount']):,.2f}"
+
+        collector = "Admin"
+        if receipt.get("received_by"):
+            collector_user = (
+                await session.execute(
+                    select(User).where(User.id == receipt["received_by"], User.institution_id == ctx.institution_id)
+                )
+            ).scalar_one_or_none()
+            if collector_user:
+                collector = collector_user.name
+
+        received_at = receipt.get("received_at")
+        date_text = "—"
+        if received_at:
+            from zoneinfo import ZoneInfo
+
+            dt = _dt.fromisoformat(received_at)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=ZoneInfo("UTC"))
+            date_text = dt.astimezone(ZoneInfo("Asia/Kolkata")).strftime("%d %b %Y, %I:%M %p")
+        message = "\n".join([
+            f"*{school_name}*",
+            "_Fee Payment Confirmation_",
+            "",
+            f"Receipt No: {receipt['number']}",
+            f"Date: {date_text}",
+            f"Student: {name}" + (f" ({class_info})" if class_info else ""),
+            f"Academic Year: {receipt.get('academic_year') or '—'}",
+            f"Guardian: {guardian}",
+            "",
+            f"*Amount Paid Now: ₹{float(receipt['amount']):,.2f}*",
+            "Fee Head Allocation:",
+            split_lines,
+            "",
+            f"Total Fee: ₹{float(totals.get('agreed') or 0):,.2f}",
+            f"Total Paid: ₹{float(totals.get('paid') or 0):,.2f}",
+            f"Balance Payable: ₹{float(totals.get('due') or 0):,.2f}",
+            "",
+            f"Mode: {str(receipt.get('mode') or '').title()}",
+            f"Paid By: {receipt.get('received_from') or guardian}",
+            f"Collected By: {collector}",
+            f"Remarks: {receipt.get('remarks') or 'None'}",
+            "",
+            "Thank you for your payment.",
+            "— IntelliAttend",
+        ])
+        result = await send_text(jid, message, idempotency_key=f"fee-receipt-whatsapp:{receipt_id}")
+        return {"delivery_status": "accepted" if result else "failed"}
 
 
 @router.post("/receipts/{receipt_id}/cancel")
@@ -463,12 +577,34 @@ async def list_receipts(
     student_id: str | None = Query(None),
     number: str | None = Query(None),
     include_cancelled: bool = Query(False),
+    date_from: str | None = Query(None),
+    date_to: str | None = Query(None),
+    mode: str | None = Query(None),
+    head_id: str | None = Query(None),
+    academic_year: str | None = Query(None),
+    received_by: str | None = Query(None),
+    campus_id: str | None = Query(None),
+    account_id: str | None = Query(None),
     limit: int = Query(200, ge=1, le=1000),
     ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW, Permission.REPORT_VIEW])),
 ):
     factory = get_session_factory()
     async with factory() as session:
-        return {"items": await FeeService.list_receipts(session, student_id=student_id, number=number, limit=limit, include_cancelled=include_cancelled)}
+        return {"items": await FeeService.list_receipts(
+            session,
+            student_id=student_id,
+            number=number,
+            limit=limit,
+            include_cancelled=include_cancelled,
+            date_from=date_from,
+            date_to=date_to,
+            mode=mode,
+            head_id=head_id,
+            academic_year=academic_year,
+            received_by=received_by,
+            campus_id=campus_id,
+            account_id=account_id,
+        )}
 
 
 @router.get("/receipts/{receipt_id}")
