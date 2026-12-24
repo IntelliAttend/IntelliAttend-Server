@@ -5,6 +5,7 @@ from sqlalchemy import func, select
 
 from app.core.database import bind_session_tenant, get_session_factory
 from app.core.tenancy.repository import guard_fetch_or_none, scope_select
+from app.models.admission import Admission
 from app.models.attendance_session import AttendanceSummary
 from app.models.department import Department, Section
 from app.models.enrollment import Enrollment
@@ -34,6 +35,7 @@ class StudentService:
                     User.auth_status,
                     User.phone,
                     StudentProfile.roll_number,
+                    StudentProfile.class_level,
                     StudentProfile.section_id,
                     StudentProfile.department_id,
                     StudentProfile.year,
@@ -43,10 +45,12 @@ class StudentService:
                     StudentProfile.category,
                     Department.name.label("department_name"),
                     Section.name.label("section_name"),
+                    Admission.admission_no.label("admission_no"),
                 ), User)
                 .join(StudentProfile, User.id == StudentProfile.user_id, isouter=True)
                 .join(Department, StudentProfile.department_id == Department.id, isouter=True)
                 .join(Section, StudentProfile.section_id == Section.id, isouter=True)
+                .join(Admission, Admission.student_id == User.id, isouter=True)
                 .where(User.role == "student", User.is_active == True)
                 .where(
                     StudentProfile.department_id == department
@@ -75,6 +79,8 @@ class StudentService:
                     "full_name": row.name,
                     "email": row.email,
                     "roll_number": row.roll_number or "",
+                    "admission_no": row.admission_no,
+                    "class_level": row.class_level,
                     "department_id": row.department_id,
                     "department": row.department_name,
                     "section_id": row.section_id,

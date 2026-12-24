@@ -12,6 +12,8 @@ class StudentResponse(BaseModel):
     full_name: str | None = None
     email: str
     roll_number: str | None = None
+    admission_no: str | None = None
+    class_level: str | None = None
     department_id: str | None = None
     department: str | None = None
     section_id: str | None = None
