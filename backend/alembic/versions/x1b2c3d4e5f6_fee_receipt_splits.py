@@ -1,7 +1,7 @@
 """Add head-wise split allocations to fee receipts.
 
 Revision ID: x1b2c3d4e5f6
-Revises: w1b2c3d4e5f6
+Revises: qa0116_voucher_capture_codes
 """
 
 from __future__ import annotations
@@ -9,7 +9,7 @@ from __future__ import annotations
 from alembic import op
 
 revision = "x1b2c3d4e5f6"
-down_revision = "w1b2c3d4e5f6"
+down_revision = "qa0116_voucher_capture_codes"
 branch_labels = None
 depends_on = None
 
