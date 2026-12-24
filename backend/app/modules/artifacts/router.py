@@ -6,20 +6,31 @@ the authenticated tenant context and the ledger row.
 
 from __future__ import annotations
 
+import hashlib
 import io
+import secrets
+from datetime import timedelta
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
+from sqlalchemy import select
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
 from app.core.rbac.permissions import Permission
-from app.core.tenancy.artifact_policy import ArtifactPolicyError
+from app.core.tenancy.artifact_policy import UNBOUND_ENTITY_ID, ArtifactPolicyError
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select
+from app.core.time import utc_now
+from app.models.artifact import Artifact
+from app.models.artifact_capture_code import ArtifactCaptureCode
 from app.modules.artifacts.schemas import (
     ArtifactListOut,
     ArtifactOut,
     ArtifactUploadOut,
     ArtifactUrlOut,
+    CaptureCodeOut,
+    CaptureRedeemOut,
+    CaptureRedeemRequest,
 )
 from app.services.storage.artifact_service import ArtifactService, ArtifactServiceError
 
@@ -63,6 +74,115 @@ async def upload_artifact(
         sha256=artifact.sha256,
         security_status=artifact.security_status,
         size_bytes=artifact.size_bytes,
+    )
+
+
+_CAPTURE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+_CAPTURE_TTL = timedelta(minutes=10)
+_MAX_REDEEM_ATTEMPTS = 5
+
+
+def _capture_hash(institution_id: str, code: str) -> str:
+    """Tenant-salted hash: a code from another tenant can never match here."""
+    return hashlib.sha256(f"{institution_id}:{code.strip().upper()}".encode()).hexdigest()
+
+
+@router.post("/capture", status_code=201, response_model=CaptureCodeOut)
+async def create_capture_code(
+    file: UploadFile = File(...),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
+):
+    """Upload an unbound artifact from a capture device and issue a one-time code."""
+    if not ctx.institution_id:
+        raise HTTPException(status_code=403, detail={"error_code": "TENANT_MISMATCH"})
+    data = await file.read()
+    factory = get_session_factory()
+    async with factory() as session:
+        try:
+            artifact = await ArtifactService.upload(
+                session,
+                data=data,
+                file_name=file.filename or "",
+                mime_type=file.content_type or "",
+                kind="voucher",
+                entity_type="voucher",
+                entity_id=UNBOUND_ENTITY_ID,
+                owner_id=ctx.user_id,
+                actor_id=ctx.user_id,
+            )
+        except ArtifactServiceError as exc:
+            raise _fail(exc) from exc
+        code = "".join(secrets.choice(_CAPTURE_ALPHABET) for _ in range(8))
+        expires = utc_now() + _CAPTURE_TTL
+        session.add(ArtifactCaptureCode(
+            id=secrets.token_hex(16),
+            institution_id=ctx.institution_id,
+            artifact_id=artifact.id,
+            code_hash=_capture_hash(ctx.institution_id, code),
+            owner_id=ctx.user_id,
+            expires_at=expires,
+        ))
+        await session.commit()
+    return CaptureCodeOut(
+        artifact_id=artifact.id, code=code, expires_at=expires.isoformat(),
+        kind="voucher", file_name=file.filename or "",
+    )
+
+
+@router.post("/redeem", response_model=CaptureRedeemOut)
+async def redeem_capture_code(
+    body: CaptureRedeemRequest,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
+):
+    """Redeem a one-time capture code and optionally bind it to a voucher."""
+    if not ctx.institution_id:
+        raise HTTPException(status_code=403, detail={"error_code": "TENANT_MISMATCH"})
+    factory = get_session_factory()
+    async with factory() as session:
+        row = (
+            await session.execute(
+                scope_select(
+                    select(ArtifactCaptureCode).where(
+                        ArtifactCaptureCode.code_hash == _capture_hash(ctx.institution_id, body.code),
+                        ArtifactCaptureCode.redeemed_at.is_(None),
+                    ),
+                    ArtifactCaptureCode,
+                )
+            )
+        ).scalar_one_or_none()
+        now = utc_now()
+        if row is None or row.expires_at <= now:
+            raise HTTPException(status_code=404, detail={"error_code": "CAPTURE_CODE_INVALID"})
+        if row.owner_id != ctx.user_id:
+            raise HTTPException(status_code=403, detail={"error_code": "CAPTURE_CODE_NOT_OWNER"})
+        row.attempts += 1
+        if row.attempts > _MAX_REDEEM_ATTEMPTS:
+            row.redeemed_at = now
+            await session.commit()
+            raise HTTPException(status_code=429, detail={"error_code": "CAPTURE_CODE_EXHAUSTED"})
+        artifact = guard_fetch_or_none(await session.get(Artifact, row.artifact_id))
+        if artifact is None or artifact.institution_id != ctx.institution_id or artifact.entity_id not in (None, UNBOUND_ENTITY_ID):
+            raise HTTPException(status_code=409, detail={"error_code": "ARTIFACT_UNAVAILABLE"})
+        if (body.entity_type and not body.entity_id) or (body.entity_id and not body.entity_type):
+            raise HTTPException(status_code=400, detail={"error_code": "BINDING_INCOMPLETE"})
+        bound = False
+        if body.entity_type and body.entity_id:
+            try:
+                await ArtifactService.bind(
+                    session, artifact_ids=[artifact.id], entity_type=body.entity_type,
+                    entity_id=body.entity_id, actor_id=ctx.user_id,
+                )
+            except ArtifactServiceError as exc:
+                raise _fail(exc) from exc
+            bound = True
+        row.redeemed_at = now
+        row.redeemed_by = ctx.user_id
+        row.entity_type = body.entity_type
+        row.entity_id = body.entity_id
+        await session.commit()
+    return CaptureRedeemOut(
+        artifact_id=artifact.id, bound=bound,
+        entity_type=body.entity_type, entity_id=body.entity_id,
     )
 
 

@@ -119,6 +119,11 @@ POLICIES: dict[str, KindPolicy] = {
         module="admin_console", max_bytes=2 * MB, allowed_mime=_IMAGE,
         allowed_ext=frozenset({".jpg", ".jpeg", ".png", ".webp"}),
     ),
+    "voucher": KindPolicy(
+        module="accounts", max_bytes=10 * MB, allowed_mime=_DOC | _IMAGE,
+        allowed_ext=frozenset({".pdf", ".jpg", ".jpeg", ".png", ".webp"}),
+        max_per_entity=10, ttl_days=365,
+    ),
     "onboarding_contract": KindPolicy(
         module="admin_console", max_bytes=25 * MB,
         allowed_mime=frozenset({"application/pdf"}),
@@ -131,7 +136,7 @@ ALLOWED_ENTITY_TYPES = frozenset(
         "leave_request", "resource", "admission", "exit_document", "fee_refund",
         "authority_document", "media_push", "promo", "report_export",
         "board_notice", "diagnostic_bundle", "onboarding",
-        "exam_template", "exam_paper", "exam_paper_version",
+        "exam_template", "exam_paper", "exam_paper_version", "voucher",
     }
 )
 

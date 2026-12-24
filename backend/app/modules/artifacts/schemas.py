@@ -1,6 +1,6 @@
 """Response contracts for the artifact API."""
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class ArtifactOut(BaseModel):
@@ -30,3 +30,24 @@ class ArtifactUrlOut(BaseModel):
 
 class ArtifactListOut(BaseModel):
     items: list[ArtifactOut]
+
+
+class CaptureCodeOut(BaseModel):
+    artifact_id: str
+    code: str
+    expires_at: str
+    kind: str
+    file_name: str
+
+
+class CaptureRedeemRequest(BaseModel):
+    code: str = Field(..., min_length=6, max_length=16)
+    entity_type: str | None = None
+    entity_id: str | None = None
+
+
+class CaptureRedeemOut(BaseModel):
+    artifact_id: str
+    bound: bool
+    entity_type: str | None
+    entity_id: str | None
