@@ -610,7 +610,9 @@ class AdmissionService:
         logger.info(
             "admission enquiry created: %s (%s)", admission.application_no, admission.id
         )
-        return AdmissionService._serialize(admission)
+        out = AdmissionService._serialize(admission)
+        out["workflow_instance_id"] = admission.workflow_instance_id
+        return out
 
     # ------------------------------------------------------------------
     # Update (draft edit)
