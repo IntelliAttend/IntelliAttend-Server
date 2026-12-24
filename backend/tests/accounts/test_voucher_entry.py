@@ -17,6 +17,7 @@ from app.models import (
     AcademicTerm,
     Account,
     AccountsSettings,
+    Artifact,
     Cheque,
     FinancialYear,
     Institution,
@@ -175,6 +176,46 @@ async def test_payment_entry_posts_balanced_ledger(monkeypatch):
         assert dashboard["pending_approvals"] == 0
         assert dashboard["today_transactions"] == 1
         assert dashboard["monthly_transactions"] == 1
+
+
+@pytest.mark.asyncio
+async def test_voucher_with_captured_attachment_returns_filename(monkeypatch):
+    """A voucher saved with a phone-captured R2 artifact must not 500.
+
+    Artifact has no original_name column; _voucher_detail derives the file
+    name from the tenant-scoped storage_path key.
+    """
+    factory, ids = await _setup(monkeypatch)
+    async with factory() as session:
+        session.add(
+            Artifact(
+                id="art-camera-capture",
+                institution_id=TENANT,
+                owner_id="actor",
+                entity_type="voucher",
+                entity_id=None,
+                kind="voucher",
+                storage_path=f"{TENANT}/artifacts/voucher/unbound/camera-capture-test.jpg",
+                sha256="a" * 64,
+                mime="image/jpeg",
+                size_bytes=1024,
+                security_status="clean",
+                is_active=True,
+            )
+        )
+        await session.commit()
+
+    with tenant_scope(TENANT, role="admin"):
+        result = await AccountsService.create_voucher_entry(
+            TENANT,
+            "actor",
+            _payload(ids, idempotency_key="idem-capture", attachment_ids=["art-camera-capture"]),
+        )
+        assert result["status"] == "POSTED"
+        assert len(result["attachments"]) == 1
+        assert result["attachments"][0]["id"] == "art-camera-capture"
+        assert result["attachments"][0]["file_name"] == "camera-capture-test.jpg"
+        assert result["attachments"][0]["mime"] == "image/jpeg"
 
 
 @pytest.mark.asyncio
