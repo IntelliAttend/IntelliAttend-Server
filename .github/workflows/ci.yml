@@ -162,6 +162,9 @@ jobs:
         working-directory: backend
         env:
           DATABASE_URL: postgresql://postgres@localhost:5432/intelliattend_dev
+          # Settings default to STORAGE_ADAPTER=r2; RLS rehearsal only needs
+          # the database, not R2 credentials. Match tests/conftest.py.
+          STORAGE_ADAPTER: local
         run: |
           python scripts/rehearse_rls_cutover.py \
             --dsn postgresql://postgres@localhost:5432/intelliattend_dev \
@@ -172,6 +175,7 @@ jobs:
         env:
           DATABASE_URL: postgresql://postgres@localhost:5432/intelliattend_dev
           INTELLIATTEND_TEST_POSTGRES: '1'
+          STORAGE_ADAPTER: local
           JWT_SECRET: ci-only-not-a-real-secret
           FIREBASE_PROJECT_ID: ci
           QR_SECRET_KEY: ci-only-not-a-real-secret
@@ -285,6 +289,9 @@ jobs:
         working-directory: backend
         env:
           DATABASE_URL: postgresql://postgres@localhost:5432/intelliattend_dev
+          # Settings default to STORAGE_ADAPTER=r2; RLS rehearsal only needs
+          # the database, not R2 credentials. Match tests/conftest.py.
+          STORAGE_ADAPTER: local
         run: |
           python scripts/rehearse_rls_cutover.py \
             --dsn postgresql://postgres@localhost:5432/intelliattend_dev \
@@ -304,6 +311,7 @@ jobs:
         env:
           DATABASE_URL: postgresql://postgres@localhost:5432/intelliattend_dev
           INTELLIATTEND_TEST_POSTGRES: '1'
+          STORAGE_ADAPTER: local
           JWT_SECRET: ci-only-not-a-real-secret
           FIREBASE_PROJECT_ID: ci
           QR_SECRET_KEY: ci-only-not-a-real-secret
