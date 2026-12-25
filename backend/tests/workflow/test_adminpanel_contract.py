@@ -162,6 +162,7 @@ def test_the_fees_routes_the_ui_calls_all_exist():
         "/api/v1/fees/adjustments/{adjustment_id}/approve",
         "/api/v1/fees/adjustments/{adjustment_id}/reject",
         "/api/v1/fees/refunds",
+        "/api/v1/fees/refunds/{refund_id}/approve",
         "/api/v1/fees/refunds/{refund_id}/pay",
         "/api/v1/fees/rollover",
         "/api/v1/fees/reports/collection-summary",
@@ -449,6 +450,7 @@ def test_fee_endpoints_require_auth():
         ("POST", "/api/v1/fees/receipts/x/reactivate"),
         ("POST", "/api/v1/fees/adjustments/x/approve"),
         ("POST", "/api/v1/fees/adjustments/x/reject"),
+        ("POST", "/api/v1/fees/refunds/x/approve"),
         ("POST", "/api/v1/fees/refunds/x/pay"),
     ]
     for method, path in checks:
@@ -504,6 +506,7 @@ def test_fee_route_permission_declarations():
         ("POST", "/api/v1/fees/receipts/{receipt_id}/reactivate"): ["fee:manage", "workflow:admin"],
         ("POST", "/api/v1/fees/adjustments/{adjustment_id}/approve"): ["fee:manage", "workflow:admin"],
         ("POST", "/api/v1/fees/adjustments/{adjustment_id}/reject"): ["fee:manage", "workflow:admin"],
+        ("POST", "/api/v1/fees/refunds/{refund_id}/approve"): ["refund:approve", "workflow:admin"],
         ("POST", "/api/v1/fees/refunds/{refund_id}/pay"): ["refund:pay", "workflow:admin"],
         ("POST", "/api/v1/fees/structures"): ["fee:manage", "workflow:admin"],
         ("POST", "/api/v1/fees/agreements"): ["fee:manage", "workflow:admin"],

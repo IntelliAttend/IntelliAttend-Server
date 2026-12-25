@@ -391,6 +391,21 @@ async def request_refund(
         raise _fail(exc) from exc
 
 
+@router.post("/refunds/{refund_id}/approve")
+async def approve_refund(
+    refund_id: str,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.REFUND_APPROVE, Permission.WORKFLOW_ADMIN])),
+):
+    try:
+        return await FeeService.approve_refund(
+            refund_id,
+            actor_id=ctx.user_id,
+            actor_capabilities=ctx.permissions,
+        )
+    except FeeError as exc:
+        raise _fail(exc) from exc
+
+
 @router.post("/refunds/{refund_id}/pay")
 async def pay_refund(
     refund_id: str,
