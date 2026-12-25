@@ -115,6 +115,9 @@ services:
       dockerfile: Dockerfile
     image: intelliattend-api:staging
     container_name: intelliattend-api-staging
+    # Staging-only override: 2 workers under the staging droplet's 2 GB RAM
+    # (backend/Dockerfile keeps 4 workers for production).
+    command: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2", "--ws-ping-interval", "10", "--ws-ping-timeout", "30"]
     restart: unless-stopped
     ports:
       # Host port is INJECTED so this one file serves two targets:
@@ -156,7 +159,7 @@ services:
       resources:
         limits:
           cpus: '0.5'
-          memory: 1024M
+          memory: 1536M
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/health"]
       interval: 30s

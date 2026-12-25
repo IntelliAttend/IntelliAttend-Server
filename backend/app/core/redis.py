@@ -28,7 +28,8 @@ async def init_redis() -> redis.Redis | None:
             decode_responses=True,
             max_connections=500,
             socket_keepalive=True,
-            socket_timeout=None,
+            socket_connect_timeout=3,
+            socket_timeout=3,
             health_check_interval=30,
         )
         # Test connection
