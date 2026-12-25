@@ -185,9 +185,14 @@ jobs:
         run: |
           ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" bash -s << 'HEALTH'
             for i in $(seq 1 80); do
-              if curl -sf -m 8 --connect-timeout 4 http://127.0.0.1:8001/api/v1/health >/dev/null 2>&1; then
-                echo "Staging healthy at :8001 (attempt $i)"
-                exit 0
+              if curl -sf -m 8 --connect-timeout 4 http://127.0.0.1:8001/api/v1/health >/dev/null 2>&1 \
+                 && curl -sf -m 8 --connect-timeout 4 http://127.0.0.1:8001/health/ready >/dev/null 2>&1; then
+                sleep 5
+                if curl -sf -m 8 --connect-timeout 4 http://127.0.0.1:8001/api/v1/health >/dev/null 2>&1 \
+                   && curl -sf -m 8 --connect-timeout 4 http://127.0.0.1:8001/health/ready >/dev/null 2>&1; then
+                  echo "Staging healthy at :8001 (attempt $i, 2 consecutive health + readiness checks)"
+                  exit 0
+                fi
               fi
               sleep 3
             done
@@ -203,10 +208,11 @@ jobs:
             export COMPOSE_PROJECT_NAME=intelliattend-staging
             export STAGING_API_PORT=8001
             export STAGING_DB_PORT=5433
-            # Runs inside the live API container so it uses the exact env the
-            # service booted with. Fails if the adapter is local or if R2
-            # credentials/bucket/CORS-presigned access are broken.
-            docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging exec -T api-staging python scripts/verify_r2_storage.py --expect-environment staging
+            # Use a one-off container (not exec in the live API container) so
+            # verification does not add memory pressure right before smoke.
+            # Fails if the adapter is local or if R2 credentials/bucket/CORS-
+            # presigned access are broken.
+            docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging run -T --rm api-staging python scripts/verify_r2_storage.py --expect-environment staging
           R2VERIFY
 
       - name: Smoke suite (contract + auth guards + redis readiness)
@@ -229,6 +235,18 @@ jobs:
             echo "CORS preflight from admin origin: OK"
             rm -f /tmp/staging_smoke.py
           SMOKE
+
+      - name: Dump staging API diagnostics on failure
+        if: failure()
+        run: |
+          ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" bash -s << 'DIAG'
+            cd /opt/intelliattend-staging
+            export COMPOSE_PROJECT_NAME=intelliattend-staging
+            echo "--- api-staging logs (last 200 lines) ---"
+            docker compose -f docker-compose.staging.yml --env-file /opt/intelliattend-staging/backend/.env.staging logs --tail=200 api-staging || true
+            echo "--- api-staging container state (OOMKilled RestartCount ExitCode) ---"
+            docker inspect --format '{{.State.OOMKilled}} {{.RestartCount}} {{.State.ExitCode}}' intelliattend-api-staging || true
+          DIAG
 
       - name: Revoke temporary runner IP from staging firewall
         if: always()
