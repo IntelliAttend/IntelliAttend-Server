@@ -576,6 +576,7 @@ jobs:
             --exclude '*.pyc' \
             --exclude '__pycache__' \
             --exclude '.env' \
+            --exclude '.env.app-role' \
             --exclude 'node_modules' \
             --exclude '.venv' \
             ./ ${{ env.DO_USER }}@${{ env.DO_HOST }}:/opt/intelliattend/
@@ -662,7 +663,7 @@ jobs:
           from urllib.parse import urlparse, urlunparse
 
           env_path = "/opt/intelliattend/backend/.env"
-          role_path = "/opt/intelliattend/backend/.env.app-role"
+          role_path = "/root/intelliattend_app_role.env"
           pw = open(role_path).read().strip().split("=", 1)[1]
           s = open(env_path).read()
           m = re.search(r"^DATABASE_URL=(.*)$", s, re.M)
