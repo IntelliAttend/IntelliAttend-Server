@@ -626,6 +626,8 @@ jobs:
           DEPLOY_KEY=${{ secrets.DEPLOY_KEY }}
           SERVER_PUBLIC_URL=https://api.intelliattend.app
           CORS_ORIGINS=["https://dashboard.intelliattend.app","https://intelliattend-admin.pages.dev","https://intelliattend.balaseetharamanjaneyulu.com","https://api.balaseetharamanjaneyulu.com"]
+          CORS_ORIGIN_REGEX=^https://[a-z0-9-]+\.intelliattend\.app$
+          UPLOAD_TO_R2=true
           REDIS_ENABLED=True
           REDIS_URL=redis://:${{ secrets.REDIS_PASSWORD }}@redis:6379/0
           DATABASE_URL=${{ secrets.DATABASE_URL }}
@@ -653,16 +655,54 @@ jobs:
         run: |
           ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} "sed -i 's|@localhost:|@host.docker.internal:|g' /opt/intelliattend/backend/.env && echo 'DATABASE_URL fixed: localhost -> host.docker.internal'"
 
+      - name: Enforce non-superuser runtime DB role
+        run: |
+          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} 'python3 - <<"PY"
+          import re
+          from urllib.parse import urlparse, urlunparse
+
+          env_path = "/opt/intelliattend/backend/.env"
+          role_path = "/opt/intelliattend/backend/.env.app-role"
+          pw = open(role_path).read().strip().split("=", 1)[1]
+          s = open(env_path).read()
+          m = re.search(r"^DATABASE_URL=(.*)$", s, re.M)
+          if not m:
+              raise SystemExit("DATABASE_URL missing from production .env")
+          u = urlparse(m.group(1))
+          new_url = urlunparse(u._replace(netloc=f"intelliattend_app:{pw}@{u.hostname}:{u.port}"))
+          open(env_path, "w").write(s[:m.start(1)] + new_url + s[m.end(1):])
+          print("Runtime DATABASE_URL enforced as intelliattend_app (password redacted)")
+          PY'
+
       - name: Build new image
         run: |
           ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'BUILD'
             cd /opt/intelliattend
             export COMPOSE_PROJECT_NAME=intelliattend-prod
             export COMPOSE_FILE=docker-compose.prod.yml
+            export GIT_SHA=${{ github.sha }}
+            export BUILD_TIME=$(date -u +%FT%TZ)
 
             docker compose build
-            echo "Image built: intelliattend-api:prod"
+            echo "Image built: intelliattend-api:prod (GIT_SHA=${GIT_SHA})"
           BUILD
+
+      - name: Out-of-band Alembic upgrade (owner role before API boot)
+        env:
+          OWNER_DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          OWNER_B64=$(printf '%s' "$OWNER_DATABASE_URL" | sed 's|@localhost:|@host.docker.internal:|g' | base64 | tr -d '\n')
+          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} "OWNER_B64='$OWNER_B64' bash -s" << 'MIGRATE'
+            set -euo pipefail
+            cd /opt/intelliattend
+            export COMPOSE_PROJECT_NAME=intelliattend-prod
+            export COMPOSE_FILE=docker-compose.prod.yml
+            OWNER_URL=$(printf '%s' "$OWNER_B64" | base64 -d)
+            unset OWNER_B64
+            docker compose run -T --rm -e DATABASE_URL="$OWNER_URL" api alembic upgrade head
+            unset OWNER_URL
+            docker compose run -T --rm api python -c "from alembic.config import Config; from alembic.script import ScriptDirectory; print('alembic current:', ScriptDirectory.from_config(Config('alembic.ini')).get_current_head())"
+          MIGRATE
 
       - name: Deploy with health verification
         run: |
