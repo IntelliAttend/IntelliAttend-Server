@@ -28,6 +28,10 @@ PLATFORM_MANAGED_TABLES = {
     "keystore_keys",
     "otp_verifications",
     "platform_admins",
+    "organization_domains",
+    "organization_members",
+    "organizations",
+    "org_cost_allocations",
     "token_blacklist",
     "used_nonces",
 }

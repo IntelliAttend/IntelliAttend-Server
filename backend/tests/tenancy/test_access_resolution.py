@@ -58,8 +58,23 @@ def test_a_permission_outside_the_ceiling_is_never_granted() -> None:
 
 async def _make_institution(session, slug: str) -> str:
     from app.models.institution import Institution
+    from app.models.organization import Organization
 
-    inst = Institution(id=slug, slug=slug, name=f"Test {slug}", timezone="UTC", status="active")
+    org_id = f"org_{slug}"[:64]
+    if await session.get(Organization, org_id) is None:
+        session.add(
+            Organization(
+                id=org_id,
+                name=f"Test Org {slug}",
+                slug=f"org-{slug}"[:100],
+                status="active",
+            )
+        )
+        await session.flush()
+    inst = Institution(
+        id=slug, slug=slug, name=f"Test {slug}", timezone="UTC", status="active",
+        organization_id=org_id,
+    )
     session.add(inst)
     await session.flush()
     return slug

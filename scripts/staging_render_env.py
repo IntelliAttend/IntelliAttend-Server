@@ -40,6 +40,7 @@ MANAGED_PREFIXES = (
     "R2_BUCKET_NAME=",
     "PUBLIC_APP_URL=",
     "CORS_ORIGINS=",
+    "CORS_ORIGIN_REGEX=",
 )
 
 
@@ -99,6 +100,7 @@ def render_staging_env(
         [
             f"PUBLIC_APP_URL={admin_origin}",
             "CORS_ORIGINS=" + json.dumps(origins),
+            r"CORS_ORIGIN_REGEX=^https://[a-z0-9-]+\.intelliattend\.app$",
             "STORAGE_ADAPTER=r2",
             f"R2_ACCOUNT_ID={values['STAGING_R2_ACCOUNT_ID']}",
             f"R2_ACCESS_KEY_ID={values['STAGING_R2_ACCESS_KEY_ID']}",
