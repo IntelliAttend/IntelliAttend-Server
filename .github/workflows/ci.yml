@@ -689,20 +689,12 @@ jobs:
           BUILD
 
       - name: Out-of-band Alembic upgrade (owner role before API boot)
-        env:
-          OWNER_DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: |
-          OWNER_B64=$(printf '%s' "$OWNER_DATABASE_URL" | sed 's|@localhost:|@host.docker.internal:|g' | base64 | tr -d '\n')
-          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} "OWNER_B64='$OWNER_B64' bash -s" << 'MIGRATE'
+          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} 'bash -s' << 'MIGRATE'
             set -euo pipefail
-            cd /opt/intelliattend
-            export COMPOSE_PROJECT_NAME=intelliattend-prod
-            export COMPOSE_FILE=docker-compose.prod.yml
-            OWNER_URL=$(printf '%s' "$OWNER_B64" | base64 -d)
-            unset OWNER_B64
-            docker compose run -T --rm -e DATABASE_URL="$OWNER_URL" -e MIGRATION_PLATFORM_BYPASS=1 api alembic upgrade head
-            unset OWNER_URL
-            docker compose run -T --rm api python -c "from alembic.config import Config; from alembic.script import ScriptDirectory; print('alembic current:', ScriptDirectory.from_config(Config('alembic.ini')).get_current_head())"
+            # Owner credential lives root-only on the host (/root/intelliattend_owner.env)
+            /root/run_migrate.sh
+            sudo -u postgres psql -d intelliattend_school -tAc "select version_num from alembic_version"
           MIGRATE
 
       - name: Deploy with health verification
