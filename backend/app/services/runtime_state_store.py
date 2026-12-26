@@ -77,21 +77,10 @@ class RuntimeStateStore:
 
     @classmethod
     def _belongs_to_current_tenant(cls, state: dict[str, str]) -> bool:
-        """Reject session state that belongs to another campus.
+        """Fail closed when the hash has no owner or no tenant is on the stack."""
+        from app.core.session_cache import _belongs_to_current_tenant as check
 
-        A hash written before the tenant stamp existed carries no
-        ``institution_id``. Those expire within the session TTL, so they are
-        allowed rather than silently breaking a live classroom.
-        """
-        owner = state.get("institution_id")
-        if not owner:
-            return True
-        current = cls._current_institution_id()
-        if current is None:
-            # No tenant on the stack: the caller is a platform-level or
-            # device-level reader, which is allowed to see the session.
-            return True
-        return owner == current
+        return check(state)
 
     @classmethod
     def _stamp_tenant(cls, mapping: dict) -> dict:

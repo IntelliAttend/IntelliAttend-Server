@@ -34,13 +34,13 @@ class BoardConfigResponse(BaseModel):
 
 
 class BoardConfigSetFlagsRequest(BaseModel):
-    institution_id: str
+    institution_id: str | None = None
     board_ids: list[str] | None = None
     flags: dict[str, Any]
 
 
 class BoardConfigForceUpdateRequest(BaseModel):
-    institution_id: str
+    institution_id: str | None = None
     board_ids: list[str] | None = None
     update: ForceUpdate
 

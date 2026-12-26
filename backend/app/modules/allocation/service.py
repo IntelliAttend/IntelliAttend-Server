@@ -6,6 +6,7 @@ from sqlalchemy.orm import selectinload
 
 from app.core.database import get_session_factory
 from app.core.tenancy.context import get_tenant_context
+from app.core.tenancy.errors import TenantMismatchError
 from app.core.tenancy.repository import scope_select
 from app.models.department import Course, Section
 from app.models.faculty_allocation import FacultyAllocation
@@ -13,6 +14,18 @@ from app.models.syllabus import Regulation
 from app.models.user import User
 
 logger = logging.getLogger(__name__)
+
+
+def _resolve_institution_id(data: dict) -> str:
+    """Stamp allocations from the tenant context; reject a conflicting payload."""
+    ctx = get_tenant_context()
+    tenant_id = getattr(ctx, "tenant_id", None) if ctx is not None else None
+    if not tenant_id:
+        raise TenantMismatchError("No tenant context — refusing to create allocation.")
+    supplied = data.get("institution_id")
+    if supplied and str(supplied) != str(tenant_id):
+        raise TenantMismatchError("Institution does not match the authenticated session.")
+    return str(tenant_id)
 
 
 class AllocationService:
@@ -125,6 +138,7 @@ class AllocationService:
 
     @staticmethod
     async def create_allocation(data: dict, institution_id: str | None = None) -> dict:
+        resolved_institution_id = _resolve_institution_id(data)
         factory = get_session_factory()
         async with factory() as session:
             # Check for duplicate
@@ -144,7 +158,7 @@ class AllocationService:
 
             now = datetime.now(UTC)
             alloc = FacultyAllocation(
-                institution_id=data["institution_id"],
+                institution_id=resolved_institution_id,
                 faculty_id=data["faculty_id"],
                 course_code=data["course_code"],
                 section_id=data["section_id"],
@@ -165,12 +179,13 @@ class AllocationService:
 
     @staticmethod
     async def bulk_create_allocations(data: dict) -> list[dict]:
+        resolved_institution_id = _resolve_institution_id(data)
         created = []
         for section_id in data["section_ids"]:
             try:
                 result = await AllocationService.create_allocation(
                     {
-                        "institution_id": data["institution_id"],
+                        "institution_id": resolved_institution_id,
                         "faculty_id": data["faculty_id"],
                         "course_code": data["course_code"],
                         "section_id": section_id,

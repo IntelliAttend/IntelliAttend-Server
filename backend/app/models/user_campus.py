@@ -5,6 +5,11 @@ Replaces the SKOOL4U anti-pattern of a `Campuses` CSV column plus a separate
 assignment; `is_default` marks the campus selected on login.
 
 See: 00_MULTITENANT_CORRECTIONS_AND_ADOPTIONS.md A-03.
+
+DEPRECATED (Phase 0): no live code reads or writes `user_campuses`; active
+campus/scope selection is served by `scope_nodes` / `scope_assignments` and
+the `X-Org-Unit` header. Keep the ORM model only so the physical table remains
+representable until an explicit Phase 1 migration decides whether to drop it.
 """
 
 from datetime import UTC, datetime

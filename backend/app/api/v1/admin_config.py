@@ -59,6 +59,18 @@ async def _resolve_institution_id(ctx: AuthContext) -> str:
     return inst
 
 
+def _reject_institution_mismatch(body_institution_id: str | None, resolved: str) -> None:
+    """Reject a client-supplied institution_id that disagrees with the session."""
+    if body_institution_id and body_institution_id != resolved:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "error_code": "TENANT_MISMATCH",
+                "message": "Institution does not match the authenticated session.",
+            },
+        )
+
+
 async def _validate_board_ids(institution_id: str, board_ids: list[str]) -> None:
     """Reject board IDs that do not belong to the caller's institution.
 
@@ -159,20 +171,22 @@ async def set_board_flags(
     body: BoardConfigSetFlagsRequest,
     ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
 ):
+    institution_id = await _resolve_institution_id(ctx)
+    _reject_institution_mismatch(body.institution_id, institution_id)
     if body.board_ids:
         for bid in body.board_ids:
             await BoardConfigService.set_flags(
-                institution_id=body.institution_id,
+                institution_id=institution_id,
                 board_id=bid,
                 flags=body.flags,
             )
     else:
         await BoardConfigService.set_flags(
-            institution_id=body.institution_id,
+            institution_id=institution_id,
             flags=body.flags,
         )
 
-    return {"status": "ok", "applied_to": body.board_ids or f"institution:{body.institution_id}"}
+    return {"status": "ok", "applied_to": body.board_ids or f"institution:{institution_id}"}
 
 
 @router.get("/config/promo-poster")
@@ -344,22 +358,24 @@ async def set_board_force_update(
     body: BoardConfigForceUpdateRequest,
     ctx: AuthContext = Depends(authorize()),
 ):
+    institution_id = await _resolve_institution_id(ctx)
+    _reject_institution_mismatch(body.institution_id, institution_id)
     update_data = body.update.model_dump(exclude_none=True) if body.update else {}
 
     if body.board_ids:
         for bid in body.board_ids:
             await BoardConfigService.set_force_update(
-                institution_id=body.institution_id,
+                institution_id=institution_id,
                 board_id=bid,
                 update=update_data,
             )
     else:
         await BoardConfigService.set_force_update(
-            institution_id=body.institution_id,
+            institution_id=institution_id,
             update=update_data,
         )
 
-    return {"status": "ok", "applied_to": body.board_ids or f"institution:{body.institution_id}"}
+    return {"status": "ok", "applied_to": body.board_ids or f"institution:{institution_id}"}
 
 
 @router.get("/boards/versions", response_model=list[BoardVersionInfo])

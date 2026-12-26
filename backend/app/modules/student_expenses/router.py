@@ -416,13 +416,25 @@ async def scan_mess_attendance(body: dict, ctx: AuthContext = Depends(authorize(
 
 # ── portal users (Super Admin / tenant admin provisioning) ─────────────────
 def _portal_tenant(ctx: AuthContext, institution_id: str | None) -> str:
-    if ctx.role == "super_admin":
+    from app.core.tenancy.context import get_tenant_context
+
+    tctx = get_tenant_context()
+    is_platform = (
+        ctx.institution_id is None
+        and ctx.role == "super_admin"
+        and tctx is not None
+        and tctx.status == "platform"
+    )
+    if is_platform:
         if not institution_id:
             raise HTTPException(status_code=422, detail={"error_code": "INSTITUTION_REQUIRED"})
         return institution_id
-    if ctx.role not in ("admin", "principal"):
+    tenant = _tenant(ctx)
+    if institution_id and institution_id != tenant:
+        raise HTTPException(status_code=403, detail={"error_code": "TENANT_MISMATCH"})
+    if ctx.role not in ("admin", "principal", "super_admin"):
         raise HTTPException(status_code=403, detail={"error_code": "PORTAL_ADMIN_REQUIRED"})
-    return _tenant(ctx)
+    return tenant
 
 
 @portal_users_router.get("/users")

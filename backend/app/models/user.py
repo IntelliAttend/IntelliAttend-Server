@@ -16,11 +16,12 @@ class User(Base):
     department_id: Mapped[str] = mapped_column(
         String(20), ForeignKey("departments.id", ondelete="SET NULL"), nullable=True
     )
-    email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
+    # Uniqueness is tenant-scoped via ix_users_tenant_email (migration 0110).
+    email: Mapped[str] = mapped_column(String(255), nullable=False)
     role: Mapped[str] = mapped_column(String(20), nullable=False)
     name: Mapped[str] = mapped_column(String(150), nullable=False)
     phone: Mapped[str] = mapped_column(String(20), nullable=True)
-    firebase_uid: Mapped[str] = mapped_column(String(128), nullable=True)
+    firebase_uid: Mapped[str | None] = mapped_column(String(255), nullable=True)
     auth_status: Mapped[str] = mapped_column(String(20), nullable=True, default="pending")
 
     # Stamped when authority is revoked. Any token issued before this instant

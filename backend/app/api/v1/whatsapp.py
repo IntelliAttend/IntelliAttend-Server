@@ -150,6 +150,16 @@ async def create_group_mapping(
     ctx: AuthContext = Depends(authorize()),
 ):
     """Create a new WhatsApp group mapping (course+section → group JID)."""
+    if not ctx.institution_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"error_code": "TENANT_REQUIRED", "message": "User has no institution."},
+        )
+    if body.institution_id and body.institution_id != ctx.institution_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"error_code": "TENANT_MISMATCH", "message": "Institution does not match the authenticated session."},
+        )
     factory = get_session_factory()
     async with factory() as db:
         # Check for duplicate
@@ -170,7 +180,7 @@ async def create_group_mapping(
             section_id=body.section_id,
             group_jid=body.group_jid,
             group_name=body.group_name,
-            institution_id=body.institution_id,
+            institution_id=ctx.institution_id,
         )
         db.add(mapping)
         await db.commit()

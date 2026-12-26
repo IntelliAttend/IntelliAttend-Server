@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.core.authorization import AuthContext, authorize
 from app.core.rbac.permissions import Permission
+from app.core.tenancy.errors import TenantMismatchError
 from app.modules.allocation.schemas import (
     AllocationBulkCreate,
     AllocationCreate,
@@ -57,6 +58,11 @@ async def create_allocation(
     try:
         result = await AllocationService.create_allocation(body.model_dump())
         return {"success": True, "allocation": result}
+    except TenantMismatchError as e:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"error_code": "TENANT_MISMATCH", "message": e.message},
+        ) from None
     except ValueError as e:
         code = str(e)
         status_code = status.HTTP_409_CONFLICT if "DUPLICATE" in code else status.HTTP_404_NOT_FOUND
@@ -68,7 +74,13 @@ async def bulk_create_allocations(
     body: AllocationBulkCreate,
     ctx: AuthContext = Depends(authorize(permissions=[Permission.COURSE_CREATE])),
 ):
-    created = await AllocationService.bulk_create_allocations(body.model_dump())
+    try:
+        created = await AllocationService.bulk_create_allocations(body.model_dump())
+    except TenantMismatchError as e:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"error_code": "TENANT_MISMATCH", "message": e.message},
+        ) from None
     return {"success": True, "count": len(created), "allocations": created}
 
 

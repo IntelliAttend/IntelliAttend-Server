@@ -90,6 +90,9 @@ async def session_is_visible(
     """
     if not session_id:
         return False
+    if not tenant_id:
+        logger.warning("WS session visibility requires a tenant; refusing session=%s", session_id)
+        return False
 
     from app.core.database import get_session_factory
     from app.models.attendance_session import AttendanceSession
@@ -117,7 +120,7 @@ async def session_is_visible(
             session_id,
         )
         return False
-    if tenant_id and str(session_institution) != str(tenant_id):
+    if str(session_institution) != str(tenant_id):
         logger.warning(
             "WS cross-tenant session refused: session=%s session_tenant=%s caller_tenant=%s",
             session_id,
@@ -156,6 +159,9 @@ async def section_is_visible(
     """
     if not section_id:
         return False
+    if not tenant_id:
+        logger.warning("WS section visibility requires a tenant; refusing section=%s", section_id)
+        return False
 
     if own_section_id is not None:
         return str(own_section_id) == str(section_id)
@@ -173,7 +179,7 @@ async def section_is_visible(
             row = (await own.execute(stmt)).scalar_one_or_none()
     if row is None:
         return False
-    if tenant_id and str(row) != str(tenant_id):
+    if str(row) != str(tenant_id):
         return False
     return True
 
