@@ -12,6 +12,9 @@ branch_labels = None
 depends_on = None
 
 _UP = """
+-- Revision ids exceed 32 chars; widen before Alembic writes qa0121 into alembic_version.
+ALTER TABLE public.alembic_version
+    ALTER COLUMN version_num TYPE character varying(64);
 ALTER TABLE public.board_security_events
     ADD COLUMN IF NOT EXISTS source character varying(16) DEFAULT 'host'::character varying NOT NULL;
 ALTER TABLE public.board_security_events
