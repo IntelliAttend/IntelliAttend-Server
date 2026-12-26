@@ -33,6 +33,9 @@ class BoardSecurityEvent(Base):
     event_type: Mapped[str] = mapped_column(String(48), nullable=False)
     risk_level: Mapped[str] = mapped_column(String(16), nullable=False)
     evidence: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    source: Mapped[str] = mapped_column(String(16), nullable=False, default="host")
+    location: Mapped[str | None] = mapped_column(String, nullable=True)
+    usb_drive_label: Mapped[str | None] = mapped_column(String(128), nullable=True)
     detected_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now
     )
