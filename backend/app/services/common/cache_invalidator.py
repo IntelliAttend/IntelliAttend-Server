@@ -170,7 +170,8 @@ async def invalidate_all_hydration() -> None:
     Used for global changes like slot definition time updates that affect
     every user's timetable. Devices will pick up fresh data on next poll.
     """
-    from app.core.redis import redis_client as rc, tenant_key
+    from app.core.redis import redis_client as rc
+    from app.core.redis import tenant_key
 
     if not rc:
         logger.warning("Redis not available — skipping global cache invalidation")

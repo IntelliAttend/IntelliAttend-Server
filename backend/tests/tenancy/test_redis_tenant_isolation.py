@@ -108,23 +108,19 @@ async def test_the_section_state_key_is_per_campus(fake_redis, tenant):
 
 
 @pytest.mark.asyncio
-async def test_a_session_written_before_the_stamp_is_still_readable(
-    fake_redis, tenant
-):
-    """A hash with no campus on it predates the stamp and expires on its own."""
+async def test_a_session_without_an_owner_is_refused(fake_redis, tenant):
+    """A legacy hash with no campus stamp fails closed."""
     from app.services.runtime_state_store import runtime_state_store
 
     await fake_redis.hset("session:legacy", mapping={"faculty_id": "f1"})
 
     tenant("campus_a")
-    state = await runtime_state_store.get_session_state("legacy")
-    assert state is not None
-    assert state["faculty_id"] == "f1"
+    assert await runtime_state_store.get_session_state("legacy") is None
 
 
 @pytest.mark.asyncio
-async def test_a_platform_reader_sees_every_campus(fake_redis, tenant):
-    """The platform console reads across tenants on purpose."""
+async def test_a_platform_reader_does_not_bypass_session_ownership(fake_redis, tenant):
+    """Session hashes never cross campuses, even for platform context."""
     from app.services.runtime_state_store import runtime_state_store
 
     tenant("campus_a")
@@ -133,9 +129,7 @@ async def test_a_platform_reader_sees_every_campus(fake_redis, tenant):
     set_tenant_context(
         TenantContext(tenant_id="", user_id="admin", role="super_admin", status="platform")
     )
-    state = await runtime_state_store.get_session_state("sess-1")
-    assert state is not None
-    assert state["institution_id"] == "campus_a"
+    assert await runtime_state_store.get_session_state("sess-1") is None
 
 
 @pytest.mark.asyncio

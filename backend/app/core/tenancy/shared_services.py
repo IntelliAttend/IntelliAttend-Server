@@ -20,10 +20,10 @@ async def get_authorized_consumer_ids(
     session: AsyncSession, provider_institution_id: str, service_domain: str
 ) -> list[str]:
     """[provider] + active consumers in the SAME organization as the provider."""
+    from sqlalchemy.exc import SQLAlchemyError
+
     from app.models.institution import Institution
     from app.models.org_shared_service import OrgSharedService
-
-    from sqlalchemy.exc import SQLAlchemyError
 
     try:
         provider = await session.get(Institution, provider_institution_id)

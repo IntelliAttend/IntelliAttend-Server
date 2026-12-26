@@ -107,6 +107,7 @@ class Settings(BaseSettings):
     # Hostname resolution itself is generic (host.py), so changing the base
     # domain never breaks existing registered domains.
     TENANT_BASE_DOMAIN: str = "intelliattend.app"
+    DEFAULT_INSTITUTION_TIMEZONE: str = "Asia/Kolkata"
 
     # Production must set this to true. Super-admin access is god-mode; a
     # second factor is required before the platform console is available.

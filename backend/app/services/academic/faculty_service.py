@@ -398,7 +398,8 @@ class FacultyService:
             manifest_payload["updated_at"] = datetime.now(UTC).isoformat()
 
             old_hash = None
-            from app.core.redis import redis_client as _rc, tenant_key as _tenant_key
+            from app.core.redis import redis_client as _rc
+            from app.core.redis import tenant_key as _tenant_key
 
             if _rc:
                 try:

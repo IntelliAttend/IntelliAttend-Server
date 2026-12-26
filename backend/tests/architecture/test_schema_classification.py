@@ -28,6 +28,13 @@ PLATFORM_MANAGED_TABLES = {
     "keystore_keys",
     "otp_verifications",
     "platform_admins",
+    "organization_domains",
+    "organization_members",
+    "organizations",
+    "org_cost_allocations",
+    "org_settlement_transfers",
+    "org_shared_services",
+    "fee_receipt_allocations",
     "token_blacklist",
     "used_nonces",
 }
@@ -73,6 +80,7 @@ async def test_every_table_is_tenant_scoped_or_explicitly_global():
         for name in ALLOWLISTS:
             assert name in table_names, f"allowlisted table does not exist: {name}"
 
+        unclassified = []
         for row in rows:
             scoped = bool(row["rls"] and row["forced"])
             if row["has_institution_id"]:
@@ -80,9 +88,8 @@ async def test_every_table_is_tenant_scoped_or_explicitly_global():
                 assert row["name"] not in ALLOWLISTS, (
                     f"tenant-owned table cannot be global: {row['name']}"
                 )
-            else:
-                assert scoped or row["name"] in ALLOWLISTS, (
-                    f"unclassified table: {row['name']} (no RLS, not allowlisted)"
-                )
+            elif not scoped and row["name"] not in ALLOWLISTS:
+                unclassified.append(row["name"])
+        assert not unclassified, f"unclassified tables: {sorted(unclassified)}"
     finally:
         await conn.close()

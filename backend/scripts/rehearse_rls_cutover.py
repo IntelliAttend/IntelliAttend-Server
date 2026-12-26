@@ -73,6 +73,7 @@ RUNTIME_ROLE = "intelliattend_app"
 # The tables the probe reads and writes.
 PROBE_TABLE = "departments"
 PROBE_INSTITUTIONS = ("rls_rehearse_a", "rls_rehearse_b")
+PROBE_ORG_ID = "org_rls_rehearse"
 
 # Database names this script considers a development database.
 DEV_DB_MARKERS = ("dev", "test", "local", "sandbox")
@@ -510,16 +511,22 @@ def step_probe(conn) -> Step:
             conn.execute(
                 "SELECT set_config('app.current_institution_id', %s, true)", (tenant,)
             )
+            conn.execute(
+                "INSERT INTO organizations (id, name, slug, status, created_at, updated_at) "
+                "VALUES (%s, 'RLS Rehearsal', 'rls-rehearse', 'active', now(), now()) "
+                "ON CONFLICT (id) DO NOTHING",
+                (PROBE_ORG_ID,),
+            )
             # Raw SQL does not apply the ORM defaults, so every NOT NULL
             # column on institutions must be supplied explicitly.
             conn.execute(
-                "INSERT INTO institutions (id, name, code, slug, legal_name, "
+                "INSERT INTO institutions (id, organization_id, name, code, slug, legal_name, "
                 "display_name, institution_type, timezone, isolation_mode, status, "
                 "country, fiscal_year_start_month, progression_rule, created_at, updated_at) "
-                "VALUES (%s, 'RLS Rehearsal', %s, %s, 'RLS Rehearsal', 'RLS Rehearsal', "
+                "VALUES (%s, %s, 'RLS Rehearsal', %s, %s, 'RLS Rehearsal', 'RLS Rehearsal', "
                 "'college', 'UTC', 'pool', 'active', 'IN', 7, 'annual_grade', now(), now()) "
                 "ON CONFLICT (id) DO NOTHING",
-                (tenant, short, f"reh-rls-rehearse-{index}"),
+                (tenant, PROBE_ORG_ID, short, f"reh-rls-rehearse-{index}"),
             )
             conn.execute(
                 "INSERT INTO departments (id, institution_id, name, code, created_at) "
@@ -614,16 +621,22 @@ def step_platform_bypass(conn) -> Step:
             conn.execute(
                 "SELECT set_config('app.current_institution_id', %s, true)", (tenant,)
             )
+            conn.execute(
+                "INSERT INTO organizations (id, name, slug, status, created_at, updated_at) "
+                "VALUES (%s, 'RLS Rehearsal', 'rls-rehearse', 'active', now(), now()) "
+                "ON CONFLICT (id) DO NOTHING",
+                (PROBE_ORG_ID,),
+            )
             # Raw SQL does not apply the ORM defaults, so every NOT NULL
             # column on institutions must be supplied explicitly.
             conn.execute(
-                "INSERT INTO institutions (id, name, code, slug, legal_name, "
+                "INSERT INTO institutions (id, organization_id, name, code, slug, legal_name, "
                 "display_name, institution_type, timezone, isolation_mode, status, "
                 "country, fiscal_year_start_month, progression_rule, created_at, updated_at) "
-                "VALUES (%s, 'RLS Rehearsal', %s, %s, 'RLS Rehearsal', 'RLS Rehearsal', "
+                "VALUES (%s, %s, 'RLS Rehearsal', %s, %s, 'RLS Rehearsal', 'RLS Rehearsal', "
                 "'college', 'UTC', 'pool', 'active', 'IN', 7, 'annual_grade', now(), now()) "
                 "ON CONFLICT (id) DO NOTHING",
-                (tenant, short, f"reh-rls-rehearse-{index}"),
+                (tenant, PROBE_ORG_ID, short, f"reh-rls-rehearse-{index}"),
             )
             conn.execute(
                 "INSERT INTO departments (id, institution_id, name, code, created_at) "

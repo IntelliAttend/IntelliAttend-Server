@@ -10,8 +10,8 @@ from typing import Any, AsyncIterator
 from fastapi import HTTPException, Request, Security, status
 from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy import func, select, text
-from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.authorization import SESSION_COOKIE, security_scheme
 from app.core.tenancy.context import system_context

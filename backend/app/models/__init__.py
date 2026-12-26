@@ -96,6 +96,7 @@ from app.models.fee import (
     FeeStructure,
     FeeStructureLine,
 )
+from app.models.fee_settlement import FeeReceiptAllocation, OrgSettlementTransfer
 from app.models.firmware_release import FirmwareRelease
 from app.models.hostel import (
     Hostel,
@@ -201,13 +202,12 @@ from app.models.notification_master import NotificationMaster
 from app.models.notification_metric import NotificationMetric
 from app.models.notification_preference import NotificationPreference
 from app.models.office_use import StudentOfficeFlag, StudentOfficeUse
-from app.models.fee_settlement import FeeReceiptAllocation, OrgSettlementTransfer
 from app.models.org_cost_allocation import OrgCostAllocation
 from app.models.org_shared_service import OrgSharedService
+from app.models.org_structure import RoleBundle, ScopeAssignment, ScopeNode
 from app.models.organization import Organization
 from app.models.organization_domain import OrganizationDomain
 from app.models.organization_member import OrganizationMember
-from app.models.org_structure import RoleBundle, ScopeAssignment, ScopeNode
 from app.models.period_grid import Period, PeriodGrid, TimePattern
 from app.models.phone_otp import PhoneOtpChallenge
 from app.models.plan_definition import PlanDefinition
