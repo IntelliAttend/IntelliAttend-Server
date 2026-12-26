@@ -700,7 +700,7 @@ jobs:
             export COMPOSE_FILE=docker-compose.prod.yml
             OWNER_URL=$(printf '%s' "$OWNER_B64" | base64 -d)
             unset OWNER_B64
-            docker compose run -T --rm -e DATABASE_URL="$OWNER_URL" api alembic upgrade head
+            docker compose run -T --rm -e DATABASE_URL="$OWNER_URL" -e MIGRATION_PLATFORM_BYPASS=1 api alembic upgrade head
             unset OWNER_URL
             docker compose run -T --rm api python -c "from alembic.config import Config; from alembic.script import ScriptDirectory; print('alembic current:', ScriptDirectory.from_config(Config('alembic.ini')).get_current_head())"
           MIGRATE
