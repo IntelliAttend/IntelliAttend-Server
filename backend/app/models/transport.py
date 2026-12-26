@@ -20,7 +20,17 @@ itself instead of trusting unsynced devices.
 
 from datetime import UTC, date, datetime
 
-from sqlalchemy import BigInteger, Date, Double, ForeignKey, Index, Integer, String, UniqueConstraint, text
+from sqlalchemy import (
+    BigInteger,
+    Date,
+    Double,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, UTCDateTime

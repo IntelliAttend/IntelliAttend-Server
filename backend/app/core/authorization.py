@@ -767,6 +767,8 @@ def authorize(
 
         # Backfill firebase_uid if missing
         if not user.firebase_uid and uid:
+            from app.core.tenancy.context import system_context
+
             with system_context("authorize-backfill"):
                 await repo.backfill_firebase_uid(user.id, uid)
 

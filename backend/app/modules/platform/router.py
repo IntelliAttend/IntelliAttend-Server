@@ -6,6 +6,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 
 from app.core.authorization import AuthContext, authorize
+from app.core.config import settings
 from app.core.database import get_session_factory
 from app.core.time import utc_now
 from app.models.tenant_handover import TenantHandover
@@ -1395,7 +1396,7 @@ class CreateOrganizationBody(BaseModel):
 class CreateOrgInstitutionBody(BaseModel):
     name: str
     slug: str
-    timezone: str = "Asia/Kolkata"
+    timezone: str = settings.DEFAULT_INSTITUTION_TIMEZONE
     plan: str = "campus_core"
     unit_type: str = "academic"
     institution_type: str = "k12"

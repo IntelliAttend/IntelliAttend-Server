@@ -401,8 +401,8 @@ async def finance(
     ).scalars().all()
     rules = [r for r in rules if r.source_institution_id in verified_ids and r.target_institution_id in verified_ids]
 
-    alloc_in = {i: ZERO for i in verified_ids}
-    alloc_out = {i: ZERO for i in verified_ids}
+    alloc_in = dict.fromkeys(verified_ids, ZERO)
+    alloc_out = dict.fromkeys(verified_ids, ZERO)
     per_rule: list[dict[str, Any]] = []
 
     for rule in rules:
