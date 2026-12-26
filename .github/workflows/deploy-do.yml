@@ -203,6 +203,7 @@ jobs:
           DEPLOY_KEY=${{ secrets.DEPLOY_KEY }}
           SERVER_PUBLIC_URL=https://api.intelliattend.app
           CORS_ORIGINS=["https://dashboard.intelliattend.app","https://intelliattend-admin.pages.dev","https://intelliattend.balaseetharamanjaneyulu.com","https://api.balaseetharamanjaneyulu.com"]
+          CORS_ORIGIN_REGEX=^https://[a-z0-9-]+\.intelliattend\.app$
           REDIS_ENABLED=True
           REDIS_URL=redis://:${{ secrets.REDIS_PASSWORD }}@redis:6379/0
           DATABASE_URL=${{ secrets.DATABASE_URL }}
@@ -229,6 +230,25 @@ jobs:
       - name: Fix DATABASE_URL for Docker networking
         run: |
           ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} "sed -i 's|@localhost:|@host.docker.internal:|g' /opt/intelliattend/backend/.env && echo 'DATABASE_URL fixed: localhost -> host.docker.internal'"
+
+      - name: Enforce non-superuser runtime DB role
+        run: |
+          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} 'python3 - <<"PY"
+          import re
+          from urllib.parse import urlparse, urlunparse
+
+          env_path = "/opt/intelliattend/backend/.env"
+          role_path = "/opt/intelliattend/backend/.env.app-role"
+          pw = open(role_path).read().strip().split("=", 1)[1]
+          s = open(env_path).read()
+          m = re.search(r"^DATABASE_URL=(.*)$", s, re.M)
+          if not m:
+              raise SystemExit("DATABASE_URL missing from production .env")
+          u = urlparse(m.group(1))
+          new_url = urlunparse(u._replace(netloc=f"intelliattend_app:{pw}@{u.hostname}:{u.port}"))
+          open(env_path, "w").write(s[:m.start(1)] + new_url + s[m.end(1):])
+          print("Runtime DATABASE_URL enforced as intelliattend_app (password redacted)")
+          PY'
 
       - name: Build new image
         run: |

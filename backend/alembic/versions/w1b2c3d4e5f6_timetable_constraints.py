@@ -40,6 +40,27 @@ def upgrade() -> None:
                 JOIN pg_attribute att ON att.attrelid = con.conrelid AND att.attnum = x.attnum
               ) = ARRAY['institution_id','section_id','day_of_week','start_time']::name[]
           ) THEN
+            -- Prod lineage carries exact duplicate slot keys with
+            -- faculty_period_alerts FKs attached: repoint to the earliest
+            -- ctid survivor before enforcing uniqueness.
+            CREATE TEMP TABLE _slot_dedupe AS
+            WITH ranked AS (
+              SELECT id,
+                     FIRST_VALUE(id) OVER (
+                       PARTITION BY institution_id, section_id, day_of_week, start_time
+                       ORDER BY ctid
+                     ) AS keep_id
+              FROM public.timetable_slots
+            )
+            SELECT id AS drop_id, keep_id FROM ranked WHERE id <> keep_id;
+            UPDATE public.faculty_period_alerts f
+               SET timetable_slot_id = d.keep_id
+              FROM _slot_dedupe d
+             WHERE f.timetable_slot_id = d.drop_id;
+            DELETE FROM public.timetable_slots s
+             USING _slot_dedupe d
+             WHERE s.id = d.drop_id;
+            DROP TABLE _slot_dedupe;
             ALTER TABLE timetable_slots ADD CONSTRAINT uq_timetable_section_day_start
               UNIQUE (institution_id, section_id, day_of_week, start_time);
           END IF;
