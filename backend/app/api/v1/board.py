@@ -140,6 +140,7 @@ class TelemetryRequest(BaseModel):
     storage_free_gb: float | None = None
     ram_free_gb: float | None = None
     network_latency_ms: int | None = None
+    security_posture: dict[str, Any] | None = None
 
 
 class TerminateSessionRequest(BaseModel):
@@ -558,6 +559,7 @@ async def board_telemetry(
             storage_free_gb=body.storage_free_gb,
             ram_free_gb=body.ram_free_gb,
             network_latency_ms=body.network_latency_ms,
+            security_posture=body.security_posture,
         )
     )
 
@@ -574,6 +576,7 @@ async def _log_telemetry_to_db(
     storage_free_gb: float | None = None,
     ram_free_gb: float | None = None,
     network_latency_ms: int | None = None,
+    security_posture: dict[str, Any] | None = None,
 ) -> None:
     """Fire-and-forget: persist telemetry data to BoardProfile."""
     from datetime import timezone
@@ -601,6 +604,12 @@ async def _log_telemetry_to_db(
                     bp.ram_free_gb = ram_free_gb
                 if network_latency_ms is not None:
                     bp.network_latency_ms = network_latency_ms
+                if security_posture is not None:
+                    from app.core.time import utc_now
+
+                    bp.security_posture = security_posture
+                    bp.security_risk_level = security_posture.get("risk_level")
+                    bp.security_checked_at = utc_now()
             await session.commit()
     except Exception as e:
         logger.warning("Telemetry DB: board=%s error=%s", board_id, str(e)[:150])
