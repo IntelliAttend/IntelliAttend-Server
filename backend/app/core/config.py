@@ -121,6 +121,16 @@ class Settings(BaseSettings):
     # Static CORS_ORIGINS remains authoritative; this never permits "*".
     CORS_ORIGIN_REGEX: str | None = None
 
+    # Shared API gateway hosts (cloudflared ingress, no Workers): on these
+    # hosts, X-Forwarded-Host or a DB-validated Origin identifies the tenant.
+    SHARED_API_GATEWAY_HOSTS: list[str] = [
+        "api.intelliattend.app",
+        "api-stage.intelliattend.app",
+        "api-staging.intelliattend.app",
+        "localhost",
+        "127.0.0.1",
+    ]
+
     # OTP & Registration
     OTP_LENGTH: int = 6
     OTP_EXPIRY_SECONDS: int = 300
@@ -292,6 +302,7 @@ class Settings(BaseSettings):
 
     # Error Tracking (GlitchTip / Sentry-compatible)
     GLITCHTIP_DSN: str | None = None
+    SENTRY_DSN: str | None = None
 
     # Distributed Tracing (OTLP-compatible backend e.g. Jaeger, SigNoz)
     OTLP_ENDPOINT: str | None = None

@@ -1,11 +1,11 @@
 """
 ActiveSessions Service — Redis source of truth for session metadata.
 
-Redis keys owned by this service:
-  - active_sessions:ids    SET of active session IDs for fast enumeration
-  - present_count:{id}     Atomic INCR counter (legacy v1 path)
+Redis keys owned by this service (tenant-scoped via tenant_key):
+  - t:{institution_id}:active_sessions:ids  SET of active session IDs
+  - t:{institution_id}:session_secret:{id} Session secret cache
 
-The canonical session data key is session:{id}.
+The canonical session data key is session:{id} (globally unique ID).
 """
 
 import json
@@ -17,6 +17,15 @@ from fastapi import HTTPException, status
 logger = logging.getLogger(__name__)
 
 from app.core import redis as redis_core
+from app.core.tenancy.context import get_tenant_context
+
+
+def _tenant_key(*parts: str) -> str | None:
+    ctx = get_tenant_context()
+    if ctx is None or not ctx.tenant_id:
+        logger.warning("No tenant context — refusing to use unscoped active-session Redis key")
+        return None
+    return redis_core.tenant_key(*parts)
 
 
 class ActiveSessionsService:
@@ -45,8 +54,8 @@ class ActiveSessionsService:
             from app.core.redis import get_redis
 
             redis = await get_redis()
-            if redis:
-                cache_key = f"session_secret:{session_id}"
+            cache_key = _tenant_key("session_secret", session_id)
+            if redis and cache_key:
                 cache_data = {
                     "secret": full_secret,
                     "room_id": existing.get("room_id", "UNKNOWN"),
@@ -61,14 +70,11 @@ class ActiveSessionsService:
         except Exception as e:
             logger.warning("Failed to cache session_secret in Redis: %s", e)
 
-        if redis_core.redis_client:
+        set_key = _tenant_key(ActiveSessionsService.ACTIVE_SESSIONS_SET)
+        if redis_core.redis_client and set_key:
             try:
-                await redis_core.redis_client.sadd(  # type: ignore
-                    ActiveSessionsService.ACTIVE_SESSIONS_SET, session_id
-                )
-                await redis_core.redis_client.expire(
-                    ActiveSessionsService.ACTIVE_SESSIONS_SET, 14400
-                )
+                await redis_core.redis_client.sadd(set_key, session_id)  # type: ignore
+                await redis_core.redis_client.expire(set_key, 14400)
                 logger.debug("Session %s added to active sessions SET with 4h TTL", session_id)
             except Exception as e:
                 logger.warning("Failed to add session %s to Redis SET: %s", session_id, e)
@@ -77,12 +83,11 @@ class ActiveSessionsService:
 
     @staticmethod
     async def get_all_active_sessions() -> list[str]:
-        """Fetch all active session IDs from Redis SET (empty if Redis unavailable)."""
-        if redis_core.redis_client:
+        """Fetch active session IDs for the current tenant (fail closed with no context)."""
+        set_key = _tenant_key(ActiveSessionsService.ACTIVE_SESSIONS_SET)
+        if redis_core.redis_client and set_key:
             try:
-                members = await redis_core.redis_client.smembers(  # type: ignore
-                    ActiveSessionsService.ACTIVE_SESSIONS_SET
-                )
+                members = await redis_core.redis_client.smembers(set_key)  # type: ignore
                 if members:
                     return list(members)
             except Exception as e:
@@ -138,17 +143,6 @@ class ActiveSessionsService:
                     "session:events",
                     json.dumps({"event": "ended", "session_id": session_id}),
                 )
-                await redis_core.redis_client.publish(
-                    "student:events",
-                    json.dumps(
-                        {
-                            "event": "session_ended",
-                            "session_id": session_id,
-                            "status": completion_status,
-                            "timestamp": datetime.now(UTC).isoformat(),
-                        }
-                    ),
-                )
             except Exception as e:
                 logger.warning("Failed to publish session_ended for %s: %s", session_id, e)
             try:
@@ -163,7 +157,9 @@ class ActiveSessionsService:
                 pipe = redis_core.redis_client.pipeline()
                 if keys_to_delete:
                     pipe.delete(*keys_to_delete)
-                pipe.srem(ActiveSessionsService.ACTIVE_SESSIONS_SET, session_id)
+                set_key = _tenant_key(ActiveSessionsService.ACTIVE_SESSIONS_SET)
+                if set_key:
+                    pipe.srem(set_key, session_id)
                 await pipe.execute()
 
                 logger.info(

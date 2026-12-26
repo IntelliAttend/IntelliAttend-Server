@@ -49,7 +49,7 @@ async def trigger_board_update(
     next heartbeat and begin downloading + installing the update.
     """
     from app.core.redis import redis_client
-    from app.services.board.board_config_service import BoardConfigService
+    from app.services.board.board_config_service import BoardConfigService, board_config_key
     from app.services.board.board_update_service import BoardUpdateService
 
     manifest = await BoardUpdateService.get_latest_manifest()
@@ -69,8 +69,8 @@ async def trigger_board_update(
         update=board_override,
     )
 
-    cache_key = f"board:config:{board_id}"
-    if redis_client:
+    cache_key = board_config_key(board_id)
+    if cache_key and redis_client:
         try:
             await redis_client.delete(cache_key)
         except Exception as e:
@@ -124,7 +124,7 @@ async def push_update_all(
     update_available via WebSocket for instant delivery.
     """
     from app.core.redis import redis_client
-    from app.services.board.board_config_service import BoardConfigService
+    from app.services.board.board_config_service import BoardConfigService, board_config_key
     from app.services.board.board_update_service import BoardUpdateService
     from app.services.system.websocket_manager import manager
 
@@ -155,8 +155,8 @@ async def push_update_all(
                 update=board_override,
             )
 
-            cache_key = f"board:config:{bid}"
-            if redis_client:
+            cache_key = board_config_key(bid)
+            if cache_key and redis_client:
                 try:
                     await redis_client.delete(cache_key)
                 except Exception as e:

@@ -165,27 +165,28 @@ async def invalidate_user(user_id: str) -> None:
 
 
 async def invalidate_all_hydration() -> None:
-    """Broadcast invalidation of ALL hydration caches.
+    """Invalidate all hydration caches for the current tenant only.
 
     Used for global changes like slot definition time updates that affect
     every user's timetable. Devices will pick up fresh data on next poll.
     """
-    from app.core.redis import redis_client as rc
+    from app.core.redis import redis_client as rc, tenant_key
 
     if not rc:
         logger.warning("Redis not available — skipping global cache invalidation")
         return
 
     try:
+        pattern = tenant_key("hydrate", "*")
         cursor = 0
         deleted = 0
         while True:
-            cursor, keys = await rc.scan(cursor=cursor, match="hydrate:*", count=100)
+            cursor, keys = await rc.scan(cursor=cursor, match=pattern, count=100)
             if keys:
                 await rc.delete(*keys)
                 deleted += len(keys)
             if cursor == 0:
                 break
-        logger.info("Global cache invalidation: deleted %d hydrate:* keys", deleted)
+        logger.info("Tenant cache invalidation: deleted %d hydrate:* keys", deleted)
     except Exception as e:
-        logger.error("Global cache invalidation failed: %s", e)
+        logger.error("Tenant cache invalidation failed: %s", e)

@@ -151,6 +151,8 @@ jobs:
             export COMPOSE_PROJECT_NAME=intelliattend-staging
             export STAGING_API_PORT=8001
             export STAGING_DB_PORT=5433
+            export GIT_SHA=${{ github.sha }}
+            export BUILD_TIME=$(date -u +%FT%TZ)
             # Build the new image but do NOT start it yet: Alembic must run
             # before the new backend serves traffic, otherwise code expecting
             # the new schema can hit the old one during the migration window.

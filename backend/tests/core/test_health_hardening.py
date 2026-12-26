@@ -8,7 +8,7 @@ async def test_public_health_has_no_reconnaissance_data():
     from app.api.v1.health import health_check
 
     body = await health_check()
-    assert set(body) == {"status", "service", "version", "timestamp"}
+    assert set(body) == {"status", "service", "version", "git_sha", "build_time", "timestamp"}
     assert "env" not in body and "system" not in body and "dependencies" not in body
 
 

@@ -23,6 +23,9 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
+      args:
+        GIT_SHA: ${GIT_SHA:-unknown}
+        BUILD_TIME: ${BUILD_TIME:-unknown}
     image: intelliattend-api:prod
     container_name: intelliattend-api-prod
     restart: always

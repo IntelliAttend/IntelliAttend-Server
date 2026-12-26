@@ -9,6 +9,7 @@ set -euo pipefail
 #   ./scripts/pg_backup.sh                          # uses DATABASE_URL from .env
 #   DATABASE_URL="postgresql://u:p@host:5432/db" ./scripts/pg_backup.sh
 #   UPLOAD_TO_R2=true ./scripts/pg_backup.sh        # also upload to R2
+#   BACKUP_WEBHOOK_URL=https://... ./scripts/pg_backup.sh  # status pings
 #
 # Schedule (crontab on host):
 #   0 2 * * * /opt/intelliattend/backend/scripts/pg_backup.sh >> /var/log/pg_backup.log 2>&1
@@ -24,6 +25,7 @@ ENV_FILE="${BACKEND_DIR}/.env"
 TIMESTAMP=$(date +%Y%m%d_%H%M%S)
 RETENTION_DAYS="${RETENTION_DAYS:-7}"
 UPLOAD_TO_R2="${UPLOAD_TO_R2:-false}"
+BACKUP_WEBHOOK_URL="${BACKUP_WEBHOOK_URL:-}"
 LOG_FILE="${BACKUP_DIR}/backup_${TIMESTAMP}.log"
 
 mkdir -p "$BACKUP_DIR"
@@ -33,12 +35,31 @@ log() {
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*" | tee -a "$LOG_FILE"
 }
 
+# Optional non-sensitive status ping (strict no-op when unset).
+send_webhook() {
+    local status="$1" detail="$2"
+    [[ -z "$BACKUP_WEBHOOK_URL" ]] && return 0
+    local payload
+    payload=$(printf '{"service":"pg_backup","host":"%s","status":"%s","detail":"%s","file":"%s","size_bytes":"%s"}' \
+        "$(hostname)" "$status" "$detail" "${DUMP_FILE:-}" "${FILE_SIZE:-0}")
+    curl -fsS -X POST -H 'Content-Type: application/json' -d "$payload" "$BACKUP_WEBHOOK_URL" \
+        >/dev/null 2>> "$LOG_FILE" || log "WARNING: backup webhook ping failed"
+    return 0
+}
+
+fail() {
+    log "ERROR: $1"
+    send_webhook "failed" "$1"
+    exit 1
+}
+
+trap 'fail "unexpected_error"' ERR
+
 log "Starting PostgreSQL backup..."
 
 # Check if pg_dump is available
 if ! command -v pg_dump &> /dev/null; then
-    log "ERROR: pg_dump not found. Install postgresql-client or run inside a container with pg_dump."
-    exit 1
+    fail "pg_dump_not_found"
 fi
 
 # Resolve DATABASE_URL
@@ -47,8 +68,7 @@ if [[ -z "${DATABASE_URL:-}" && -f "$ENV_FILE" ]]; then
 fi
 
 if [[ -z "${DATABASE_URL:-}" ]]; then
-    log "ERROR: DATABASE_URL not set and not found in $ENV_FILE"
-    exit 1
+    fail "database_url_missing"
 fi
 
 # Convert asyncpg URL to pg_dump-compatible URL
@@ -63,22 +83,19 @@ log "Backup file: $DUMP_FILE"
 if pg_dump --clean --if-exists --no-owner --no-privileges "$PG_URL" | gzip > "$DUMP_FILE"; then
     log "pg_dump completed successfully"
 else
-    log "ERROR: pg_dump failed"
     rm -f "$DUMP_FILE"
-    exit 1
+    fail "pg_dump_failed"
 fi
 
 # Verify backup file exists and is not empty
 if [[ ! -f "$DUMP_FILE" ]]; then
-    log "ERROR: Backup file was not created"
-    exit 1
+    fail "backup_file_missing"
 fi
 
 FILE_SIZE=$(stat -f%z "$DUMP_FILE" 2>/dev/null || stat -c%s "$DUMP_FILE" 2>/dev/null || echo "0")
 if [[ "$FILE_SIZE" -eq 0 ]]; then
-    log "ERROR: Backup file is empty"
     rm -f "$DUMP_FILE"
-    exit 1
+    fail "backup_file_empty"
 fi
 
 # Verify gzip integrity
@@ -86,9 +103,8 @@ if gzip -t "$DUMP_FILE" 2>/dev/null; then
     SIZE=$(du -h "$DUMP_FILE" | cut -f1)
     log "Backup verified: $DUMP_FILE ($SIZE)"
 else
-    log "ERROR: Backup file is corrupted"
     rm -f "$DUMP_FILE"
-    exit 1
+    fail "backup_corrupted"
 fi
 
 # Upload to R2 if enabled
@@ -129,4 +145,5 @@ log "Cleaned up $DELETED backup(s) older than ${RETENTION_DAYS} days"
 find "$BACKUP_DIR" -name 'backup_*.log' -type f -mtime +30 -delete 2>/dev/null || true
 
 log "Backup completed successfully"
+send_webhook "ok" "backup_verified"
 echo "Done"

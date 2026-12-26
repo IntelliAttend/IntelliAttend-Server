@@ -113,6 +113,9 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
+      args:
+        GIT_SHA: ${GIT_SHA:-unknown}
+        BUILD_TIME: ${BUILD_TIME:-unknown}
     image: intelliattend-api:staging
     container_name: intelliattend-api-staging
     # Staging-only override: 2 workers under the staging droplet's 2 GB RAM

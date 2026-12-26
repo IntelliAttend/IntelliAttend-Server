@@ -2,6 +2,11 @@
 
 FROM python:3.11-slim
 
+# Deploy traceability — overridden by CI build args, "unknown" for local builds
+ARG GIT_SHA=unknown
+ARG BUILD_TIME=unknown
+ENV GIT_SHA=$GIT_SHA BUILD_TIME=$BUILD_TIME
+
 # Set working directory
 WORKDIR /app
 

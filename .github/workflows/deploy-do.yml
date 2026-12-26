@@ -236,6 +236,8 @@ jobs:
             cd /opt/intelliattend
             export COMPOSE_PROJECT_NAME=intelliattend-prod
             export COMPOSE_FILE=docker-compose.prod.yml
+            export GIT_SHA=${{ github.sha }}
+            export BUILD_TIME=$(date -u +%FT%TZ)
 
             docker compose build
             echo "Image built: intelliattend-api:prod"

@@ -29,7 +29,7 @@ def test_migration_is_the_single_head_after_0097() -> None:
     # Our four forward-only hardening revisions sit on top of 0102.
     # Integration: our 3 org migrations (qa0117..qa0119) sit on top of
     # origin/school-dev's qa0116_voucher_capture_codes head.
-    assert script.get_current_head() == "qa0119_org_shared_services"
+    assert script.get_current_head() == "qa0121_board_security_event_location"
     revision = script.get_revision("0098_exam_paper_candidates")
     assert revision is not None
     assert revision.down_revision == "0097_exam_section_metadata"

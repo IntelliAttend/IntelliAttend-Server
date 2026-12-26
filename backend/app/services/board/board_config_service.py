@@ -21,6 +21,41 @@ logger = logging.getLogger(__name__)
 CACHE_TTL = 300
 
 
+def board_config_key(board_id: str, institution_id: str | None = None) -> str | None:
+    """Return the tenant-scoped board config cache key, or None if tenant is unknown."""
+    from app.core.tenancy.context import get_tenant_context
+
+    ctx = get_tenant_context()
+    tenant_id = institution_id or (ctx.tenant_id if ctx else None)
+    if not tenant_id or tenant_id == "*":
+        return None
+    return f"t:{tenant_id}:board:config:{board_id}"
+
+
+async def flush_board_config_cache(institution_id: str | None = None) -> None:
+    """Flush board config cache entries for one tenant only (never globally)."""
+    from app.core.tenancy.context import get_tenant_context
+
+    ctx = get_tenant_context()
+    tenant_id = institution_id or (ctx.tenant_id if ctx else None)
+    if not tenant_id or tenant_id == "*" or not redis_core.redis_client:
+        logger.warning("No tenant context — skipping board config cache flush")
+        return
+    pattern = f"t:{tenant_id}:board:config:*"
+    try:
+        cursor = 0
+        while True:
+            cursor, keys = await redis_core.redis_client.scan(
+                cursor=cursor, match=pattern, count=100
+            )
+            if keys:
+                await redis_core.redis_client.delete(*keys)
+            if cursor == 0:
+                break
+    except Exception as e:
+        logger.warning("Failed to flush tenant board config caches: %s", e)
+
+
 def _env_default_flags() -> dict[str, Any]:
     """Read feature flag defaults from environment variables.
     Called fresh every time — no restart needed for env var changes.
@@ -76,8 +111,8 @@ class BoardConfigService:
         board_id: str,
         institution_id: str | None = None,
     ) -> dict[str, Any]:
-        cache_key = f"board:config:{board_id}"
-        if redis_core.redis_client:
+        cache_key = board_config_key(board_id, institution_id)
+        if cache_key and redis_core.redis_client:
             try:
                 cached = await redis_core.redis_client.get(cache_key)
                 if cached:
@@ -87,7 +122,7 @@ class BoardConfigService:
 
         config = await BoardConfigService._build_config(board_id, institution_id)
 
-        if redis_core.redis_client and config:
+        if cache_key and redis_core.redis_client and config:
             try:
                 await redis_core.redis_client.setex(cache_key, CACHE_TTL, json.dumps(config))
             except Exception as e:
@@ -210,20 +245,15 @@ class BoardConfigService:
             await session.commit()
             await session.refresh(config)
 
-        cache_key = f"board:config:{board_id}" if board_id else None
+        cache_key = board_config_key(board_id, institution_id) if board_id else None
         if cache_key and redis_core.redis_client:
             try:
                 await redis_core.redis_client.delete(cache_key)
             except Exception as e:
                 logger.warning("Failed to invalidate board config cache for %s: %s", board_id, e)
 
-        if board_id is None and redis_core.redis_client:
-            try:
-                keys = await redis_core.redis_client.keys("board:config:*")
-                if keys:
-                    await redis_core.redis_client.delete(*keys)
-            except Exception as e:
-                logger.warning("Failed to flush all board config caches: %s", e)
+        if board_id is None:
+            await flush_board_config_cache(institution_id)
 
         return config
 
@@ -254,15 +284,10 @@ class BoardConfigService:
             await session.commit()
             await session.refresh(config)
 
-        if board_id is None and redis_core.redis_client:
-            try:
-                keys = await redis_core.redis_client.keys("board:config:*")
-                if keys:
-                    await redis_core.redis_client.delete(*keys)
-            except Exception as e:
-                logger.warning("Failed to flush all board config caches: %s", e)
+        if board_id is None:
+            await flush_board_config_cache(institution_id)
         else:
-            cache_key = f"board:config:{board_id}" if board_id else None
+            cache_key = board_config_key(board_id, institution_id)
             if cache_key and redis_core.redis_client:
                 try:
                     await redis_core.redis_client.delete(cache_key)

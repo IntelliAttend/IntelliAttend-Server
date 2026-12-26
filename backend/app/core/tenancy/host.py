@@ -211,10 +211,30 @@ async def resolve_host(
 
 
 async def resolve_host_from_request(request) -> HostResolution:
-    """Resolve org/institution from the request's Host/X-Forwarded-Host header."""
-    host = request.headers.get("host") or request.headers.get("x-forwarded-host")
+    """Resolve org/institution from the request's Host/X-Forwarded-Host/Origin headers.
+
+    On a shared cloudflared API gateway host, prefer a non-gateway
+    X-Forwarded-Host, then fall back to the Origin hostname. Both candidates
+    go through resolve_host(), which only accepts DB-registered domains or an
+    allowed-base-domain slug — spoofed origins resolve to HostResolution().
+    """
+    from app.core.config import settings
+
+    host = _normalise(request.headers.get("host"))
+    forwarded = _normalise(request.headers.get("x-forwarded-host"))
+    gateway_hosts = {h.strip().lower() for h in settings.SHARED_API_GATEWAY_HOSTS}
+
+    if host in gateway_hosts:
+        candidate = forwarded if forwarded and forwarded not in gateway_hosts else None
+        if not candidate:
+            candidate = _normalise(request.headers.get("origin"))
+        if not candidate:
+            return HostResolution()
+    else:
+        candidate = host or forwarded
+
     try:
-        return await resolve_host(host)
+        return await resolve_host(candidate)
     except Exception as exc:
         # Legacy/test databases may not have the org domain tables yet.
         logger.debug("Host resolution skipped (%s)", exc)

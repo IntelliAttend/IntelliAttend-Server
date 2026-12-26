@@ -122,7 +122,7 @@ def test_migration_is_single_head_and_defensive():
     from alembic.script import ScriptDirectory
 
     script = ScriptDirectory.from_config(Config(str(BACKEND / "alembic.ini")))
-    assert script.get_current_head() == "qa0119_org_shared_services"
+    assert script.get_current_head() == "qa0121_board_security_event_location"
     mod, source = _load_migration()
     assert mod.down_revision == "qa0116_voucher_capture_codes"
     for name in (

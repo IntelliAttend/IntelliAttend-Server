@@ -250,6 +250,8 @@ async def list_institutions(session: Any, q: str = "", status: str = "") -> list
                 "name": inst.name,
                 "timezone": inst.timezone,
                 "status": inst.status,
+                "organization_id": str(inst.organization_id) if inst.organization_id else None,
+                "unit_type": getattr(inst, "unit_type", None) or "academic",
                 "plan_code": plan,
                 "module_count": mod_count,
                 "user_count": user_count,

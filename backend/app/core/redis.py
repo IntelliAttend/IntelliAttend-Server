@@ -34,10 +34,10 @@ async def init_redis() -> redis.Redis | None:
         )
         # Test connection
         await redis_client.ping()
-        logger.info("✅ Redis connected successfully at %s", settings.REDIS_URL)
+        logger.info("✅ Redis connected successfully at %s:%s/%s", redis_client.connection_pool.connection_kwargs.get("host"), redis_client.connection_pool.connection_kwargs.get("port"), redis_client.connection_pool.connection_kwargs.get("db"))
         return redis_client
     except Exception as e:
-        logger.error("❌ Failed to connect to Redis: %s", e)
+        logger.error("❌ Failed to connect to Redis: %s", type(e).__name__)
         redis_client = None
         return None
 

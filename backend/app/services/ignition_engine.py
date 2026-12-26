@@ -421,25 +421,6 @@ class IgnitionEngine:
             faculty_id, subject_id, section_id
         )
 
-        # Publish session_activated
-        try:
-            if r:
-                await r.publish(
-                    "student:events",
-                    json.dumps(
-                        {
-                            "event": "session_activated",
-                            "session_id": session_id,
-                            "section_id": section_id,
-                            "status": SessionStatus.ACTIVE,
-                            "subject_id": subject_id,
-                            "timestamp": datetime.now(UTC).isoformat(),
-                        }
-                    ),
-                )
-        except Exception as pub_err:
-            logger.warning("OtpService: Redis publish failed: %s", pub_err)
-
         # Background post-activation tasks
         asyncio.create_task(
             self._background_post_activation(

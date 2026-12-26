@@ -382,7 +382,7 @@ def test_phase2_migration_head_and_no_rls_changes():
     from alembic.script import ScriptDirectory
 
     script = ScriptDirectory.from_config(Config(str(Path(__file__).resolve().parents[2] / "alembic.ini")))
-    assert script.get_current_head() == "qa0119_org_shared_services"
+    assert script.get_current_head() == "qa0121_board_security_event_location"
     path = Path(__file__).resolve().parents[2] / "alembic" / "versions" / "qa0118_org_cost_allocations.py"
     spec = importlib.util.spec_from_file_location("qa0118_org_cost_allocations", path)
     mod = importlib.util.module_from_spec(spec)

@@ -16,7 +16,6 @@ from typing import Any
 
 from sqlalchemy import select
 
-from app.core import redis as redis_core
 from app.core.database import get_session_factory
 from app.core.tenancy.repository import scope_select
 from app.models.board_config import BoardConfig
@@ -141,14 +140,9 @@ class BoardUpdateService:
             audit_event_ids=audit_event_ids,
         )
 
-        if redis_core.redis_client:
-            try:
-                keys = await redis_core.redis_client.keys("board:config:*")
-                if keys:
-                    await redis_core.redis_client.delete(*keys)
-                    logger.info("Busted %d board config cache entries", len(keys))
-            except Exception as e:
-                logger.warning("Failed to bust Redis cache: %s", e)
+        from app.services.board.board_config_service import flush_board_config_cache
+
+        await flush_board_config_cache()
 
         with open(LATEST_JSON, "w") as f:
             json.dump(manifest, f, indent=2)

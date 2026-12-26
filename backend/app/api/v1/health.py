@@ -25,6 +25,8 @@ async def health_check():
         "status": "ok",
         "service": "IntelliAttend Backend",
         "version": settings.VERSION,
+        "git_sha": os.getenv("GIT_SHA", "unknown"),
+        "build_time": os.getenv("BUILD_TIME", "unknown"),
         "timestamp": datetime.now(UTC).isoformat(),
     }
 

@@ -1,5 +1,3 @@
-from app.core.redis import tenant_key
-
 """
 Document Cache — Redis-backed cache for frequently-read, rarely-changing documents.
 Eliminates database round-trips on every schedule, cohort,
@@ -17,6 +15,7 @@ import logging
 from typing import Any
 
 from app.core.json_serializer import safe_json_dumps
+from app.core.redis import tenant_key
 
 logger = logging.getLogger(__name__)
 
@@ -51,21 +50,3 @@ async def invalidate_doc_cache(collection: str, doc_id: str) -> None:
             await redis_client.delete(cache_key)
     except Exception as e:
         logger.debug("Failed to invalidate cache for %s/%s: %s", collection, doc_id, e)
-
-
-async def invalidate_collection_cache(collection: str) -> None:
-    from app.core import redis as redis_core
-
-    try:
-        redis_client = redis_core.redis_client
-        if redis_client:
-            pattern = f"doc:{collection}:*"
-            cursor = 0
-            while True:
-                cursor, keys = await redis_client.scan(cursor, match=pattern, count=100)
-                if keys:
-                    await redis_client.delete(*keys)
-                if cursor == 0:
-                    break
-    except Exception as e:
-        logger.debug("Failed to invalidate collection cache for %s: %s", collection, e)

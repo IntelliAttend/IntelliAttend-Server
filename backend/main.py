@@ -638,6 +638,7 @@ app.add_middleware(
         "X-Institution-ID",
     ],
     allow_origin_regex=settings.CORS_ORIGIN_REGEX or None,
+    max_age=86400,
 )
 
 # Phase 4.3: Payload Compression (Bypass bandwidth bottleneck) — skip /metrics/ for Prometheus scraping
@@ -773,7 +774,12 @@ async def health_check_v1():
     Lightweight health check for GCP Cloud Scheduler Heartbeat.
     Prevents Cloud Run from spinning down to zero instances.
     """
-    return {"status": "ok", "timestamp": datetime.now(UTC).isoformat()}
+    return {
+        "status": "ok",
+        "git_sha": os.getenv("GIT_SHA", "unknown"),
+        "build_time": os.getenv("BUILD_TIME", "unknown"),
+        "timestamp": datetime.now(UTC).isoformat(),
+    }
 
 
 @app.get("/api/v1/health/db", tags=["Health"])
