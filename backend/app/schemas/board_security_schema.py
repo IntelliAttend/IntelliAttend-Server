@@ -59,6 +59,9 @@ class BoardSecurityEventResponse(BaseModel):
     event_type: str
     risk_level: str
     evidence: dict[str, Any] = Field(default_factory=dict)
+    source: str = "host"
+    location: str | None = None
+    usb_drive_label: str | None = None
     detected_at: datetime
     received_at: datetime
     resolved_at: datetime | None = None

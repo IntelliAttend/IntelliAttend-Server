@@ -23,6 +23,7 @@ from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.core.time import utc_now
 from app.models.board_profile import BoardProfile
 from app.models.board_security_event import BoardSecurityEvent
+from app.models.department import Room
 from app.schemas.board_security_schema import (
     BoardSecurityEventResponse,
     SecurityEventsRequest,
@@ -45,6 +46,20 @@ def _require_board(ctx: AuthContext) -> None:
                 "message": "Only a SmartBoard account may report host security posture.",
             },
         )
+
+
+def format_event_location(room: Any | None, evidence: dict[str, Any]) -> str | None:
+    """Server-owned location label; never trusts client-supplied campus/room."""
+    parts: list[str] = []
+    if room is not None:
+        campus_bits = [str(v) for v in (room.building, room.floor, room.room_number) if v]
+        if campus_bits:
+            parts.append(" / ".join(campus_bits))
+    mount = evidence.get("mount_path")
+    relative = evidence.get("relative_path")
+    if mount or relative:
+        parts.append(f"{mount or ''}{relative or ''}")
+    return " · ".join(parts) if parts else None
 
 
 def _event_timestamp(ms: int | None, received: datetime) -> datetime:
@@ -80,6 +95,11 @@ async def ingest_board_security_events(
         if bp is None:
             raise HTTPException(status_code=404, detail="Board profile not found")
 
+        room = None
+        if getattr(bp, "room_id", None):
+            room_stmt = scope_select(select(Room), Room).where(Room.id == bp.room_id)
+            room = guard_fetch_or_none((await session.execute(room_stmt)).scalar_one_or_none())
+
         existing = set(
             (await session.execute(
                 scope_select(select(BoardSecurityEvent.event_id), BoardSecurityEvent).where(
@@ -88,6 +108,8 @@ async def ingest_board_security_events(
             )).scalars().all()
         )
         for item in body.events:
+            source = "usb" if item.evidence.get("source") == "usb" else "host"
+            location = format_event_location(room, item.evidence)
             if item.event_id not in existing:
                 session.add(
                     BoardSecurityEvent(
@@ -98,13 +120,16 @@ async def ingest_board_security_events(
                         event_type=item.event_type,
                         risk_level=item.risk_level,
                         evidence=item.evidence,
+                        source=source,
+                        location=location,
+                        usb_drive_label=item.evidence.get("volume_label"),
                         detected_at=_event_timestamp(item.detected_at_ms, received_at),
                         received_at=received_at,
                     )
                 )
                 existing.add(item.event_id)
                 if item.risk_level == "critical":
-                    new_critical.append(item.model_dump())
+                    new_critical.append({**item.model_dump(), "source": source, "location": location})
             acked_ids.append(item.event_id)
 
         posture = body.posture
@@ -159,6 +184,7 @@ async def get_board_security_policy(
 async def list_board_security_events(
     board_id: str | None = Query(default=None, max_length=128),
     risk_level: str | None = Query(default=None, max_length=16),
+    source: str | None = Query(default=None, max_length=16),
     resolved: bool | None = Query(default=None),
     limit: int = Query(default=100, ge=1, le=500),
     ctx: AuthContext = Depends(authorize(permissions=[Permission.SMARTBOARD_MANAGE])),
@@ -168,6 +194,8 @@ async def list_board_security_events(
         stmt = stmt.where(BoardSecurityEvent.board_id == board_id)
     if risk_level:
         stmt = stmt.where(BoardSecurityEvent.risk_level == risk_level)
+    if source:
+        stmt = stmt.where(BoardSecurityEvent.source == source)
     if resolved is True:
         stmt = stmt.where(BoardSecurityEvent.resolved_at.is_not(None))
     elif resolved is False:

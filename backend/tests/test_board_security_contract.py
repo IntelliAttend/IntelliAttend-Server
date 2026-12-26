@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from app.api.v1.board_security import DEFAULT_POLICY, _event_timestamp
+from app.api.v1.board_security import DEFAULT_POLICY, _event_timestamp, format_event_location
 from app.models.board_security_event import BoardSecurityEvent
 from app.schemas.board_security_schema import (
     AvProductSchema,
@@ -81,6 +81,24 @@ def test_security_event_model_defaults():
         evidence={"name": "firewall"},
     )
     assert row.resolved_at is None
+    assert BoardSecurityEvent.__table__.c.source.default is not None
     assert BoardSecurityEvent.__table__.c.received_at.default is not None
     assert BoardSecurityEvent.__table__.c.detected_at.default is not None
     assert row.evidence == {"name": "firewall"}
+
+
+def test_format_event_location_combines_server_room_and_usb_path():
+    class Room:
+        building = "Block A"
+        floor = "Floor 1"
+        room_number = "101"
+
+    label = format_event_location(
+        Room(),
+        {"mount_path": "E:\\", "relative_path": "folder/setup.exe"},
+    )
+    assert label == "Block A / Floor 1 / 101 · E:\\folder/setup.exe"
+    assert format_event_location(None, {"mount_path": "E:\\", "relative_path": "autorun.inf"}) == (
+        "E:\\autorun.inf"
+    )
+    assert format_event_location(None, {}) is None
