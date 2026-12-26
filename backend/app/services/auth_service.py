@@ -29,6 +29,73 @@ from app.services.auth.otp_service import OTPService
 logger = logging.getLogger(__name__)
 
 
+async def _resolve_login_user(
+    user_repo: UserRepository,
+    uid: str,
+    email: str | None,
+    *,
+    institution_id: str | None = None,
+):
+    """Resolve the login `users` row deterministically across multi-unit users."""
+    from sqlalchemy import func, select
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from app.core.database import get_session_factory
+    from app.models.institution import Institution
+
+    if institution_id:
+        user = await user_repo.get_user_by_firebase_uid_and_institution(uid, institution_id)
+        if not user and email:
+            user = await user_repo.get_user_by_email_and_institution(email, institution_id)
+        return user
+
+    user = await user_repo.get_user_by_firebase_uid(uid)
+    try:
+        rows = await user_repo.get_users_by_firebase_uid(uid)
+        if not isinstance(rows, list):
+            rows = []
+    except (AttributeError, SQLAlchemyError):
+        rows = []
+    if len(rows) > 1:
+        try:
+            factory = get_session_factory()
+            async with factory() as session:
+                active_ids = [
+                    r.institution_id for r in rows
+                    if getattr(r, "institution_id", None) and r.is_active and r.deleted_at is None
+                ]
+                inst_stmt = select(Institution).where(
+                    Institution.id.in_(active_ids), Institution.status == "active"
+                )
+                insts = {i.id: i for i in (await session.execute(inst_stmt)).scalars().all()}
+            ordered = sorted(
+                (r for r in rows if r.institution_id in insts),
+                key=lambda r: (
+                    getattr(insts[r.institution_id], "unit_type", "academic") != "academic",
+                    str(getattr(insts[r.institution_id], "created_at", "") or ""),
+                    r.institution_id,
+                ),
+            )
+            if ordered:
+                return ordered[0]
+        except (SQLAlchemyError, AttributeError):
+            pass
+    if user:
+        return user
+    if email:
+        try:
+            candidates = await user_repo.get_users_by_email(email)
+            if not isinstance(candidates, list):
+                candidates = []
+        except (AttributeError, SQLAlchemyError):
+            fallback = await user_repo.get_user_by_email(email)
+            candidates = [fallback] if fallback else []
+        unlinked = [c for c in candidates if not getattr(c, "firebase_uid", None)]
+        if len(unlinked) == 1:
+            return unlinked[0]
+    return None
+
+
 class AuthService:
     """Static-method authentication service."""
 
@@ -71,15 +138,14 @@ class AuthService:
         uid = decoded_token.get("uid")
         email = decoded_token.get("email")
 
-        # Lookup chain: firebase_uid → email only.
-        #
-        # The roll-number fallback that used to sit here was removed: a
-        # token whose email local-part equals some student's roll number
-        # could bind to that student's account, which crosses tenants
-        # whenever two schools use the same roll-number scheme.
-        user_data = await user_repo.get_user_by_firebase_uid(uid)
-        if not user_data and email:
-            user_data = await user_repo.get_user_by_email(email)
+        # Tenant-aware lookup (firebase_uid → email). Multi-unit users are
+        # resolved by the active unit from X-Institution-ID / host, never by
+        # an arbitrary first row.
+        institution_id = (
+            (request.headers.get("x-institution-id") or "").strip()
+            if request is not None else None
+        ) or None
+        user_data = await _resolve_login_user(user_repo, uid, email, institution_id=institution_id)
 
         if not user_data:
             return {"status": "registration_required", "auth_status": "not_found"}
@@ -210,7 +276,7 @@ class AuthService:
         return {"status": "authenticated", "auth_status": "active"}
 
     @staticmethod
-    async def check_auth_status(token: str) -> dict:
+    async def check_auth_status(token: str, institution_id: str | None = None) -> dict:
         """
         Lightweight registration status check.
         No device binding, no token issuance.
@@ -252,9 +318,9 @@ class AuthService:
         # under the platform exemption first, then scope the rest of the
         # lookup to that user's institution.
         with system_context("auth-status"):
-            user_data = await user_repo.get_user_by_firebase_uid(uid)
-            if not user_data:
-                user_data = await user_repo.get_user_by_email(email)
+            user_data = await _resolve_login_user(
+                user_repo, uid, email, institution_id=institution_id
+            )
 
         if not user_data:
             return {

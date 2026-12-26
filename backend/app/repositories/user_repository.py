@@ -22,17 +22,58 @@ class UserRepository(BaseRepository[User]):
     model_class = User
 
     async def get_user_by_firebase_uid(self, uid: str) -> User | None:
-        """Lookup by firebase_uid (fast path after backfill)."""
+        """DEPRECATED (Phase 1): single-row UID lookup, ambiguous for multi-unit users."""
         return await self.find_one(firebase_uid=uid)
 
+    async def get_user_by_firebase_uid_and_institution(
+        self, uid: str, institution_id: str
+    ) -> User | None:
+        """Tenant-scoped UID lookup (authoritative for multi-unit users)."""
+        async with self.session_factory() as session:
+            stmt = select(User).where(
+                User.firebase_uid == uid, User.institution_id == institution_id
+            )
+            result = await session.execute(stmt)
+            return cast(User | None, result.scalar_one_or_none())
+
+    async def get_users_by_firebase_uid(self, uid: str) -> list[User]:
+        """All user rows linked to one Firebase UID (across institutions)."""
+        async with self.session_factory() as session:
+            result = await session.execute(select(User).where(User.firebase_uid == uid))
+            return cast(list[User], list(result.scalars().all()))
+
     async def get_user_by_email(self, email: str) -> User | None:
-        """Lookup by email (case-insensitive)."""
+        """DEPRECATED (Phase 1): single-row email lookup, ambiguous across tenants."""
         async with self.session_factory() as session:
             from sqlalchemy import func
 
             stmt = select(User).where(func.lower(User.email) == email.strip().lower()).limit(1)
             result = await session.execute(stmt)
             return cast(User | None, result.scalar_one_or_none())
+
+    async def get_user_by_email_and_institution(
+        self, email: str, institution_id: str
+    ) -> User | None:
+        """Tenant-scoped email lookup (case-insensitive)."""
+        async with self.session_factory() as session:
+            from sqlalchemy import func
+
+            stmt = select(User).where(
+                func.lower(User.email) == email.strip().lower(),
+                User.institution_id == institution_id,
+            )
+            result = await session.execute(stmt)
+            return cast(User | None, result.scalar_one_or_none())
+
+    async def get_users_by_email(self, email: str) -> list[User]:
+        """All user rows sharing an email (across institutions)."""
+        async with self.session_factory() as session:
+            from sqlalchemy import func
+
+            result = await session.execute(
+                select(User).where(func.lower(User.email) == email.strip().lower())
+            )
+            return cast(list[User], list(result.scalars().all()))
 
     async def get_user_by_roll_number(self, roll_number: str) -> User | None:
         """Lookup by roll number via student_profiles join (case-insensitive)."""

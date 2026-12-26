@@ -100,6 +100,10 @@ class Settings(BaseSettings):
     # are always accepted regardless of this list.
     ALLOWED_TENANT_HOST_SUFFIXES: list[str] = []
 
+    # Optional regex for dynamic origin allow-listing (e.g. tenant subdomains).
+    # Static CORS_ORIGINS remains authoritative; this never permits "*".
+    CORS_ORIGIN_REGEX: str | None = None
+
     # OTP & Registration
     OTP_LENGTH: int = 6
     OTP_EXPIRY_SECONDS: int = 300

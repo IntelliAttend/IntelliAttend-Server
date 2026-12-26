@@ -49,6 +49,8 @@ class TenantContext:
     """Immutable per-request tenant identity + entitlement snapshot."""
 
     tenant_id: str
+    organization_id: str | None = None
+    org_role: str | None = None
     slug: str = ""
     timezone: str = "Asia/Kolkata"
     isolation_mode: str = "pool"
@@ -214,6 +216,10 @@ async def _load_effective_modules(
 async def resolve_tenant_context(
     user: Any,
     decoded_claims: dict[str, Any] | None = None,
+    *,
+    organization_id: str | None = None,
+    org_role: str | None = None,
+    claim_scope_override: bool = False,
 ) -> TenantContext:
     """Build the TenantContext for an authenticated user row.
 
@@ -251,7 +257,17 @@ async def resolve_tenant_context(
             "Authenticated user has no institution_id — refusing access."
         )
 
+    claim_org = decoded_claims.get("org_id")
+    if claim_org is not None and organization_id and str(claim_org) != str(organization_id):
+        raise TenantMismatchError(
+            "Token organization does not match the active institution's organization."
+        )
+
     claim_tenant = decoded_claims.get("tenant_id")
+    # Multi-unit / org-member sessions are bound by DB membership + the selected
+    # institution; a legacy scalar tenant_id claim must not lock them to one unit.
+    if claim_scope_override:
+        claim_tenant = None
     if claim_tenant is not None and str(claim_tenant) != str(institution_id):
         logger.warning(
             "TENANT_MISMATCH claim=%s user=%s row=%s",
@@ -309,6 +325,8 @@ async def resolve_tenant_context(
                 )
                 return TenantContext(
                     tenant_id=str(institution_id),
+                    organization_id=organization_id,
+                    org_role=org_role,
                     user_id=getattr(user, "id", "") or "",
                     role=role,
                     modules=modules,
@@ -356,6 +374,8 @@ async def resolve_tenant_context(
     access_modes = effective_access_modes(rows, now=now)
     return TenantContext(
         tenant_id=str(institution_id),
+        organization_id=organization_id or getattr(institution, "organization_id", None),
+        org_role=org_role,
         slug=getattr(institution, "slug", "") or "",
         timezone=getattr(institution, "timezone", "Asia/Kolkata") or "Asia/Kolkata",
         isolation_mode=getattr(institution, "isolation_mode", "pool") or "pool",

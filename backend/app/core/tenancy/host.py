@@ -13,11 +13,21 @@ hostname there is no tenant to scope the answer to, so the answer is
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class HostResolution:
+    """What a request's Host header resolves to."""
+
+    organization_id: str | None = None
+    institution_id: str | None = None
+    source: str = "none"
 
 
 def _normalise(host: str | None) -> str | None:
@@ -112,4 +122,110 @@ def tenant_hostname(slug: str) -> str:
     return f"{slug.strip().lower()}.{base}"
 
 
-__all__ = ["tenant_from_host", "tenant_from_request", "tenant_hostname"]
+async def _resolve_host(hostname: str, session: AsyncSession) -> HostResolution:
+    """Order: organization domain → institution domain → org slug → institution slug."""
+    from app.core.config import settings
+    from app.models.institution import Institution
+    from app.models.institution_domain import InstitutionDomain
+    from app.models.organization import Organization
+    from app.models.organization_domain import OrganizationDomain
+
+    by_org_domain = (
+        await session.execute(
+            select(OrganizationDomain.organization_id).where(
+                OrganizationDomain.domain == hostname
+            )
+        )
+    ).scalars().first()
+    if isinstance(by_org_domain, str) and by_org_domain:
+        return HostResolution(organization_id=by_org_domain, source="organization_domain")
+
+    by_inst_domain = (
+        await session.execute(
+            select(InstitutionDomain.institution_id).where(
+                InstitutionDomain.domain == hostname
+            )
+        )
+    ).scalars().first()
+    if isinstance(by_inst_domain, str) and by_inst_domain:
+        inst = (
+            await session.execute(
+                select(Institution.organization_id).where(Institution.id == by_inst_domain)
+            )
+        ).scalar_one_or_none()
+        return HostResolution(
+            organization_id=str(inst) if inst else None,
+            institution_id=str(by_inst_domain),
+            source="institution_domain",
+        )
+
+    suffixes = list(settings.ALLOWED_TENANT_HOST_SUFFIXES)
+    if not suffixes:
+        suffixes = [str(settings.TENANT_BASE_DOMAIN or "intelliattend.app")]
+    suffixes = [s.strip().lower().lstrip(".") for s in suffixes if s]
+    if not any(hostname == s or hostname.endswith(f".{s}") for s in suffixes):
+        return HostResolution()
+
+    first_label = hostname.split(".", 1)[0]
+    by_org_slug = (
+        await session.execute(
+            select(Organization.id).where(Organization.slug == first_label)
+        )
+    ).scalars().first()
+    if by_org_slug:
+        return HostResolution(organization_id=str(by_org_slug), source="organization_slug")
+
+    by_inst_slug = (
+        await session.execute(
+            select(Institution.id, Institution.organization_id).where(
+                Institution.slug == first_label
+            )
+        )
+    ).first()
+    if by_inst_slug:
+        inst_id, org_id = by_inst_slug
+        return HostResolution(
+            organization_id=str(org_id) if org_id else None,
+            institution_id=str(inst_id),
+            source="institution_slug",
+        )
+    return HostResolution()
+
+
+async def resolve_host(
+    host: str | None, session: AsyncSession | None = None
+) -> HostResolution:
+    """Resolve an org and/or institution from a hostname."""
+    hostname = _normalise(host)
+    if not hostname or hostname.split(":", 1)[0] in {
+        "localhost", "testserver", "127.0.0.1", "::1"
+    }:
+        return HostResolution()
+    if session is not None:
+        return await _resolve_host(hostname, session)
+    from app.core.database import get_session_factory
+
+    factory = get_session_factory()
+    async with factory() as own:
+        return await _resolve_host(hostname, own)
+
+
+async def resolve_host_from_request(request) -> HostResolution:
+    """Resolve org/institution from the request's Host/X-Forwarded-Host header."""
+    host = request.headers.get("host") or request.headers.get("x-forwarded-host")
+    try:
+        return await resolve_host(host)
+    except Exception as exc:
+        # Legacy/test databases may not have the org domain tables yet.
+        logger.debug("Host resolution skipped (%s)", exc)
+        return HostResolution()
+
+
+__all__ = [
+    "HostResolution",
+    "resolve_host",
+    "resolve_host_from_request",
+    "tenant_from_host",
+    "tenant_from_request",
+    "tenant_hostname",
+]

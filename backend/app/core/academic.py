@@ -51,6 +51,21 @@ async def validate_academic_year(
 ) -> str:
     """Return the validated year, or raise. Tenant-scoped and fail-closed."""
     year = validate_year_shape(value)
+    # Central units run payroll/accounts without an academic calendar.
+    try:
+        from app.models.institution import Institution
+
+        unit = (
+            await session.execute(
+                select(Institution.unit_type, Institution.institution_type).where(
+                    Institution.id == institution_id
+                )
+            )
+        ).first()
+        if unit and (unit[0] == "central" or unit[1] == "central"):
+            return year
+    except Exception:
+        pass
     row = (
         await session.execute(
             select(AcademicTerm.id).where(

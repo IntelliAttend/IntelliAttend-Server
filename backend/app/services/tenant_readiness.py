@@ -376,8 +376,40 @@ async def evaluate(session: AsyncSession, institution_id: str) -> Readiness:
     that crashes on a missing table would tell the operator nothing, and a
     gate that silently passes would let a broken tenant go live.
     """
+    # Head Office / Shared Services units have no academic graph. Only the
+    # academic-only gates are waived; identity, modules, staff and statutory
+    # gates still apply.
+    academic_only_steps = {"structure", "time", "timetable", "smoke"}
+    is_central = False
+    try:
+        from app.models.institution import Institution
+
+        row = (
+            await session.execute(
+                select(Institution.unit_type, Institution.institution_type).where(
+                    Institution.id == institution_id
+                )
+            )
+        ).first()
+        if row:
+            is_central = row[0] == "central" or row[1] == "central"
+    except Exception:
+        is_central = False
+
     results: list[StepResult] = []
     for step in ONBOARDING_STEPS:
+        if is_central and step.key in academic_only_steps:
+            results.append(
+                StepResult(
+                    key=step.key,
+                    label=step.label,
+                    passed=True,
+                    mandatory=False,
+                    detail="not required for central unit",
+                    remedy=step.remedy,
+                )
+            )
+            continue
         check = CHECKS.get(step.key)
         if check is None:
             results.append(

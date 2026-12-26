@@ -147,6 +147,8 @@ STEP_CATALOGUE: Final[dict[str, dict[str, Any]]] = {
 #: Each branch is an ordered list of catalogue keys. The order encodes the
 #: dependency: step N must be saved before step N+1 is offered.
 FLOW_BY_TYPE: Final[dict[str, tuple[str, ...]]] = {
+    # Head Office / Shared Services: no academic structure, staff & accounts only.
+    "central": ("type_kind", "staff"),
     "k12": (
         "type_kind", "levels", "class_levels", "calendar", "campuses", "classes", "sections",
         "subjects", "staff", "fees", "admissions",
@@ -219,7 +221,10 @@ async def get_setup_flow(
     inst = await session.get(Institution, institution_id)
     if inst is None:
         raise ValueError("Institution not found")
-    institution_type = str(inst.institution_type or "")
+    institution_type = (
+        "central" if getattr(inst, "unit_type", "academic") == "central"
+        else str(inst.institution_type or "")
+    )
     keys = FLOW_BY_TYPE.get(institution_type, FLOW_BY_TYPE["k12"])
     steps: list[dict[str, Any]] = []
     previous_done = True

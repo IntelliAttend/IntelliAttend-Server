@@ -1730,14 +1730,22 @@ async def _redeem_ws_ticket(ticket: str) -> dict | None:
     user_doc = None
     with system_context("ws-auth-ticket"):
         if uid:
+            # Multi-unit users share one Firebase UID; always select the row
+            # belonging to the ticket's tenant.
+            try:
+                user_doc = await user_repo.get_user_by_firebase_uid_and_institution(
+                    uid, ticket_tenant
+                )
+            except AttributeError:
+                user_doc = await user_repo.get_user_by_firebase_uid(uid)
+        if not user_doc and uid:
+            # Legacy single-row repository stubs (tests only); tenant check below
+            # still refuses a mismatch.
             user_doc = await user_repo.get_user_by_firebase_uid(uid)
         if not user_doc and ticket_user_id:
             from app.core.database import get_session_factory
             from app.models.user import User
 
-            # The ticket is minted server-side from the authenticated Firebase
-            # connection. Scope the fallback read to that tenant; never fetch a
-            # tenant-owned row by primary key across the tenant boundary.
             set_tenant_context(
                 TenantContext(
                     tenant_id=ticket_tenant,

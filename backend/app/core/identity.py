@@ -79,9 +79,44 @@ async def tenant_email_domain(session: AsyncSession, institution_id: str) -> str
     return f"{slug}.school"
 
 
-def user_id_for(local_part: str, domain: str) -> str:
-    """A deterministic, tenant-scoped user id."""
-    return f"{local_part.strip().lower()}@{domain.strip().lower().lstrip('@')}"
+def user_id_for(local_part: str, domain: str, *, institution_id: str | None = None) -> str:
+    """A deterministic, tenant-scoped user id.
+
+    Legacy ``local@domain`` form for single-institution tenants; when an
+    institution belongs to a multi-unit organization, new users get a
+    tenant-namespaced UUID so the same email/roll across units cannot collide.
+    """
+    normalized = f"{local_part.strip().lower()}@{domain.strip().lower().lstrip('@')}"
+    if institution_id is None:
+        return normalized
+    from uuid import NAMESPACE_DNS, uuid5
+
+    return uuid5(NAMESPACE_DNS, f"{institution_id}:{normalized}").hex
+
+
+async def _scoped_user_id(
+    session: AsyncSession, local_part: str, domain: str, institution_id: str
+) -> str:
+    """Use tenant-namespaced IDs only when the institution has sibling units."""
+    from sqlalchemy import func, select
+
+    from app.models.institution import Institution
+
+    org_id = (
+        await session.execute(
+            select(Institution.organization_id).where(Institution.id == institution_id)
+        )
+    ).scalar_one_or_none()
+    sibling_count = 1
+    if org_id is not None:
+        sibling_count = (
+            await session.execute(
+                select(func.count(Institution.id)).where(Institution.organization_id == org_id)
+            )
+        ).scalar() or 1
+    if sibling_count > 1:
+        return user_id_for(local_part, domain, institution_id=institution_id)
+    return user_id_for(local_part, domain)
 
 
 async def student_identity(
@@ -98,7 +133,7 @@ async def student_identity(
     if institution_id is None:
         institution_id = require_tenant_id()
     domain = await tenant_email_domain(session, institution_id)
-    return user_id_for(roll_number, domain), domain
+    return await _scoped_user_id(session, roll_number, domain, institution_id), domain
 
 
 async def user_email_for(
@@ -111,7 +146,7 @@ async def user_email_for(
     if institution_id is None:
         institution_id = require_tenant_id()
     domain = await tenant_email_domain(session, institution_id)
-    return user_id_for(local_part, domain)
+    return await _scoped_user_id(session, local_part, domain, institution_id)
 
 
 def institution_name(session: AsyncSession, institution_id: str) -> Any:

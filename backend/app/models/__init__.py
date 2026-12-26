@@ -199,6 +199,9 @@ from app.models.notification_master import NotificationMaster
 from app.models.notification_metric import NotificationMetric
 from app.models.notification_preference import NotificationPreference
 from app.models.office_use import StudentOfficeFlag, StudentOfficeUse
+from app.models.organization import Organization
+from app.models.organization_domain import OrganizationDomain
+from app.models.organization_member import OrganizationMember
 from app.models.org_structure import RoleBundle, ScopeAssignment, ScopeNode
 from app.models.period_grid import Period, PeriodGrid, TimePattern
 from app.models.phone_otp import PhoneOtpChallenge
@@ -377,6 +380,9 @@ __all__ = [
     "TenantOnboardingRecord",
     "TenantSetupDraft",
     "ScopeNode",
+    "Organization",
+    "OrganizationDomain",
+    "OrganizationMember",
     "PlanDefinition",
     "RoleBundle",
     "PlatformSupportSession",

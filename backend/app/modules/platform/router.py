@@ -2,6 +2,7 @@ from dataclasses import asdict
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
 from sqlalchemy import select
 
 from app.core.authorization import AuthContext, authorize
@@ -9,6 +10,7 @@ from app.core.database import get_session_factory
 from app.core.time import utc_now
 from app.models.tenant_handover import TenantHandover
 from app.models.tenant_onboarding_record import TenantOnboardingRecord
+from app.modules.platform import organization_service as org_service
 from app.modules.platform import service
 from app.modules.platform.lifecycle import router as lifecycle_router
 from app.modules.platform.schemas import (
@@ -1379,3 +1381,180 @@ async def audit_export(institution_id: str = "", ctx: AuthContext = Depends(auth
         media_type="text/csv",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+# ── Phase 1: Organization shell (platform admin only) ───────────────────
+
+
+class CreateOrganizationBody(BaseModel):
+    name: str
+    slug: str
+    plan: str | None = None
+
+
+class CreateOrgInstitutionBody(BaseModel):
+    name: str
+    slug: str
+    timezone: str = "Asia/Kolkata"
+    plan: str = "campus_core"
+    unit_type: str = "academic"
+    institution_type: str = "k12"
+
+
+class AddOrgDomainBody(BaseModel):
+    domain: str
+    is_primary: bool = False
+
+
+class AddOrgMemberBody(BaseModel):
+    email: str
+    org_role: str
+    firebase_uid: str | None = None
+
+
+class UpdateOrgMemberBody(BaseModel):
+    org_role: str | None = None
+    status: str | None = None
+
+
+@router.post("/api/v1/platform/organizations", status_code=201)
+async def create_organization(
+    body: CreateOrganizationBody,
+    ctx: AuthContext = Depends(authorize(platform_admin=True)),
+):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await org_service.create_organization(
+            session, name=body.name, slug=body.slug, plan=body.plan,
+            actor_id=ctx.user_id, actor_email=ctx.email,
+        )
+
+
+@router.get("/api/v1/platform/organizations")
+async def list_organizations(ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await org_service.list_organizations(session)
+
+
+@router.get("/api/v1/platform/organizations/{organization_id}")
+async def get_organization(
+    organization_id: str, ctx: AuthContext = Depends(authorize(platform_admin=True))
+):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await org_service.get_organization(session, organization_id)
+
+
+@router.post("/api/v1/platform/organizations/{organization_id}/institutions", status_code=201)
+async def create_org_institution(
+    organization_id: str,
+    body: CreateOrgInstitutionBody,
+    ctx: AuthContext = Depends(authorize(platform_admin=True)),
+):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await org_service.create_institution_under_organization(
+            session, organization_id=organization_id, name=body.name, slug=body.slug,
+            timezone=body.timezone, plan=body.plan, unit_type=body.unit_type,
+            institution_type=body.institution_type, actor_id=ctx.user_id, actor_email=ctx.email,
+        )
+
+
+@router.get("/api/v1/platform/organizations/{organization_id}/domains")
+async def list_org_domains(
+    organization_id: str, ctx: AuthContext = Depends(authorize(platform_admin=True))
+):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await org_service.list_organization_domains(session, organization_id)
+
+
+@router.post("/api/v1/platform/organizations/{organization_id}/domains", status_code=201)
+async def add_org_domain(
+    organization_id: str,
+    body: AddOrgDomainBody,
+    ctx: AuthContext = Depends(authorize(platform_admin=True)),
+):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await org_service.add_organization_domain(
+            session, organization_id=organization_id, domain=body.domain,
+            is_primary=body.is_primary, actor_id=ctx.user_id, actor_email=ctx.email,
+        )
+
+
+@router.delete("/api/v1/platform/organizations/{organization_id}/domains/{domain_id}")
+async def delete_org_domain(
+    organization_id: str, domain_id: str,
+    ctx: AuthContext = Depends(authorize(platform_admin=True)),
+):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await org_service.remove_organization_domain(
+            session, organization_id=organization_id, domain_id=domain_id,
+            actor_id=ctx.user_id, actor_email=ctx.email,
+        )
+
+
+@router.get("/api/v1/platform/organizations/{organization_id}/members")
+async def list_org_members(
+    organization_id: str, ctx: AuthContext = Depends(authorize(platform_admin=True))
+):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await org_service.list_organization_members(session, organization_id)
+
+
+@router.post("/api/v1/platform/organizations/{organization_id}/members", status_code=201)
+async def add_org_member(
+    organization_id: str,
+    body: AddOrgMemberBody,
+    ctx: AuthContext = Depends(authorize(platform_admin=True)),
+):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await org_service.add_organization_member(
+            session, organization_id=organization_id, email=body.email,
+            org_role=body.org_role, firebase_uid=body.firebase_uid,
+            actor_id=ctx.user_id, actor_email=ctx.email,
+        )
+
+
+@router.patch("/api/v1/platform/organizations/{organization_id}/members/{member_id}")
+async def patch_org_member(
+    organization_id: str, member_id: str,
+    body: UpdateOrgMemberBody,
+    ctx: AuthContext = Depends(authorize(platform_admin=True)),
+):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await org_service.update_organization_member(
+            session, organization_id=organization_id, member_id=member_id,
+            org_role=body.org_role, status=body.status,
+            actor_id=ctx.user_id, actor_email=ctx.email,
+        )
+
+
+@router.delete("/api/v1/platform/organizations/{organization_id}/members/{member_id}")
+async def delete_org_member(
+    organization_id: str, member_id: str,
+    ctx: AuthContext = Depends(authorize(platform_admin=True)),
+):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await org_service.remove_organization_member(
+            session, organization_id=organization_id, member_id=member_id,
+            actor_id=ctx.user_id, actor_email=ctx.email,
+        )

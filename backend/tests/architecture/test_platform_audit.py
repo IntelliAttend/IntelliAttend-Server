@@ -81,11 +81,15 @@ async def test_platform_mutation_requires_audit_in_same_transaction():
     seed = await asyncpg.connect(url)
     try:
         await seed.execute(
-            "INSERT INTO institutions (id, name, status, created_at, updated_at, slug, "
+            "INSERT INTO organizations (id, name, slug, status) "
+            "VALUES ('org_leak_a','Leak Group','leak-group','active') ON CONFLICT (id) DO NOTHING"
+        )
+        await seed.execute(
+            "INSERT INTO institutions (id, organization_id, name, status, created_at, updated_at, slug, "
             "timezone, isolation_mode, legal_name, display_name, institution_type, country, "
-            "fiscal_year_start_month, progression_rule, entitlement_version) "
-            "VALUES ('tenant_leak_a','Leak Test','active',now(),now(),'leak-a','UTC','pool',"
-            "'','','college','IN',7,'annual_grade',1) ON CONFLICT (id) DO NOTHING"
+            "fiscal_year_start_month, progression_rule, entitlement_version, unit_type) "
+            "VALUES ('tenant_leak_a','org_leak_a','Leak Test','active',now(),now(),'leak-a','UTC','pool',"
+            "'','','college','IN',7,'annual_grade',1,'academic') ON CONFLICT (id) DO NOTHING"
         )
     finally:
         await seed.close()

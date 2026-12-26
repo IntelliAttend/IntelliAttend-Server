@@ -28,4 +28,4 @@ class DeviceToken(Base):
         default=lambda: datetime.now(UTC),
     )
 
-    __table_args__ = (Index("ix_device_tokens_token", "token", unique=True),)
+    __table_args__ = (Index("ix_device_tokens_institution_token", "institution_id", "token", unique=True),)

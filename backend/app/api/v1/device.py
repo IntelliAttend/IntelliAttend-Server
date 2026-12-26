@@ -44,9 +44,14 @@ async def _optional_board_auth(
             return None
 
         repo = UserRepository()
-        user = await repo.get_user_by_firebase_uid(uid)
-        if not user and email:
-            user = await repo.get_user_by_email(email)
+        from app.services.auth_service import _resolve_login_user
+
+        user = await _resolve_login_user(
+            repo,
+            uid,
+            email,
+            institution_id=(request.headers.get("x-institution-id") or "").strip() or None,
+        )
         if not user:
             return None
         if getattr(user, "institution_id", None):

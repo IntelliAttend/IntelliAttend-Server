@@ -39,6 +39,7 @@ from app.core.config import settings
 from app.core.constants import UserRole
 from app.core.rbac.permissions import Permission
 from app.core.rbac.policies import ROLE_PERMISSIONS
+from app.core.tenancy.context import get_tenant_context
 from app.core.tenancy.repository import scope_select
 
 logger = logging.getLogger(__name__)
@@ -68,6 +69,8 @@ class AuthContext(BaseModel):
     name: str
     role: str
     institution_id: str | None = None
+    organization_id: str | None = None
+    org_role: str | None = None
     department_id: str | None = None
     section_id: str | None = None
     room_id: str | None = None
@@ -293,6 +296,288 @@ async def _authorize_api_token(
     return ctx
 
 
+async def _ensure_org_member_user(member: Any, uid: str, institution_id: str) -> Any:
+    """Provision a tenant-owned `users` row for an org_owner/org_admin entering a unit.
+
+    Downstream FKs (created_by, audit events, RBAC) require ctx.user_id to be a
+    real `users.id` in the active institution. The row is deterministic and
+    tenant-scoped; a subsequent sign-in reuses it.
+    """
+    from sqlalchemy import func, select
+    from sqlalchemy.exc import IntegrityError
+
+    from app.core.database import get_session_factory
+    from app.core.identity import user_id_for
+    from app.core.tenancy.context import TenantContext, get_tenant_context, set_tenant_context
+    from app.models.user import User
+
+    local, _, domain = member.email.partition("@")
+    user_id = user_id_for(local, domain, institution_id=institution_id)
+    factory = get_session_factory()
+    previous = get_tenant_context()
+    set_tenant_context(TenantContext(tenant_id=institution_id))
+    try:
+        async with factory() as session:
+            user = await session.get(User, user_id)  # audit-exempt: org-member sync under active tenant context
+            if user is None:
+                user = (
+                    await session.execute(
+                        select(User).where(
+                            User.institution_id == institution_id,
+                            func.lower(User.email) == member.email.strip().lower(),
+                        )
+                    )
+                ).scalars().first()
+            if user is None:
+                candidate = User(
+                    id=user_id,
+                    institution_id=institution_id,
+                    email=member.email.strip().lower(),
+                    name=local or member.email,
+                    role="admin",
+                    firebase_uid=uid,
+                    auth_status="active",
+                    is_active=True,
+                )
+                try:
+                    async with session.begin_nested():
+                        session.add(candidate)
+                        await session.flush()
+                    user = candidate
+                except IntegrityError:
+                    # A parallel request for the same Chairman won the insert.
+                    user = await session.get(User, user_id)  # audit-exempt: org-member sync under active tenant context
+                    if user is None:
+                        user = (
+                            await session.execute(
+                                select(User).where(
+                                    User.institution_id == institution_id,
+                                    func.lower(User.email) == member.email.strip().lower(),
+                                )
+                            )
+                        ).scalars().first()
+                    if user is None:
+                        raise
+            if not user.firebase_uid:
+                user.firebase_uid = uid
+            await session.commit()
+            await session.refresh(user)
+            return user
+    finally:
+        set_tenant_context(previous)
+
+
+async def _resolve_active_unit(
+    request: Request, uid: str, decoded: dict, repo: Any
+) -> tuple[Any, str | None, str | None, bool]:
+    """Resolve the active (users row, organization_id, org_role, claim_override).
+
+    Legacy single-institution requests stay on the exact existing lookup path;
+    multi-unit, organization-hosted or X-Institution-ID requests use DB
+    membership for authoritative selection. Raises 403 TENANT_MISMATCH on any
+    host/header/org mismatch.
+    """
+    from sqlalchemy import func, or_, select
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from app.core.tenancy.context import system_context
+    from app.core.tenancy.host import resolve_host_from_request
+    from app.models.institution import Institution
+    from app.models.organization_member import OrganizationMember
+
+    host = await resolve_host_from_request(request)
+    header_inst = (request.headers.get("x-institution-id") or "").strip() or None
+    email = str(decoded.get("email") or "").strip().lower()
+
+    with system_context("authorize"):
+        legacy_user = await repo.get_user_by_firebase_uid(uid)
+        try:
+            rows = await repo.get_users_by_firebase_uid(uid)
+            if not isinstance(rows, list):
+                rows = []
+        except (AttributeError, SQLAlchemyError):
+            rows = []
+        if not rows:
+            rows = [legacy_user] if legacy_user is not None else []
+        elif legacy_user is not None and all(r.id != legacy_user.id for r in rows):
+            rows.append(legacy_user)
+
+        if not rows and email:
+            try:
+                candidates = await repo.get_users_by_email(email)
+            except (AttributeError, SQLAlchemyError):
+                fallback = await repo.get_user_by_email(email)
+                candidates = [fallback] if fallback else []
+            rows = [
+                c for c in candidates
+                if not getattr(c, "firebase_uid", None)
+                and (host.organization_id is None or str(getattr(c, "institution_id", "")) != "")
+            ]
+
+    # Active organization memberships (by verified UID or first-login email).
+    from app.core.database import get_session_factory
+
+    factory = get_session_factory()
+    member_stmt = select(OrganizationMember).where(
+        OrganizationMember.status == "active",
+        or_(OrganizationMember.firebase_uid == uid, func.lower(OrganizationMember.email) == email)
+        if email else OrganizationMember.firebase_uid == uid,
+    )
+    members: list[Any] = []
+    with system_context("authorize-org"):
+        async with factory() as session:
+            try:
+                members = list((await session.execute(member_stmt)).scalars().all())
+            except SQLAlchemyError:
+                members = []
+            for member in members:
+                if member.firebase_uid is None and email and member.email.strip().lower() == email:
+                    if host.organization_id and member.organization_id != host.organization_id:
+                        continue
+                    member.firebase_uid = uid
+                    # A platform-context commit needs a PlatformAuditEvent in
+                    # the same transaction (enforce_platform_audit).
+                    from uuid import uuid4
+
+                    from app.models.platform_audit import PlatformAuditEvent
+
+                    session.add(
+                        PlatformAuditEvent(
+                            id=f"pa_{uuid4().hex[:24]}",
+                            actor_id=uid,
+                            actor_email=email or None,
+                            action="ORG_MEMBER_UID_BACKFILL",
+                            detail={"organization_id": member.organization_id, "member_id": member.id},
+                        )
+                    )
+                    try:
+                        await session.commit()
+                    except SQLAlchemyError:
+                        await session.rollback()
+
+    # org_finance_viewer has org-level (Phase 2) access only, no operational
+    # institution access until org-only endpoints exist.
+    if not rows and any(
+        m.status == "active"
+        and m.org_role == "org_finance_viewer"
+        and (m.firebase_uid == uid or (email and m.email.strip().lower() == email))
+        for m in members
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "error_code": "ORG_OPERATIONAL_ACCESS_REQUIRED",
+                "message": "Organization finance viewers cannot access institutional operations.",
+            },
+        )
+
+    org_members = [
+        m for m in members
+        if m.status == "active"
+        and m.org_role in ("org_owner", "org_admin")
+        and (m.firebase_uid == uid or (email and m.email.strip().lower() == email))
+    ]
+
+    # Load active institutions referenced by user rows + org memberships.
+    inst_ids = {str(r.institution_id) for r in rows if getattr(r, "institution_id", None)}
+    org_ids = {m.organization_id for m in org_members}
+    with system_context("authorize-institutions"):
+        async with factory() as session:
+            inst_stmt = select(Institution).where(
+                or_(Institution.id.in_(inst_ids), Institution.organization_id.in_(org_ids))
+            ) if (inst_ids or org_ids) else select(Institution).where(Institution.id == "__NONE__")
+            try:
+                institutions = {
+                    inst.id: inst for inst in (await session.execute(inst_stmt)).scalars().all()
+                }
+            except SQLAlchemyError:
+                institutions = {}
+
+    # Legacy single-tenant fast path: identical behaviour when nothing org-related
+    # is in play and only one users row exists.
+    if (
+        header_inst is None
+        and host.organization_id is None
+        and host.institution_id is None
+        and not org_members
+        and len(rows) <= 1
+    ):
+        legacy = legacy_user or (rows[0] if rows else None)
+        return legacy, None, None, False
+
+    allowed: dict[str, tuple[Institution, str | None]] = {}
+    for row in rows:
+        inst = institutions.get(str(getattr(row, "institution_id", "")))
+        if inst is None or inst.status != "active":
+            continue
+        if getattr(row, "permission_revoked_at", None) is not None:
+            continue
+        if row.deleted_at is not None or not row.is_active:
+            continue
+        org_role = next(
+            (m.org_role for m in org_members if m.organization_id == inst.organization_id), None
+        )
+        allowed[inst.id] = (inst, org_role)
+    for member in org_members:
+        for inst in institutions.values():
+            if inst.organization_id == member.organization_id and inst.status == "active":
+                allowed.setdefault(inst.id, (inst, member.org_role))
+
+    if host.organization_id:
+        allowed = {k: v for k, v in allowed.items() if v[0].organization_id == host.organization_id}
+    if host.institution_id:
+        allowed = {k: v for k, v in allowed.items() if k == host.institution_id}
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"error_code": "TENANT_MISMATCH", "message": "No permitted institution for this host."},
+        )
+
+    if header_inst:
+        if header_inst not in allowed:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={"error_code": "TENANT_MISMATCH", "message": "Institution is not accessible to this user."},
+            )
+        selected = header_inst
+    elif host.institution_id and host.institution_id in allowed:
+        selected = host.institution_id
+    else:
+        academic = [(k, v) for k, v in allowed.items() if getattr(v[0], "unit_type", "academic") == "academic"]
+        pool = academic or list(allowed.items())
+        pool.sort(key=lambda kv: (str(getattr(kv[1][0], "created_at", "") or ""), kv[0]))
+        selected = pool[0][0]
+
+    selected_inst, org_role = allowed[selected]
+    user = next((r for r in rows if str(getattr(r, "institution_id", "")) == selected), None)
+    if user is None:
+        member = next(
+            (m for m in org_members if m.organization_id == selected_inst.organization_id), None
+        )
+        if member is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={"error_code": "TENANT_MISMATCH", "message": "No user binding in the selected institution."},
+            )
+        user = await _ensure_org_member_user(member, uid, selected)
+
+    rev = getattr(user, "permission_revoked_at", None)
+    if rev is not None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"error_code": "AUTHORITY_REVOKED"},
+        )
+
+    claim_override = bool(
+        header_inst
+        or host.organization_id
+        or host.institution_id
+        or org_members
+        or len(rows) > 1
+    )
+    return user, selected_inst.organization_id, org_role, claim_override
+
+
 def authorize(
     permissions: list[Permission] | None = None,
     require_active: bool = True,
@@ -451,34 +736,15 @@ def authorize(
             set_platform_context(user_id=platform_ctx.user_id)
             return platform_ctx
 
-        # Step 2: Look up user in PostgreSQL by firebase_uid only.
-        # Email lookup exists solely to link a never-linked account: it fires
-        # only when the row's firebase_uid is still NULL, and the tenant comes
-        # from the row — never from the email domain. Roll-number fallback is
-        # deleted (cross-tenant impersonation vector, MULTITENANCY.md I4).
+        # Step 2: Resolve the active user row and institution. Single-institution
+        # requests keep the legacy UID lookup; multi-unit / org-hosted / header
+        # requests use DB membership for authoritative selection.
         from app.repositories.user_repository import UserRepository
 
         repo = UserRepository()
-        # The tenant binding is derived from the user row, but RLS already
-        # hides that row without a context. Bootstrap the identity under the
-        # platform exemption, then bind the request normally below.
-        from app.core.tenancy.context import system_context
-
-        with system_context("authorize"):
-            user = await repo.get_user_by_firebase_uid(uid)
-
-            if not user:
-                email = decoded.get("email")
-                if email:
-                    candidate = await repo.get_user_by_email(email)
-                    if candidate is not None and not getattr(candidate, "firebase_uid", None):
-                        user = candidate
-                        logger.warning(
-                            "Linking unlinked account email=%s uid=%s (one-time backfill)",
-                            email,
-                            uid,
-                        )
-
+        user, active_org_id, active_org_role, claim_override = await _resolve_active_unit(
+            request, uid, decoded, repo
+        )
         if not user:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
@@ -521,12 +787,20 @@ def authorize(
         set_tenant_context(
             TenantContext(
                 tenant_id=str(user.institution_id),
+                organization_id=active_org_id,
+                org_role=active_org_role,
                 user_id=getattr(user, "id", "") or "",
                 role=getattr(user, "role", "") or "",
             )
         )
         try:
-            tenant_context = await resolve_tenant_context(user, decoded)
+            tenant_context = await resolve_tenant_context(
+                user,
+                decoded,
+                organization_id=active_org_id,
+                org_role=active_org_role,
+                claim_scope_override=claim_override,
+            )
         except TenantMismatchError:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -772,6 +1046,8 @@ async def _build_auth_context(user: Any, decoded: dict) -> AuthContext:
         name=user.name,
         role=user.role,
         institution_id=user.institution_id,
+        organization_id=getattr(get_tenant_context(), "organization_id", None),
+        org_role=getattr(get_tenant_context(), "org_role", None),
         department_id=getattr(user, "department_id", None),
         auth_status=user.auth_status or "active",
         permissions=[p.value for p in ROLE_PERMISSIONS.get(user.role, [])],

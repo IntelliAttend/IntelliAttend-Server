@@ -2467,7 +2467,9 @@ class StudentExpensesService:
         async with factory() as session:
             existing = (
                 await session.execute(
-                    select(User).where(User.email == email)  # audit-exempt: email uniqueness is global (Firebase), reviewed
+                    select(User).where(
+                        User.email == email, User.institution_id == tenant_id
+                    )  # email is tenant-scoped (ix_users_tenant_email)
                 )
             ).scalar_one_or_none()
             if existing is not None:

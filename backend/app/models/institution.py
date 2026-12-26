@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import CheckConstraint, DateTime, Integer, String
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.constants import DEFAULT_FISCAL_START_MONTH
@@ -11,6 +11,14 @@ class Institution(Base):
     __tablename__ = "institutions"
 
     id: Mapped[str] = mapped_column(String(20), primary_key=True)
+    # Migration qa0115 backfills and enforces NOT NULL in PostgreSQL; the ORM
+    # stays nullable so legacy SQLite test fixtures can construct bare rows.
+    organization_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
+    unit_type: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="academic", server_default="academic"
+    )
     name: Mapped[str] = mapped_column(String(150), nullable=False)
     code: Mapped[str] = mapped_column(String(20), unique=True, nullable=True)
     domain: Mapped[str] = mapped_column(String(100), nullable=True)
@@ -84,8 +92,11 @@ class Institution(Base):
             "isolation_mode IN ('pool', 'dedicated')", name="ck_institutions_isolation_mode"
         ),
         CheckConstraint(
-            "institution_type IN ('k12', 'college', 'university', 'coaching')",
+            "institution_type IN ('k12', 'college', 'university', 'coaching', 'central')",
             name="ck_institutions_type",
+        ),
+        CheckConstraint(
+            "unit_type IN ('academic', 'central')", name="ck_institutions_unit_type"
         ),
         CheckConstraint(
             "progression_rule IN ('annual_grade', 'credit_based')",
@@ -118,6 +129,7 @@ class Institution(Base):
         ).ddl_if(dialect="sqlite"),
     )
 
+    organization = relationship("Organization")
     domains = relationship(
         "InstitutionDomain", back_populates="institution", cascade="all, delete-orphan"
     )

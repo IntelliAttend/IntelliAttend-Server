@@ -495,7 +495,9 @@ async def provision_operator(
 
     with tenant_scope(institution_id, role="super_admin", status="platform"):
         existing = (
-            await session.execute(select(User).where(User.email == address))
+            await session.execute(
+                select(User).where(User.email == address, User.institution_id == institution_id)
+            )
         ).scalar_one_or_none()
         if existing is not None:
             raise HTTPException(status_code=409, detail={"error_code": "EMAIL_EXISTS"})

@@ -635,7 +635,9 @@ app.add_middleware(
         "X-Org-Unit",
         "X-Impersonation-Session",
         "X-IA-Session",
+        "X-Institution-ID",
     ],
+    allow_origin_regex=settings.CORS_ORIGIN_REGEX or None,
 )
 
 # Phase 4.3: Payload Compression (Bypass bandwidth bottleneck) — skip /metrics/ for Prometheus scraping

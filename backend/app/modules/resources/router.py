@@ -80,7 +80,7 @@ async def upload_resource(
     subject_code: str | None = Form(None),
     ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
 ):
-    faculty_id = ctx.uid
+    faculty_id = ctx.user_id
     is_admin = _can_manage_resources(ctx)
     institution_id = (
         await _resolve_institution_for_admin(faculty_id)
@@ -137,18 +137,18 @@ async def list_my_resources(
 ):
     is_admin = _can_manage_resources(ctx)
     if is_admin:
-        institution_id = await _resolve_institution_for_admin(ctx.uid)
+        institution_id = await _resolve_institution_for_admin(ctx.user_id)
         return await ResourceService.admin_list_all(
             institution_id=institution_id,
         )
-    return await ResourceService.list_my_resources(ctx.uid)
+    return await ResourceService.list_my_resources(ctx.user_id)
 
 
 @router.get("/college-resources", response_model=list[ResourceItem])
 async def list_college_resources(
     ctx: AuthContext = Depends(authorize()),
 ):
-    institution_id = await _resolve_institution(ctx.uid)
+    institution_id = await _resolve_institution(ctx.user_id)
     return await ResourceService.list_college_resources(institution_id)
 
 
@@ -157,7 +157,7 @@ async def get_presigned_url(
     resource_id: str,
     ctx: AuthContext = Depends(authorize()),
 ):
-    result = await ResourceService.get_presigned_url(resource_id, ctx.uid)
+    result = await ResourceService.get_presigned_url(resource_id, ctx.user_id)
     if not result.get("success"):
         code = 403 if result.get("error") == "ACCESS_DENIED" else 404
         raise HTTPException(status_code=code, detail=result.get("error"))
@@ -177,7 +177,7 @@ async def delete_resource(
     ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
 ):
     is_admin = _can_manage_resources(ctx)
-    result = await ResourceService.delete(resource_id, ctx.uid, is_admin=is_admin)
+    result = await ResourceService.delete(resource_id, ctx.user_id, is_admin=is_admin)
     if not result.get("success"):
         raise HTTPException(status_code=404, detail=result.get("error"))
     return ResourceActionResponse(success=True)
@@ -192,7 +192,7 @@ async def push_resource_to_session(
     result = await ResourceService.push_to_session(
         resource_id=resource_id,
         session_id=body.session_id,
-        faculty_id=ctx.uid,
+        faculty_id=ctx.user_id,
     )
     if not result.get("success"):
         code = 403 if result.get("error") == "ACCESS_DENIED" else 404
@@ -212,7 +212,7 @@ async def push_resource_to_section(
     result = await ResourceService.push_to_section(
         resource_id=resource_id,
         section_id=body.section_id,
-        faculty_id=ctx.uid,
+        faculty_id=ctx.user_id,
     )
     if not result.get("success"):
         code = 403 if result.get("error") == "ACCESS_DENIED" else 404
@@ -236,7 +236,7 @@ async def push_resource_to_smartboard(
     """
     result = await ResourceService.push_to_current_smartboard(
         resource_id=resource_id,
-        faculty_id=ctx.uid,
+        faculty_id=ctx.user_id,
     )
     if not result.get("success"):
         error = result.get("error", "Push failed")
@@ -266,7 +266,7 @@ async def admin_list_all_resources(
     faculty_id: str | None = Query(None),
     ctx: AuthContext = Depends(authorize()),
 ):
-    institution_id = await _resolve_institution_for_admin(ctx.uid)
+    institution_id = await _resolve_institution_for_admin(ctx.user_id)
     return await ResourceService.admin_list_all(
         institution_id=institution_id,
         scope=scope,

@@ -29,6 +29,99 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Me"])
 
 
+async def _org_context_payload(ctx: AuthContext) -> tuple[Any, str | None, str | None, list[dict[str, Any]]]:
+    """Resolve organization identity and the user's accessible institutions."""
+    from app.core.tenancy.context import system_context
+    from app.models.institution import Institution
+    from app.models.organization import Organization
+    from app.models.organization_member import OrganizationMember
+    from app.models.user import User
+
+    empty = (None, ctx.institution_id, None, [])
+    try:
+        factory = get_session_factory()
+        with system_context("me-context-org"):
+            async with factory() as session:
+                user_rows = (
+                    await session.execute(
+                        select(User).where(  # audit-exempt: cross-unit identity resolution under system_context
+                            User.firebase_uid == ctx.uid, User.is_active.is_(True)
+                        )
+                    )
+                ).scalars().all()
+                org_id = ctx.organization_id or next(
+                    (r.institution_id for r in user_rows if r.institution_id == ctx.institution_id),
+                    None,
+                )
+                active_inst = None
+                if ctx.institution_id:
+                    active_inst = await session.get(Institution, ctx.institution_id)
+                    if active_inst and active_inst.organization_id:
+                        org_id = active_inst.organization_id
+                org = await session.get(Organization, org_id) if org_id else None
+                members = (
+                    await session.execute(
+                        select(OrganizationMember).where(
+                            OrganizationMember.organization_id == org_id,
+                            OrganizationMember.status == "active",
+                            OrganizationMember.org_role.in_(("org_owner", "org_admin")),
+                        )
+                    )
+                ).scalars().all() if org_id else []
+                org_member = next(
+                    (m for m in members if m.firebase_uid == ctx.uid or (
+                        ctx.email and m.email.lower() == ctx.email.lower()
+                    )), None
+                )
+                accessible_ids = {r.institution_id for r in user_rows if r.institution_id}
+                if org_member:
+                    org_inst_ids = (
+                        await session.execute(
+                            select(Institution.id).where(
+                                Institution.organization_id == org_id,
+                                Institution.status == "active",
+                            )
+                        )
+                    ).scalars().all()
+                    accessible_ids.update(org_inst_ids)
+                institutions = (
+                    await session.execute(
+                        select(Institution).where(Institution.id.in_(accessible_ids))
+                    )
+                ).scalars().all() if accessible_ids else []
+                by_id = {r.institution_id: r.role for r in user_rows if r.institution_id}
+                accessible = [
+                    {
+                        "id": i.id,
+                        "name": i.name,
+                        "code": i.code,
+                        "slug": i.slug,
+                        "unit_type": getattr(i, "unit_type", "academic"),
+                        "institution_type": i.institution_type,
+                        "role": by_id.get(i.id, org_member.org_role if org_member else None),
+                    }
+                    for i in sorted(institutions, key=lambda x: (getattr(x, "unit_type", "academic") != "academic", x.id))
+                ]
+                organization = (
+                    {
+                        "id": org.id,
+                        "name": org.name,
+                        "slug": org.slug,
+                        "org_role": org_member.org_role if org_member else ctx.org_role,
+                    }
+                    if org is not None else None
+                )
+                return (
+                    organization,
+                    ctx.institution_id,
+                    getattr(active_inst, "unit_type", None) if active_inst else None,
+                    accessible,
+                )
+    except Exception as exc:
+        logger.debug("org context unavailable (%s)", exc)
+    return empty
+
+
 @router.get("/api/v1/me/capabilities")
 async def my_capabilities(ctx: AuthContext = Depends(authorize())):
     """Effective modules + capabilities for the signed-in person."""
@@ -432,6 +525,10 @@ async def my_context(ctx: AuthContext = Depends(authorize())):
             "role_axis": None,
             "dashboards": [],
             "navigation": list(NAVIGATION),
+            "organization": None,
+            "active_institution_id": None,
+            "active_unit_type": None,
+            "accessible_institutions": [],
         }
     if not ctx.institution_id:
         raise HTTPException(status_code=403, detail={"error_code": "TENANT_MISMATCH"})
@@ -631,6 +728,9 @@ async def my_context(ctx: AuthContext = Depends(authorize())):
         role_definition = None
 
     module_codes = {str(m) for m in modules}
+    organization, active_institution_id, active_unit_type, accessible_institutions = (
+        await _org_context_payload(ctx)
+    )
     return {
         "tenant_id": ctx.institution_id,
         "institution": institution,
@@ -656,6 +756,10 @@ async def my_context(ctx: AuthContext = Depends(authorize())):
             capability_denied=set(capability_denied),
             axis=(role_definition or {}).get("axis") or "academic",
         )],
+        "organization": organization,
+        "active_institution_id": active_institution_id,
+        "active_unit_type": active_unit_type,
+        "accessible_institutions": accessible_institutions,
     }
 
 

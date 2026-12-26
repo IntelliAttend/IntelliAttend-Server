@@ -58,7 +58,10 @@ async def auth_status(request: Request, body: AuthStatusRequest):
     No device binding, no token issuance — safe to call before registration.
     """
     try:
-        return await AuthService.check_auth_status(body.token)
+        return await AuthService.check_auth_status(
+            body.token,
+            institution_id=(request.headers.get("x-institution-id") or "").strip() or None,
+        )
     except Exception as e:
         logger.exception("auth_status failed: %s", e)
         raise
@@ -182,27 +185,57 @@ async def register_complete(
 
 
 @router.post("/logout")
-async def logout(ctx: AuthContext = Depends(authorize())):
+async def logout(
+    ctx: AuthContext = Depends(authorize()),
+    all_units: bool = False,
+):
     """Revoke access at logout, not just on the client.
 
-    Firebase ID tokens cannot be enumerated or individually deleted, so two
-    mechanisms are used: Firebase refresh-token revocation (best effort, real
-    Firebase) and a server-side revocation stamp that ``authorize()`` enforces
-    on the very next request for tokens issued before the stamp.
+    By default only the active institution's `users` row is stamped. Multi-unit
+    users keep their other units' sessions; pass `?all_units=true` for an
+    explicit global logout, which stamps every row for the UID and revokes
+    Firebase refresh tokens. Single-unit users keep the legacy global revocation.
     """
     from datetime import UTC, datetime
 
+    from app.core.tenancy.context import (
+        TenantContext,
+        clear_tenant_context,
+        get_tenant_context,
+        set_tenant_context,
+        system_context,
+    )
     from app.repositories.user_repository import UserRepository
 
     revoked_at = datetime.now(UTC).replace(tzinfo=None)
-    await UserRepository().update_user(
-        ctx.user_id, {"permission_revoked_at": revoked_at}
-    )
-
-    uid = ctx.uid
-    if uid:
+    repo = UserRepository()
+    global_logout = all_units or not ctx.organization_id
+    if global_logout:
+        rows = []
         try:
-            await _revoke_firebase_refresh_tokens(uid)
+            with system_context("logout"):
+                rows = await repo.get_users_by_firebase_uid(ctx.uid)
+        except Exception:
+            rows = []
+        pairs = [
+            (row.id, str(row.institution_id))
+            for row in rows
+            if isinstance(rows, list) and getattr(row, "institution_id", None)
+        ] or [(ctx.user_id, ctx.institution_id)]
+        previous = get_tenant_context()
+        for target_id, institution_id in pairs:
+            if institution_id:
+                set_tenant_context(TenantContext(tenant_id=institution_id))
+            try:
+                await repo.update_user(target_id, {"permission_revoked_at": revoked_at})
+            finally:
+                set_tenant_context(previous)
+    else:
+        await repo.update_user(ctx.user_id, {"permission_revoked_at": revoked_at})
+
+    if global_logout and ctx.uid:
+        try:
+            await _revoke_firebase_refresh_tokens(ctx.uid)
         except Exception as exc:  # emulator/offline: the stamp still revokes
             logger.warning("Firebase refresh-token revocation failed for %s: %s", ctx.user_id, exc)
 
@@ -211,7 +244,11 @@ async def logout(ctx: AuthContext = Depends(authorize())):
         action_type="LOGOUT",
         resource="AUTH",
         resource_id=ctx.user_id,
-        details={"message": "User initiated logout", "revoked_at": revoked_at.isoformat()},
+        details={
+            "message": "User initiated logout",
+            "revoked_at": revoked_at.isoformat(),
+            "all_units": global_logout,
+        },
     )
     return {"success": True, "message": "Successfully logged out"}
 
@@ -234,15 +271,46 @@ async def check_account(request: Request, body: CheckAccountRequest):
     could confirm whether any user of any tenant is registered, and school
     email addresses are guessable from the school domain plus a roll number.
     """
-    from sqlalchemy import select
+    from sqlalchemy import func, select
 
     from app.core.database import get_session_factory
-    from app.core.tenancy.host import tenant_from_request
+    from app.core.tenancy.context import system_context
+    from app.core.tenancy.host import resolve_host_from_request, tenant_from_request
+    from app.models.institution import Institution
     from app.models.user import User
 
     email = body.email.strip().lower()
+    host = await resolve_host_from_request(request)
 
-    # The tenant this request is for. No hostname, no tenant, no answer.
+    if host.institution_id:
+        institution_id = host.institution_id
+    elif host.organization_id:
+        # Org portal: scope the answer strictly to active institutions of this org.
+        with system_context("check-account-org"):
+            factory = get_session_factory()
+            async with factory() as session:
+                inst_ids = (
+                    await session.execute(
+                        select(Institution.id).where(
+                            Institution.organization_id == host.organization_id,
+                            Institution.status == "active",
+                        )
+                    )
+                ).scalars().all()
+                if not inst_ids:
+                    return {"registered": False, "email": email, "scoped": True}
+                found = (
+                    await session.execute(
+                        select(User.id).where(
+                            User.institution_id.in_(inst_ids),
+                            func.lower(User.email) == email,
+                            User.is_active.is_(True),
+                        )
+                    )
+                ).first()
+        return {"registered": found is not None, "email": email, "scoped": True}
+
+    # Legacy institution-host path. No hostname, no tenant, no answer.
     institution_id = await tenant_from_request(request)
     if not institution_id:
         return {"registered": False, "email": email, "scoped": False}
