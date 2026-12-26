@@ -48,10 +48,11 @@ def run_migrations_online() -> None:
         # Never set in app runtime.
         if os.environ.get("MIGRATION_PLATFORM_BYPASS") == "1":
             connection.exec_driver_sql("SET app.current_platform = 'true'")
+            # End SQLAlchemy 2's autobegin before Alembic opens its transaction.
+            connection.commit()
         context.configure(
             connection=connection,
             target_metadata=target_metadata,
-            transaction_per_migration=True,
         )
         with context.begin_transaction():
             context.run_migrations()
