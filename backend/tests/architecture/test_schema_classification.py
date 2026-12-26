@@ -31,6 +31,7 @@ PLATFORM_MANAGED_TABLES = {
     "organization_domains",
     "organization_members",
     "organizations",
+    "org_cost_allocations",
     "token_blacklist",
     "used_nonces",
 }
