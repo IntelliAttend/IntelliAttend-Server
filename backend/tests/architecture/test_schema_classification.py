@@ -32,6 +32,9 @@ PLATFORM_MANAGED_TABLES = {
     "organization_members",
     "organizations",
     "org_cost_allocations",
+    "org_settlement_transfers",
+    "org_shared_services",
+    "fee_receipt_allocations",
     "token_blacklist",
     "used_nonces",
 }
