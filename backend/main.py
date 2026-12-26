@@ -666,6 +666,7 @@ from app.api.v1 import (
     workflow as workflow_api,
 )
 from app.api.v1.board_context import router as board_context_router
+from app.api.v1.board_security import router as board_security_router
 from app.api.v1.board_update import router as board_update_router
 from app.api.v1.permissions import router as permissions_router
 from app.modules.academics.router import router as academics_router
@@ -1198,6 +1199,7 @@ app.include_router(
     dependencies=_G_BOARD + _G_BOARD_CLIENT,
 )
 app.include_router(board_context_router, tags=["SmartBoard Context"], dependencies=_G_BOARD)
+app.include_router(board_security_router, tags=["Board Security"])
 app.include_router(
     board_update_router, prefix="/api/v1/board", tags=["Board Updates"], dependencies=_G_BOARD
 )

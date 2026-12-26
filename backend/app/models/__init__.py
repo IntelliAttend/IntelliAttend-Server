@@ -39,6 +39,7 @@ from app.models.board_config import BoardConfig
 from app.models.board_drift_log import BoardDriftLog
 from app.models.board_heartbeat import BoardHeartbeat
 from app.models.board_profile import BoardProfile
+from app.models.board_security_event import BoardSecurityEvent
 from app.models.board_update_log import BoardUpdateLog
 from app.models.calendar_day import CalendarDay
 from app.models.campus import Campus
