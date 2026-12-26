@@ -52,6 +52,10 @@ BACKFILL = {
 
 def upgrade() -> None:
     bind = op.get_bind()
+    # FORCE RLS on users/institution_domains is already armed by earlier
+    # revisions; backfilling child rows needs the full parent set. Scoped to
+    # this migration transaction only.
+    bind.execute(sa.text("SET LOCAL app.current_platform = 'true'"))
     for table, sql in BACKFILL.items():
         op.add_column(
             table,
