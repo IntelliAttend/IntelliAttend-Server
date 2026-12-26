@@ -1,3 +1,4 @@
+import os
 from logging.config import fileConfig
 
 from sqlalchemy import engine_from_config, pool
@@ -42,6 +43,11 @@ def run_migrations_online() -> None:
         poolclass=pool.NullPool,
     )
     with connectable.connect() as connection:
+        # Out-of-band owner migrations backfill tenant tables whose FORCE RLS
+        # is already armed; allow the migration session to see all campuses.
+        # Never set in app runtime.
+        if os.environ.get("MIGRATION_PLATFORM_BYPASS") == "1":
+            connection.exec_driver_sql("SET app.current_platform = 'true'")
         context.configure(
             connection=connection,
             target_metadata=target_metadata,
