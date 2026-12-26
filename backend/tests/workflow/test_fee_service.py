@@ -508,6 +508,72 @@ async def test_a_refund_moves_through_the_workflow_to_paid(session):
 
 
 @pytest.mark.asyncio
+async def test_approve_refund_is_workflow_gated_idempotent_and_payable(session):
+    from app.core.workflow import CapabilityDeniedError
+    from app.models.workflow import WorkflowDefinition, WorkflowTransition
+
+    session.add(
+        WorkflowDefinition(
+            id="fee.refund",
+            module_code="fees",
+            entity="fee_refund",
+            name="Fee refund approval",
+            initial_state="requested",
+            version=1,
+            is_active=True,
+        )
+    )
+    session.add_all(
+        [
+            WorkflowTransition(
+                workflow_code="fee.refund",
+                from_state="requested",
+                action="approve",
+                to_state="approved",
+                label="Approve refund",
+                required_capability="refund:approve",
+                order=0,
+            ),
+            WorkflowTransition(
+                workflow_code="fee.refund",
+                from_state="approved",
+                action="pay",
+                to_state="paid",
+                label="Mark paid",
+                required_capability="refund:pay",
+                is_terminal=True,
+                order=1,
+            ),
+        ]
+    )
+    await session.commit()
+
+    refund = await FeeService.request_refund(
+        student_id="26-001@tenant_a", amount=500.0, session=session
+    )
+
+    with pytest.raises(CapabilityDeniedError):
+        await FeeService.approve_refund(
+            refund["id"], actor_id="u-2", actor_capabilities=[], session=session
+        )
+
+    approved = await FeeService.approve_refund(
+        refund["id"], actor_id="u-2", actor_capabilities=["refund:approve"], session=session
+    )
+    assert approved["status"] == "approved"
+
+    replay = await FeeService.approve_refund(
+        refund["id"], actor_id="u-2", actor_capabilities=["refund:approve"], session=session
+    )
+    assert replay == approved
+
+    paid = await FeeService.mark_refund_paid(
+        refund["id"], actor_id="u-2", actor_capabilities=["refund:pay"], session=session
+    )
+    assert paid["status"] == "paid"
+
+
+@pytest.mark.asyncio
 async def test_a_non_positive_receipt_is_refused(session):
     with pytest.raises(FeeError):
         await FeeService.collect(

@@ -2372,6 +2372,85 @@ class FeeService:
     # refunds - payout
     # ------------------------------------------------------------------
     @staticmethod
+    async def approve_refund(
+        refund_id: str,
+        *,
+        actor_id: str | None = None,
+        actor_capabilities: list[str] | None = None,
+        session: AsyncSession | None = None,
+    ) -> dict[str, Any]:
+        """Approve a requested refund through the ``fee.refund`` workflow."""
+        if session is not None:
+            return await FeeService._approve_refund_in(
+                session, refund_id, actor_id, actor_capabilities
+            )
+        factory = get_session_factory()
+        async with factory() as own:
+            out = await FeeService._approve_refund_in(
+                own, refund_id, actor_id, actor_capabilities
+            )
+            await own.commit()
+            return out
+
+    @staticmethod
+    async def _approve_refund_in(
+        session: AsyncSession,
+        refund_id: str,
+        actor_id: str | None,
+        actor_capabilities: list[str] | None = None,
+    ) -> dict[str, Any]:
+        refund = (
+            await session.execute(
+                scope_select(select(FeeRefund).where(FeeRefund.id == refund_id), FeeRefund)
+            )
+        ).scalar_one_or_none()
+        if refund is None:
+            raise FeeNotFoundError(f"No refund {refund_id!r}")
+
+        if not refund.workflow_instance_id:
+            raise FeeStateError("Refund has no workflow instance")
+        instance = await WorkflowEngine.get_instance(session, refund.workflow_instance_id)
+        if instance is None:
+            raise FeeStateError("Refund workflow instance not found")
+
+        approve_moves = [
+            tr
+            for tr in await WorkflowEngine.transitions_for(
+                session, refund.workflow_code, instance.state
+            )
+            if tr.action == "approve"
+        ]
+        if not approve_moves:
+            # Idempotent replay once approved (or already paid out).
+            if refund.status in ("approved", "paid"):
+                return {"id": refund.id, "status": refund.status, "amount": refund.amount}
+            raise FeeStateError(
+                f"Refund cannot be approved from workflow state {instance.state!r}"
+            )
+
+        # Pass the caller's real permissions through — never fabricate the
+        # seeded capability so unauthorized service callers are rejected.
+        await WorkflowEngine.act(
+            instance_id=refund.workflow_instance_id,
+            action="approve",
+            actor_id=actor_id,
+            actor_capabilities=list(actor_capabilities or []),
+            session=session,
+        )
+
+        refund.status = "approved"
+        await session.flush()
+        await record_tenant_audit(
+            session,
+            institution_id=refund.institution_id,
+            actor_id=actor_id or "system",
+            action="fee.refund.approved",
+            target_id=refund.id,
+            detail={"student_id": refund.student_id, "amount": float(refund.amount or 0), "receipt_id": refund.receipt_id, "workflow_instance_id": refund.workflow_instance_id},
+        )
+        return {"id": refund.id, "status": refund.status, "amount": refund.amount}
+
+    @staticmethod
     async def mark_refund_paid(
         refund_id: str,
         *,

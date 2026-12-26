@@ -1,7 +1,7 @@
 """Phase 2: org_cost_allocations for wing-wise P&L.
 
-Revision ID: qa0116_org_cost_allocations
-Revises: qa0115_org_shell
+Revision ID: qa0118_org_cost_allocations
+Revises: qa0117_org_shell
 
 Defensive/idempotent DDL; no existing RLS policy is modified.
 """
@@ -11,8 +11,8 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
-revision = "qa0116_org_cost_allocations"
-down_revision = "qa0115_org_shell"
+revision = "qa0118_org_cost_allocations"
+down_revision = "qa0117_org_shell"
 branch_labels = None
 depends_on = None
 

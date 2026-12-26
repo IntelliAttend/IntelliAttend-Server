@@ -534,6 +534,19 @@ class AdmissionAct(BaseModel):
     )
 
 
+class AdmissionCommit(AdmissionCreate):
+    """Unified intake: create the admission and student in one call.
+
+    ``admission_no`` is supplied by hand by the office staff when they manage
+    numbering; when omitted, the tenant's series allocates one automatically.
+    """
+
+    admission_no: str | None = Field(None, max_length=40)
+    roll_number: str | None = Field(None, max_length=30)
+    academic_year: str = Field(..., min_length=4, max_length=9, description="e.g. 2026-27")
+    semester: str = Field("1", max_length=20)
+
+
 class AdmissionEnrol(BaseModel):
     """Stage 3 - create the student."""
 

@@ -110,8 +110,8 @@ async def _seed(db_factory):
 
 
 def _load_migration():
-    path = BACKEND / "alembic" / "versions" / "qa0115_org_shell.py"
-    spec = importlib.util.spec_from_file_location("qa0115_org_shell", path)
+    path = BACKEND / "alembic" / "versions" / "qa0117_org_shell.py"
+    spec = importlib.util.spec_from_file_location("qa0117_org_shell", path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod, path.read_text(encoding="utf-8")
@@ -122,9 +122,9 @@ def test_migration_is_single_head_and_defensive():
     from alembic.script import ScriptDirectory
 
     script = ScriptDirectory.from_config(Config(str(BACKEND / "alembic.ini")))
-    assert script.get_current_head() == "qa0117_org_shared_services"
+    assert script.get_current_head() == "qa0119_org_shared_services"
     mod, source = _load_migration()
-    assert mod.down_revision == "qa0114_backfill_user_roles"
+    assert mod.down_revision == "qa0116_voucher_capture_codes"
     for name in (
         "DROP INDEX IF EXISTS {name}",
         "idx_users_firebase_uid",

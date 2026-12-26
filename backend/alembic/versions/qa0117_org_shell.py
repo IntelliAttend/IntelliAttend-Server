@@ -1,7 +1,7 @@
 """Phase 1: Organization shell, central unit type and tenant-scoped user/device keys.
 
-Revision ID: qa0115_org_shell
-Revises: qa0114_backfill_user_roles
+Revision ID: qa0117_org_shell
+Revises: qa0116_voucher_capture_codes
 
 Defensive and idempotent: live dev DB (0097_slot_grids), schema/bootstrap.sql
 and the Alembic head disagree on users index/constraint names and firebase_uid
@@ -17,8 +17,8 @@ import re
 import sqlalchemy as sa
 from alembic import op
 
-revision = "qa0115_org_shell"
-down_revision = "qa0114_backfill_user_roles"
+revision = "qa0117_org_shell"
+down_revision = "qa0116_voucher_capture_codes"
 branch_labels = None
 depends_on = None
 

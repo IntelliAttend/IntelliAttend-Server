@@ -556,7 +556,7 @@ def test_phase3_migration_head_no_existing_rls_policy_modified():
 
     backend = Path(__file__).resolve().parents[2]
     script = ScriptDirectory.from_config(Config(str(backend / "alembic.ini")))
-    assert script.get_current_head() == "qa0117_org_shared_services"
-    src = (backend / "alembic" / "versions" / "qa0117_org_shared_services.py").read_text(encoding="utf-8")
+    assert script.get_current_head() == "qa0119_org_shared_services"
+    src = (backend / "alembic" / "versions" / "qa0119_org_shared_services.py").read_text(encoding="utf-8")
     assert "DROP POLICY IF EXISTS tenant_isolation ON transport_passengers" in src
     assert "ALTER TABLE fee_receipts" not in src

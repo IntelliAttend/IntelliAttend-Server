@@ -52,7 +52,7 @@ async def test_r2_status_ok_when_bucket_reachable():
     with patch("app.services.storage.r2_client.get_r2_client", return_value=client):
         result = await r2_status()
 
-    client.head_bucket.assert_called_once_with(Bucket="intelliattend-assets")
+    client.head_bucket.assert_called_once_with(Bucket="test-bucket")
     assert result["configured"] is True
     assert result["status"] == "ok"
 
@@ -98,7 +98,7 @@ async def test_list_r2_objects_maps_objects_and_pagination():
         result = await list_r2_objects(prefix="mrcet_001/", max_keys=25, continuation_token="page-1")
 
     client.list_objects_v2.assert_called_once_with(
-        Bucket="intelliattend-assets",
+        Bucket="test-bucket",
         MaxKeys=25,
         Prefix="mrcet_001/",
         ContinuationToken="page-1",

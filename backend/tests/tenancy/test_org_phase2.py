@@ -382,12 +382,12 @@ def test_phase2_migration_head_and_no_rls_changes():
     from alembic.script import ScriptDirectory
 
     script = ScriptDirectory.from_config(Config(str(Path(__file__).resolve().parents[2] / "alembic.ini")))
-    assert script.get_current_head() == "qa0117_org_shared_services"
-    path = Path(__file__).resolve().parents[2] / "alembic" / "versions" / "qa0116_org_cost_allocations.py"
-    spec = importlib.util.spec_from_file_location("qa0116_org_cost_allocations", path)
+    assert script.get_current_head() == "qa0119_org_shared_services"
+    path = Path(__file__).resolve().parents[2] / "alembic" / "versions" / "qa0118_org_cost_allocations.py"
+    spec = importlib.util.spec_from_file_location("qa0118_org_cost_allocations", path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    assert mod.down_revision == "qa0115_org_shell"
+    assert mod.down_revision == "qa0117_org_shell"
     src = path.read_text(encoding="utf-8")
     assert "DROP POLICY" not in src and "CREATE POLICY" not in src
     assert "SET LOCAL TRANSACTION READ ONLY" not in src

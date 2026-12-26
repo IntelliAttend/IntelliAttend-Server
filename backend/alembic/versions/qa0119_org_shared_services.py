@@ -1,7 +1,7 @@
 """Phase 3: shared services bridge, cross-wing origins and fee settlement ledger.
 
-Revision ID: qa0117_org_shared_services
-Revises: qa0116_org_cost_allocations
+Revision ID: qa0119_org_shared_services
+Revises: qa0118_org_cost_allocations
 
 Defensive/idempotent DDL. Existing RLS policies on existing tables are NOT
 modified; only the NEW transport_passengers table gets the standard 0066 policy.
@@ -13,8 +13,8 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
-revision = "qa0117_org_shared_services"
-down_revision = "qa0116_org_cost_allocations"
+revision = "qa0119_org_shared_services"
+down_revision = "qa0118_org_cost_allocations"
 branch_labels = None
 depends_on = None
 

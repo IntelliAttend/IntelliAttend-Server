@@ -17,6 +17,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.core.tenancy.context import tenant_scope
 from app.models import (
+    AcademicTerm,
     AccountsSettings,
     Admission,
     Cheque,
@@ -27,14 +28,15 @@ from app.models import (
     LedgerEntry,
     User,
     Voucher,
-    AcademicTerm,
 )
 from app.models.base import Base
 from app.modules.accounts.service import AccountsError, AccountsService
 
 TENANT = "inst-cheques"
 OTHER_TENANT = "inst-cheques-other"
-TODAY = date.today()
+from app.core.time import tenant_today
+
+TODAY = tenant_today()
 
 
 async def _setup(monkeypatch):

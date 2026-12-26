@@ -1,4 +1,5 @@
 import os
+import re
 from typing import List, Optional
 
 from pydantic import field_validator, model_validator
@@ -6,6 +7,22 @@ from pydantic_settings import BaseSettings
 
 #: Environment names that are treated as production.
 PRODUCTION_ENVIRONMENTS = frozenset({"production", "prod"})
+
+#: Environments where object storage must be real Cloudflare R2. Local disk
+#: storage is for development only; staging and production fail closed.
+R2_REQUIRED_ENVIRONMENTS = PRODUCTION_ENVIRONMENTS | {"staging"}
+
+#: Cloudflare R2 bucket naming rule: 3-63 lowercase letters/digits/hyphens,
+#: starting and ending with a letter or digit.
+R2_BUCKET_NAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$")
+
+#: Bucket naming convention: intelliattend-<environment>-<purpose>.
+#: Production keeps its legacy bucket until the explicit cutover; staging must
+#: never point at either name, and production must never point at a staging one.
+STAGING_R2_BUCKET_PREFIX = "intelliattend-staging-"
+PRODUCTION_R2_BUCKET_NAMES = frozenset(
+    {"intelliattend-assets", "intelliattend-production-assets"}
+)
 
 #: Secrets that are long enough to pass a length check and still be worthless.
 WEAK_SECRETS = frozenset(
@@ -191,11 +208,12 @@ class Settings(BaseSettings):
     ARTIFACT_TENANT_MAX_BYTES: int = 50 * 1024 * 1024 * 1024  # 50 GB per tenant
     ARTIFACT_USER_MAX_BYTES: int = 5 * 1024 * 1024 * 1024  # 5 GB per user
 
-    # R2 Cloud Object Storage
+    # R2 Cloud Object Storage. Bucket is explicit per environment — no shared
+    # default that could point staging at the production bucket.
     R2_ACCOUNT_ID: str = ""
     R2_ACCESS_KEY_ID: str = ""
     R2_SECRET_ACCESS_KEY: str = ""
-    R2_BUCKET_NAME: str = "intelliattend-assets"
+    R2_BUCKET_NAME: str = ""
 
     # ClamAV
     CLAMAV_ENABLED: bool = False
@@ -352,32 +370,78 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_r2_configuration(self) -> "Settings":
-        """R2 credentials are all-or-nothing.
+        """Object storage is explicit: no implicit bucket, no silent fallback.
 
-        A half-configured R2 (account id set, keys empty) still builds a boto3
-        client, so the service looks configured and every upload fails at
-        request time. Leaving all three empty is valid: local and staging
-        degrade on purpose.
+        - Credentials are all-or-nothing: a half-configured R2 looks healthy
+          and fails on every upload.
+        - Staging and production must use R2; local disk is development-only.
+        - The R2 adapter always requires credentials and an explicit bucket.
         """
+        adapter = self.STORAGE_ADAPTER.strip().lower()
+        if adapter not in {"r2", "local"}:
+            raise ValueError("STORAGE_ADAPTER must be 'r2' or 'local'.")
+
         account, key, secret = (
-            self.R2_ACCOUNT_ID,
-            self.R2_ACCESS_KEY_ID,
-            self.R2_SECRET_ACCESS_KEY,
+            self.R2_ACCOUNT_ID.strip(),
+            self.R2_ACCESS_KEY_ID.strip(),
+            self.R2_SECRET_ACCESS_KEY.strip(),
         )
-        present = [bool(value and value.strip()) for value in (account, key, secret)]
+        self.STORAGE_ADAPTER = adapter
+        self.R2_ACCOUNT_ID = account
+        self.R2_ACCESS_KEY_ID = key
+        self.R2_SECRET_ACCESS_KEY = secret
+        self.R2_BUCKET_NAME = self.R2_BUCKET_NAME.strip()
+        present = [bool(value) for value in (account, key, secret)]
         if any(present) and not all(present):
             raise ValueError(
                 "R2_ACCOUNT_ID, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY must "
-                "all be set together. Leave all three empty to disable R2."
+                "all be set together. Leave all three empty only with "
+                "STORAGE_ADAPTER=local in development."
             )
-        if self.STORAGE_ADAPTER.strip().lower() not in {"r2", "local"}:
-            raise ValueError("STORAGE_ADAPTER must be 'r2' or 'local'.")
+
+        environment = self.ENVIRONMENT.strip().lower()
+        if environment in R2_REQUIRED_ENVIRONMENTS and adapter != "r2":
+            raise ValueError(
+                "STORAGE_ADAPTER must be 'r2' in staging and production; "
+                "local disk storage is not allowed."
+            )
+
+        if adapter == "r2":
+            if not all(present):
+                raise ValueError(
+                    "R2_ACCOUNT_ID, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY "
+                    "must all be set when STORAGE_ADAPTER=r2."
+                )
+            bucket = self.R2_BUCKET_NAME
+            if not bucket:
+                raise ValueError(
+                    "R2_BUCKET_NAME must be set explicitly when STORAGE_ADAPTER=r2."
+                )
+            if not R2_BUCKET_NAME_PATTERN.match(bucket):
+                raise ValueError(
+                    "R2_BUCKET_NAME must be 3-63 lowercase letters, digits or "
+                    "hyphens, and must start and end with a letter or digit."
+                )
+            if (
+                environment == "staging"
+                and bucket in PRODUCTION_R2_BUCKET_NAMES
+            ):
+                raise ValueError(
+                    "Staging must not use a production R2 bucket; use a "
+                    f"bucket named {STAGING_R2_BUCKET_PREFIX}<purpose>."
+                )
+            if (
+                environment in PRODUCTION_ENVIRONMENTS
+                and bucket.startswith(STAGING_R2_BUCKET_PREFIX)
+            ):
+                raise ValueError(
+                    "Production must not use a staging R2 bucket."
+                )
+
         if self.ARTIFACT_TENANT_MAX_BYTES <= 0 or self.ARTIFACT_USER_MAX_BYTES <= 0:
             raise ValueError("Artifact byte limits must be positive.")
         if self.ARTIFACT_USER_MAX_BYTES > self.ARTIFACT_TENANT_MAX_BYTES:
             raise ValueError("A user limit cannot exceed the tenant limit.")
-        if not self.R2_BUCKET_NAME.strip():
-            raise ValueError("R2_BUCKET_NAME must not be empty.")
         return self
 
     @model_validator(mode="after")
@@ -420,19 +484,6 @@ class Settings(BaseSettings):
             raise ValueError(
                 "CORS_ORIGINS must not contain '*' in production. "
                 "List the origins that actually need the API."
-            )
-
-        if self.STORAGE_ADAPTER.strip().lower() == "r2" and not all(
-            value.strip()
-            for value in (
-                self.R2_ACCOUNT_ID,
-                self.R2_ACCESS_KEY_ID,
-                self.R2_SECRET_ACCESS_KEY,
-            )
-        ):
-            raise ValueError(
-                "R2 credentials must be set in production. Resources and "
-                "board media uploads cannot work without object storage."
             )
 
         return self

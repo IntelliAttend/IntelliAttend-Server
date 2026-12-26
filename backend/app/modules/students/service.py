@@ -160,6 +160,45 @@ class StudentService:
             )
             avg_pct = (await session.execute(avg_stmt)).scalar() or 0
 
+            # Read-only admission & committed-fee context (single source of truth:
+            # the admission record created by unified intake).
+            admission_context = None
+            try:
+                from app.models.admission import Admission
+                from app.models.fee import FeeStructure
+
+                adm_stmt = (
+                    scope_select(
+                        select(
+                            Admission.admission_no,
+                            Admission.application_no,
+                            Admission.fee_structure_id,
+                            Admission.fee_selected_at,
+                            Admission.admission_date,
+                            Admission.state,
+                            FeeStructure.name.label("fee_structure_name"),
+                        ),
+                        Admission,
+                    )
+                    .outerjoin(FeeStructure, Admission.fee_structure_id == FeeStructure.id)
+                    .where(Admission.student_id == row.student_id)
+                    .order_by(Admission.enrolled_at.desc())
+                    .limit(1)
+                )
+                arow = (await session.execute(adm_stmt)).first()
+                if arow is not None:
+                    admission_context = {
+                        "admission_no": arow.admission_no,
+                        "application_no": arow.application_no,
+                        "fee_structure_id": arow.fee_structure_id,
+                        "fee_structure_name": arow.fee_structure_name,
+                        "fee_selected_at": arow.fee_selected_at,
+                        "admission_date": arow.admission_date,
+                        "state": arow.state,
+                    }
+            except Exception:
+                logger.exception("could not load admission context for student %s", row.student_id)
+
             return {
                 "id": row.student_id,
                 "name": row.name,
@@ -198,6 +237,7 @@ class StudentService:
                 "photo_url": row.photo_url,
                 "village": row.village,
                 "category": row.category,
+                "admission_context": admission_context,
                 "enrollments": [
                     {
                         "course_code": e.course_code,

@@ -19,6 +19,10 @@ logging.Logger.event = logger_event
 # test-only values and never leave the machine.
 os.environ["QR_SECRET_KEY"] = "test_qr_secret_key_for_unit_tests_only"
 os.environ["JWT_SECRET"] = "test_jwt_secret_key_for_unit_tests_only"
+# Unit tests use explicit local storage with no R2 credentials. R2 adapter
+# behavior is exercised with mocked clients; the live R2 check runs in deploy.
+os.environ["STORAGE_ADAPTER"] = "local"
+os.environ["R2_BUCKET_NAME"] = "test-bucket"
 # The app builds its engine with `create_async_engine`, so the URL MUST use an
 # async driver. A plain "sqlite://" URL makes SQLAlchemy raise
 # InvalidRequestError("The asyncio extension requires an async driver") at import

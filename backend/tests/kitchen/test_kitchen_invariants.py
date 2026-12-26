@@ -35,7 +35,9 @@ from app.modules.kitchen.service import KitchenService
 
 TENANT = "mrcet"
 OTHER = "other"
-TODAY = date.today()
+from app.core.time import tenant_today
+
+TODAY = tenant_today()
 
 _TABLES = (
     "institutions",

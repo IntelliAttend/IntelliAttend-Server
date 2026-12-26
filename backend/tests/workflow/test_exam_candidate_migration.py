@@ -1,4 +1,4 @@
-﻿"""Static guardrails for the 0098 candidate/selection migration.
+"""Static guardrails for the 0098 candidate/selection migration.
 
 The migration itself is not executed here. These tests pin the revision
 chain and the safety-critical DDL so a future edit cannot silently drop the
@@ -27,8 +27,9 @@ def test_migration_is_the_single_head_after_0097() -> None:
     # (stale category CHECK cleanup) extend this chain, so the single head sits
     # after 0098, not at it.
     # Our four forward-only hardening revisions sit on top of 0102.
-    # Phase 3 adds qa0117_org_shared_services on top of qa0116_org_cost_allocations.
-    assert script.get_current_head() == "qa0117_org_shared_services"
+    # Integration: our 3 org migrations (qa0117..qa0119) sit on top of
+    # origin/school-dev's qa0116_voucher_capture_codes head.
+    assert script.get_current_head() == "qa0119_org_shared_services"
     revision = script.get_revision("0098_exam_paper_candidates")
     assert revision is not None
     assert revision.down_revision == "0097_exam_section_metadata"
@@ -136,5 +137,3 @@ def test_migration_preserves_existing_records_on_downgrade() -> None:
     assert 'op.drop_table("exam_paper_groups")' in source
     assert 'op.drop_column("exam_papers", "group_id")' in source
     assert 'op.drop_table("exam_papers")' not in source
-
-
