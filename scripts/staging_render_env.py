@@ -32,6 +32,7 @@ R2_ENV_VARS = (
 )
 
 MANAGED_PREFIXES = (
+    "DATABASE_URL=",
     "STORAGE_ADAPTER=",
     "STORAGE_LOCAL_PATH=",
     "R2_ACCOUNT_ID=",
@@ -86,8 +87,16 @@ def render_staging_env(
     values = validate_staging_r2_env(r2)
     origins: list[str] = []
     kept: list[str] = []
+    database_url: str | None = None
     for line in text.splitlines():
-        if line.startswith("CORS_ORIGINS="):
+        if line.startswith("DATABASE_URL="):
+            # Staging app runtime must connect as the non-superuser, NOBYPASSRLS role.
+            database_url = re.sub(
+                r"^(DATABASE_URL=[^:]+://)intelliattend:",
+                r"\1intelliattend_app:",
+                line,
+            )
+        elif line.startswith("CORS_ORIGINS="):
             origins.extend(re.findall(r'https?://[^"\s,\]]+', line))
         elif line.startswith(MANAGED_PREFIXES):
             continue
@@ -98,6 +107,7 @@ def render_staging_env(
 
     kept.extend(
         [
+            *( [database_url] if database_url else [] ),
             f"PUBLIC_APP_URL={admin_origin}",
             "CORS_ORIGINS=" + json.dumps(origins),
             r"CORS_ORIGIN_REGEX=^https://[a-z0-9-]+\.intelliattend\.app$",
