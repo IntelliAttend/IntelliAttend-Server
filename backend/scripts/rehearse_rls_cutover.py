@@ -61,12 +61,19 @@ RLS_MIGRATION = "0066_rls_tenant_policies"
 # current ORM metadata already has (e.g. institution_roles from 0068).
 RLS_MIGRATION_PREFIX = "0065_discipline_messaging"
 
+# The committed schema/bootstrap.sql snapshot predates the examination module.
+# Stamp it here so the normal migrate step replays the missing revisions
+# (0120 -> 0093_examination_management -> ... -> 0100_standard_register_header)
+# instead of treating the stale snapshot as head.
+SNAPSHOT_STAMP_REVISION = "0120_merge_idcard_schooldev"
+
 # The role the application must connect as once the backstop is armed.
 RUNTIME_ROLE = "intelliattend_app"
 
 # The tables the probe reads and writes.
 PROBE_TABLE = "departments"
 PROBE_INSTITUTIONS = ("rls_rehearse_a", "rls_rehearse_b")
+PROBE_ORG_ID = "org_rls_rehearse"
 
 # Database names this script considers a development database.
 DEV_DB_MARKERS = ("dev", "test", "local", "sandbox")
@@ -165,6 +172,40 @@ def _alembic_upgrade(
     return proc.returncode == 0, output.strip()
 
 
+def _lineage_covers_rls(revision: str | None, backend_dir: str) -> bool:
+    """True if ``revision`` is the RLS migration or a descendant of it.
+
+    Revision ids after the numeric era (e.g. ``w1b2c3d4e5f6``) cannot be
+    compared with a numeric-prefix trick. Ask Alembic for the lineage instead
+    so a successful upgrade to a letter-prefixed head is not misreported as a
+    failed cutover.
+    """
+    if not revision:
+        return False
+    if revision == RLS_MIGRATION:
+        return True
+    try:
+        from alembic.config import Config
+        from alembic.script import ScriptDirectory
+
+        script = ScriptDirectory.from_config(
+            Config(str(Path(backend_dir) / "alembic.ini"))
+        )
+        descendants: set[str] = set()
+        frontier = [RLS_MIGRATION]
+        while frontier:
+            current = frontier.pop()
+            for rev in script.walk_revisions():
+                down = rev.down_revision
+                downs = down if isinstance(down, tuple) else (down,)
+                if current in downs and rev.revision not in descendants:
+                    descendants.add(rev.revision)
+                    frontier.append(rev.revision)
+        return revision in descendants
+    except Exception:  # noqa: BLE001 - reporting only, never blocks a step
+        return False
+
+
 # ── the steps ────────────────────────────────────────────────────────────
 
 
@@ -174,14 +215,17 @@ def _bootstrap_dev_schema(conn, dsn: str, backend_dir: str) -> tuple[bool, str]:
     Development only. Migration 0001 is a no-op baseline, so a brand-new
     database cannot reach head with ``alembic upgrade head`` alone. Loading
     ``schema/bootstrap.sql`` (the same snapshot ``bootstrap_empty_db.py`` uses)
-    gives a complete head schema - including the RLS policies and FORCE
-    settings - and stamping head makes ``alembic upgrade head`` a no-op.
+    creates the schema that existed when the snapshot was taken - including
+    its RLS policies and FORCE settings.
 
-    The previous approach (create from ORM metadata, stamp at
-    ``RLS_MIGRATION_PREFIX``, then replay every migration) broke as the schema
-    grew: tables created by later migrations (e.g. ``institution_roles`` in
-    0068) already existed from ``metadata.create_all()``, so the replay failed
-    with DuplicateTable before any isolation check could run.
+    The snapshot predates the examination-management migrations (and the
+    ID-card branch), so stamping it at ``head`` would make ``alembic upgrade
+    head`` a no-op and leave newer tables (e.g. ``exam_paper_groups``) absent.
+    Stamp at the last revision represented by the snapshot instead: the
+    ID-card/school-dev merge point ``0120_merge_idcard_schooldev``. The normal
+    ``migrate`` step then replays only the missing exam chain onto this
+    database. Replaying from ORM ``metadata.create_all()`` is still wrong: it
+    creates tables that later migrations also create (DuplicateTable).
 
     In production the schema already exists and this must not run.
     """
@@ -200,7 +244,7 @@ def _bootstrap_dev_schema(conn, dsn: str, backend_dir: str) -> tuple[bool, str]:
         return False, f"could not load schema snapshot: {exc}"
 
     stamped = subprocess.run(
-        [sys.executable, "-m", "alembic", "stamp", "head"],
+        [sys.executable, "-m", "alembic", "stamp", SNAPSHOT_STAMP_REVISION],
         cwd=backend_dir,
         env=_subprocess_env(dsn),
         capture_output=True,
@@ -208,7 +252,10 @@ def _bootstrap_dev_schema(conn, dsn: str, backend_dir: str) -> tuple[bool, str]:
     )
     if stamped.returncode != 0:
         return False, (stamped.stdout or "") + (stamped.stderr or "")
-    return True, f"head schema loaded from {snapshot.name} and stamped at head"
+    return True, (
+        f"schema loaded from {snapshot.name} and stamped at "
+        f"{SNAPSHOT_STAMP_REVISION}; migrations replay to head in the next step"
+    )
 
 
 def _run_postgres_tests(dsn: str, backend_dir: str) -> tuple[bool, str]:
@@ -282,12 +329,7 @@ def step_migrate(
     # 0066 to be the literal head made every subsequent migration look like a
     # failed cutover even though the policies were still correct (step 4 checks
     # them directly).
-    applied = bool(
-        revision
-        and len(revision) >= 4
-        and revision[:4].isdigit()
-        and int(revision[:4]) >= int(RLS_MIGRATION[:4])
-    )
+    applied = _lineage_covers_rls(revision, backend_dir)
     return Step(
         name="migrate",
         passed=ok and applied,
@@ -420,15 +462,15 @@ def step_policies(conn) -> Step:
 
     problems = []
     if missing_policy:
-        problems.append(f"{len(missing_policy)} table(s) without the tenant policy")
+        problems.append(f"{len(missing_policy)} table(s) without the tenant policy: {sorted(missing_policy)}")
     if old_gate:
-        problems.append(f"{len(old_gate)} table(s) still carrying the old login gate")
+        problems.append(f"{len(old_gate)} table(s) still carrying the old login gate: {sorted(old_gate)}")
     if not_forced:
-        problems.append(f"{len(not_forced)} table(s) without FORCE")
+        problems.append(f"{len(not_forced)} table(s) without FORCE: {sorted(not_forced)}")
     if not_enabled:
         problems.append(
             f"{len(not_enabled)} table(s) with row-level security NOT enabled "
-            "(the policy is decorative)"
+            f"(the policy is decorative): {sorted(not_enabled)}"
         )
 
     return Step(
@@ -469,16 +511,22 @@ def step_probe(conn) -> Step:
             conn.execute(
                 "SELECT set_config('app.current_institution_id', %s, true)", (tenant,)
             )
+            conn.execute(
+                "INSERT INTO organizations (id, name, slug, status, created_at, updated_at) "
+                "VALUES (%s, 'RLS Rehearsal', 'rls-rehearse', 'active', now(), now()) "
+                "ON CONFLICT (id) DO NOTHING",
+                (PROBE_ORG_ID,),
+            )
             # Raw SQL does not apply the ORM defaults, so every NOT NULL
             # column on institutions must be supplied explicitly.
             conn.execute(
-                "INSERT INTO institutions (id, name, code, slug, legal_name, "
+                "INSERT INTO institutions (id, organization_id, name, code, slug, legal_name, "
                 "display_name, institution_type, timezone, isolation_mode, status, "
                 "country, fiscal_year_start_month, progression_rule, created_at, updated_at) "
-                "VALUES (%s, 'RLS Rehearsal', %s, %s, 'RLS Rehearsal', 'RLS Rehearsal', "
+                "VALUES (%s, %s, 'RLS Rehearsal', %s, %s, 'RLS Rehearsal', 'RLS Rehearsal', "
                 "'college', 'UTC', 'pool', 'active', 'IN', 7, 'annual_grade', now(), now()) "
                 "ON CONFLICT (id) DO NOTHING",
-                (tenant, short, f"reh-rls-rehearse-{index}"),
+                (tenant, PROBE_ORG_ID, short, f"reh-rls-rehearse-{index}"),
             )
             conn.execute(
                 "INSERT INTO departments (id, institution_id, name, code, created_at) "
@@ -573,16 +621,22 @@ def step_platform_bypass(conn) -> Step:
             conn.execute(
                 "SELECT set_config('app.current_institution_id', %s, true)", (tenant,)
             )
+            conn.execute(
+                "INSERT INTO organizations (id, name, slug, status, created_at, updated_at) "
+                "VALUES (%s, 'RLS Rehearsal', 'rls-rehearse', 'active', now(), now()) "
+                "ON CONFLICT (id) DO NOTHING",
+                (PROBE_ORG_ID,),
+            )
             # Raw SQL does not apply the ORM defaults, so every NOT NULL
             # column on institutions must be supplied explicitly.
             conn.execute(
-                "INSERT INTO institutions (id, name, code, slug, legal_name, "
+                "INSERT INTO institutions (id, organization_id, name, code, slug, legal_name, "
                 "display_name, institution_type, timezone, isolation_mode, status, "
                 "country, fiscal_year_start_month, progression_rule, created_at, updated_at) "
-                "VALUES (%s, 'RLS Rehearsal', %s, %s, 'RLS Rehearsal', 'RLS Rehearsal', "
+                "VALUES (%s, %s, 'RLS Rehearsal', %s, %s, 'RLS Rehearsal', 'RLS Rehearsal', "
                 "'college', 'UTC', 'pool', 'active', 'IN', 7, 'annual_grade', now(), now()) "
                 "ON CONFLICT (id) DO NOTHING",
-                (tenant, short, f"reh-rls-rehearse-{index}"),
+                (tenant, PROBE_ORG_ID, short, f"reh-rls-rehearse-{index}"),
             )
             conn.execute(
                 "INSERT INTO departments (id, institution_id, name, code, created_at) "
@@ -665,11 +719,13 @@ def run(
                 return 1
 
         steps.append(step_preflight(conn, dsn))
-        # The bootstrap creates every ORM table, so replaying every migration
-        # after 0065 would try to recreate them (0067, 0071-0077 do exactly
-        # that). Upgrade only to the policy migration: that is the cutover
-        # being rehearsed, and later migrations do not change the policy.
-        migrate_target = RLS_MIGRATION if bootstrap else "head"
+        # The snapshot is stamped at SNAPSHOT_STAMP_REVISION (the ID-card /
+        # school-dev merge point), not at head. Only the examination chain is
+        # missing, and those migrations create new tables only - so upgrading
+        # to head is safe here and is required for the PG suite to see them.
+        # Replaying from 0002+ would still recreate existing tables; the stamp
+        # keeps the replay scoped to the revisions the snapshot predates.
+        migrate_target = "head"
         steps.append(step_migrate(conn, dsn, backend_dir, skip_migrate, migrate_target))
         steps.append(step_runtime_role(conn, dsn, dry_run, verify_only))
         steps.append(step_policies(conn))

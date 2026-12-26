@@ -174,7 +174,7 @@ class SessionRepository(BaseRepository):
         from sqlalchemy import func, select
         from sqlalchemy import update as sa_update
 
-        from app.models.attendance_session import AttendanceRecord
+        from app.models.attendance_session import AttendanceRecord, AttendanceRecordArchive
 
         session_id = data["id"]
         async with self.session_factory() as db:
@@ -223,7 +223,33 @@ class SessionRepository(BaseRepository):
                         return existing
 
                 if existing.status == SessionStatus.CLOSED:
-                    # Reopen: purge stale records, then reset to PREPARING
+                    # ATTENDANCE-006: archive displaced marks instead of
+                    # deleting them. Deletion orphaned audit rows and made a
+                    # same-slot restart unrecoverable.
+                    stale = (
+                        await db.execute(
+                            scope_select(
+                                select(AttendanceRecord), AttendanceRecord
+                            ).where(AttendanceRecord.session_id == session_id)
+                        )
+                    ).scalars().all()
+                    for mark in stale:
+                        db.add(
+                            AttendanceRecordArchive(
+                                id=mark.id,
+                                institution_id=mark.institution_id,
+                                session_id=mark.session_id,
+                                student_id=mark.student_id,
+                                status=mark.status,
+                                confidence_score=mark.confidence_score,
+                                device_id=mark.device_id,
+                                ip_address=mark.ip_address,
+                                user_agent=mark.user_agent,
+                                scanned_at=mark.scanned_at,
+                                created_at=mark.created_at,
+                            )
+                        )
+                    await db.flush()
                     await db.execute(
                         sa_delete(AttendanceRecord).where(AttendanceRecord.session_id == session_id)
                     )

@@ -3,6 +3,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.core.authorization import AuthContext, authorize
+from app.core.rbac.permissions import Permission
 from app.modules.leaves.schemas import LeaveApplyRequest
 from app.modules.leaves.service import LeaveService
 
@@ -22,7 +23,7 @@ async def my_leaves(
 @router.post("/leaves", status_code=status.HTTP_201_CREATED)
 async def apply_leave(
     body: LeaveApplyRequest,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.LEAVE_VIEW])),
 ):
     try:
         return await LeaveService.apply_student(
@@ -32,6 +33,7 @@ async def apply_leave(
             from_date=body.from_date,
             to_date=body.to_date,
             reason=body.reason,
+            attachment_ids=body.attachment_ids,
         )
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))
@@ -40,7 +42,7 @@ async def apply_leave(
 @router.post("/leaves/{request_id}/cancel")
 async def cancel_leave(
     request_id: str,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.LEAVE_VIEW])),
 ):
     try:
         await LeaveService.cancel_student(ctx.user_id, request_id)

@@ -27,6 +27,8 @@ def _serialize_day(profile: DayProfile) -> dict[str, Any]:
     return {
         "date": profile.date.isoformat(),
         "state": profile.teaching_state,
+        "day_state": profile.day_state,
+        "is_working_day": profile.is_working_day,
         "is_teaching_day": profile.is_teaching_day,
         "follows_weekday": profile.follows_weekday,
         "timetable_date": profile.timetable_date.isoformat(),
@@ -78,7 +80,7 @@ class BoardContextService:
                             Period.grid_id == pattern.grid_id,
                             PeriodGrid.institution_id == tenant_id,
                         )
-                        .order_by(Period.start_time)
+                        .order_by(Period.start_time, Period.id)
                     )
                 ).all()
             )
@@ -98,6 +100,9 @@ class BoardContextService:
                 view["remaining_seconds"] = max(0, (end - minutes) * 60)
             return view
 
+        # Strict half-open [start, end): at 10:00:00 the 09:00-10:00 period is
+        # already over and the 10:00-11:00 period is the only match. The query
+        # orders by (start_time, id), so ties resolve deterministically.
         current_period = next(
             (
                 p
@@ -119,6 +124,20 @@ class BoardContextService:
                 tenant_id, room_id, day, at_time
             )
 
+        timetable_context = None
+        # Look up board profile for section_id
+        from app.models.board_profile import BoardProfile
+
+        bp = await self.session.scalar(
+            select(BoardProfile).where(BoardProfile.user_id == board_id, BoardProfile.institution_id == tenant_id)
+        )
+        if bp and getattr(bp, "section_id", None):
+            from app.modules.timetable.day_schedule_resolver import DayScheduleResolver
+
+            timetable_context = await DayScheduleResolver(self.session).resolve(
+                tenant_id, bp.section_id, day
+            )
+
         term = await TermResolver(self.session).current(tenant_id, day)
         payload: dict[str, Any] = {
             "tenant_id": tenant_id,
@@ -130,6 +149,7 @@ class BoardContextService:
                 "local_time": local_now.isoformat(),
             },
             "active_exam": exam_sessions[0] if exam_sessions else None,
+            "timetable": timetable_context,
             "term_id": term.id if term else None,
             "schedule_version": day_profile.primary.version_no if day_profile.primary else 1,
             "server": server_time_payload(clock),

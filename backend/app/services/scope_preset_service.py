@@ -109,7 +109,7 @@ async def apply_preset(
     root_admin_user_id: str,
 ) -> dict[str, Any]:
     """Seed the tree, bundles and root binding. Idempotent."""
-    from app.models.org_structure import OrgAssignment, OrgUnit, RoleBundle
+    from app.models.org_structure import RoleBundle, ScopeAssignment, ScopeNode
 
     spec = PRESETS.get(preset)
     if spec is None:
@@ -119,13 +119,13 @@ async def apply_preset(
     for code, name, kind, parent_code in spec["units"]:
         existing = (
             await session.execute(
-                select(OrgUnit).where(
-                    OrgUnit.institution_id == institution_id, OrgUnit.code == code
+                select(ScopeNode).where(
+                    ScopeNode.institution_id == institution_id, ScopeNode.code == code
                 )
             )
         ).scalar_one_or_none()
         if existing is None:
-            existing = OrgUnit(
+            existing = ScopeNode(
                 id=f"ou_{uuid.uuid4().hex[:20]}",
                 institution_id=institution_id,
                 parent_id=unit_ids.get(parent_code) if parent_code else None,
@@ -162,21 +162,21 @@ async def apply_preset(
     for unit_code, bundle_code in assignments:
         existing = (
             await session.execute(
-                select(OrgAssignment).where(
-                    OrgAssignment.institution_id == institution_id,
-                    OrgAssignment.org_unit_id == unit_ids[unit_code],
-                    OrgAssignment.bundle_id == bundle_ids[bundle_code],
-                    OrgAssignment.user_id == root_admin_user_id,
+                select(ScopeAssignment).where(
+                    ScopeAssignment.institution_id == institution_id,
+                    ScopeAssignment.scope_node_id == unit_ids[unit_code],
+                    ScopeAssignment.bundle_id == bundle_ids[bundle_code],
+                    ScopeAssignment.user_id == root_admin_user_id,
                 )
             )
         ).scalar_one_or_none()
         if existing is None:
             session.add(
-                OrgAssignment(
+                ScopeAssignment(
                     id=f"oa_{uuid.uuid4().hex[:20]}",
                     institution_id=institution_id,
                     user_id=root_admin_user_id,
-                    org_unit_id=unit_ids[unit_code],
+                    scope_node_id=unit_ids[unit_code],
                     bundle_id=bundle_ids[bundle_code],
                     inherit=True,
                 )

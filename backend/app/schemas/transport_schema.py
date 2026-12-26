@@ -3,7 +3,15 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+from app.core.time import validate_client_epoch
+
+
+def _bounded_epoch(value: int | None) -> int | None:
+    """Device epochs are bounded against server receipt at validation time."""
+    validate_client_epoch(value)
+    return value
 
 
 class DeviceLoginRequest(BaseModel):
@@ -28,6 +36,11 @@ class TapRequest(BaseModel):
     # an unsynced device clock (AGENTS rule 3, migrations 0040/0041).
     detected_at_utc: int | None = Field(default=None, ge=0, le=4102444800)
     device_generated_at_ms: int | None = Field(default=None, ge=0)
+
+    @field_validator("detected_at_utc")
+    @classmethod
+    def _check_detected_epoch(cls, value: int | None) -> int | None:
+        return _bounded_epoch(value)
     # Phone-filled geotag at relay time (same bounded-skew posture as
     # the UTC fill: the phone stamps what it knows when it knows it).
     lat: float | None = Field(default=None, ge=-90, le=90)
@@ -49,6 +62,11 @@ class PositionRequest(BaseModel):
     hdop: float | None = Field(default=None, ge=0, le=50)
     sats: int | None = Field(default=None, ge=0, le=64)
     recorded_at_utc: int | None = Field(default=None, ge=0, le=4102444800)
+
+    @field_validator("recorded_at_utc")
+    @classmethod
+    def _check_recorded_epoch(cls, value: int | None) -> int | None:
+        return _bounded_epoch(value)
 
 
 class PositionAccepted(BaseModel):

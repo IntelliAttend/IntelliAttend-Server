@@ -8,15 +8,16 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from app.core.config import settings
+from app.services.onboarding.gate_validator import OnboardingGatesPayload
 
 
 class DashboardResponse(BaseModel):
+    """Platform-only KPIs — never tenant operational metrics."""
     live_tenants: int
     suspended: int
     archived: int
     modules_shipping: int
-    boards_online: int
-    boards_total: int
+    expiring: list[dict[str, Any]] = Field(default_factory=list)
     attention: list[dict[str, Any]] = Field(default_factory=list)
     recent_activity: list[dict[str, Any]] = Field(default_factory=list)
 
@@ -29,8 +30,6 @@ class InstitutionSummary(BaseModel):
     status: str
     plan_code: str | None = None
     module_count: int = 0
-    user_count: int = 0
-    board_count: int = 0
     address: str = ""
 
 
@@ -41,18 +40,51 @@ class InstitutionDetail(InstitutionSummary):
     domains: list[str] = Field(default_factory=list)
 
 
+_REASON = Field(min_length=3, max_length=200)
+
+
 class CreateInstitutionRequest(BaseModel):
     name: str = Field(min_length=2, max_length=150)
     slug: str = Field(pattern=r"^[a-z][a-z0-9-]{2,31}$")
     timezone: str = settings.TIMEZONE
     plan: str = "campus_core"
+    reason: str = _REASON
+
+
+class AssignBoardRoomRequest(BaseModel):
+    room_id: str | None = None  # null unassigns the board
+
+
+class SetBoardStatusRequest(BaseModel):
+    status: str = Field(pattern=r"^(active|deactivated)$")
+
+
+class IssueBoardCommandRequest(BaseModel):
+    command: str = Field(pattern=r"^(restart|shutdown|cancel_shutdown)$")
+    delay_seconds: int = 60
+    reason: str = ""
+
+
+class FirmwareRolloutRequest(BaseModel):
+    rollout_percentage: int = Field(ge=0, le=100)
+
+
+class AutomationEnabledRequest(BaseModel):
+    enabled: bool
+
+
+class AutomationTestRequest(BaseModel):
+    kind: str = Field(pattern=r"^(calendar_action|media_push)$")
+    item_id: str
 
 
 class SetModuleRequest(BaseModel):
     module_code: str
     enabled: bool
+    access_mode: str | None = None  # active | grace_read_only | disabled
     plan_code: str | None = None
     with_dependencies: bool = False
+    reason: str = _REASON
 
 
 class UpdateProfileRequest(BaseModel):
@@ -60,31 +92,18 @@ class UpdateProfileRequest(BaseModel):
 
     name: str | None = Field(default=None, min_length=2, max_length=150)
     timezone: str | None = None
-    legal_name: str | None = Field(default=None, min_length=2, max_length=255)
-    display_name: str | None = Field(default=None, min_length=1, max_length=120)
-    institution_type: str | None = Field(
-        default=None, pattern=r"^(k12|college|university|coaching)$"
-    )
-    affiliation_board: str | None = Field(default=None, max_length=120)
-    affiliation_code: str | None = Field(default=None, max_length=40)
-    address_line1: str | None = Field(default=None, max_length=200)
-    address_line2: str | None = Field(default=None, max_length=200)
-    city: str | None = Field(default=None, max_length=100)
-    state: str | None = Field(default=None, max_length=100)
-    postal_code: str | None = Field(default=None, max_length=20)
-    country: str | None = Field(default=None, max_length=60)
-    contact_email: str | None = Field(default=None, max_length=255)
-    contact_phone: str | None = Field(default=None, max_length=40)
     fiscal_year_start_month: int | None = Field(default=None, ge=1, le=12)
     progression_rule: str | None = Field(
         default=None, pattern=r"^(annual_grade|credit_based)$"
     )
+    reason: str = _REASON
 
 
 class SetClientRequest(BaseModel):
     client_code: str
     enabled: bool | None = None
     priority: int | None = None
+    reason: str = _REASON
 
 
 class SetDomainRequest(BaseModel):
@@ -100,21 +119,37 @@ class SetFunctionRequest(BaseModel):
 
 class SetStatusRequest(BaseModel):
     status: str = Field(pattern=r"^(active|suspended|archived)$")
+    reason: str = _REASON
 
 
 class OpenSupportRequest(BaseModel):
     institution_id: str
-    reason: str = ""
+    reason: str = _REASON
 
 
 class CloseSupportRequest(BaseModel):
     session_id: str
+    reason: str = _REASON
 
 
 class SetCapabilityRequest(BaseModel):
     persona: str
     capability: str
     allowed: bool
+    reason: str = _REASON
+
+
+class RotateClientRequest(BaseModel):
+    reason: str = _REASON
+
+
+class SetClientScopesRequest(BaseModel):
+    scopes: list[str] = Field(default_factory=list)
+    reason: str = _REASON
+
+
+class RevokeClientRequest(BaseModel):
+    reason: str = _REASON
 
 
 class SetPersonaPresenceRequest(BaseModel):
@@ -210,6 +245,31 @@ class ProvisionOperatorRequest(BaseModel):
     responsibilities: list[dict[str, Any]] = []
 
 
+class ValidateGatesRequest(BaseModel):
+    gates: OnboardingGatesPayload
+    archetype: str
+    state: str
+    mode: str = "new"
+    prior_locked_sha256: str | None = None
+
+
+class PublishOnboardingRequest(BaseModel):
+    institution_id: str
+    gates: OnboardingGatesPayload
+    archetype: str
+    state: str
+    mode: str = "new"
+    prior_locked_sha256: str | None = None
+    reason: str
+
+
+class HandoverRequest(BaseModel):
+    institution_id: str
+    operator_name: str
+    operator_email: str | None = None
+    reason: str | None = None
+
+
 class OperatorActionRequest(BaseModel):
     institution_id: str
     user_id: str
@@ -229,7 +289,7 @@ class TransferAssignmentRequest(BaseModel):
     reason: str
 
 
-class LinkOrgUnitResourceRequest(BaseModel):
+class LinkScopeNodeResourceRequest(BaseModel):
     resource_type: str
     resource_id: str
 
@@ -244,7 +304,7 @@ class SavePlanRequest(BaseModel):
     is_active: bool = True
 
 
-class ApplyOrgPresetRequest(BaseModel):
+class ApplyScopePresetRequest(BaseModel):
     preset: str
     root_admin_user_id: str
 
@@ -255,8 +315,8 @@ class SaveRoleBundleRequest(BaseModel):
     capabilities: list[str] = []
 
 
-class AssignOrgBundleRequest(BaseModel):
+class AssignScopeBundleRequest(BaseModel):
     user_id: str
-    org_unit_id: str
+    scope_node_id: str
     bundle_id: str
     inherit: bool = True

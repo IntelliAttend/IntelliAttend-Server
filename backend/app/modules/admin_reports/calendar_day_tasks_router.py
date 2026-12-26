@@ -8,6 +8,7 @@ from pydantic import BaseModel
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
+from app.core.rbac.permissions import Permission
 from app.services.academic.calendar_day_task_service import (
     CalendarDayTaskService,
     DayTaskError,
@@ -104,7 +105,7 @@ async def day_task_markers(
 @router.post("", status_code=201)
 async def create_day_task(
     body: DayTaskCreate,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
 ):
     _require_admin(ctx)
     try:
@@ -125,7 +126,7 @@ async def create_day_task(
 async def update_day_task(
     task_id: int,
     body: DayTaskCreate,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
 ):
     _require_admin(ctx)
     try:
@@ -147,7 +148,7 @@ async def update_day_task(
 async def set_day_task_status(
     task_id: int,
     body: StatusUpdate,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
 ):
     _require_admin(ctx)
     factory = get_session_factory()
@@ -165,7 +166,7 @@ async def set_day_task_status(
 @router.delete("/{task_id}")
 async def delete_day_task(
     task_id: int,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
 ):
     _require_admin(ctx)
     factory = get_session_factory()

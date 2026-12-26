@@ -3,22 +3,18 @@ Notification Service — FCM silent pings and cache invalidation.
 """
 
 import asyncio
-import json
 import logging
 from functools import partial
 
 from firebase_admin import messaging
 from firebase_admin.exceptions import FirebaseError
 
-from app.core import redis as redis_core
 from app.core.database import get_session_factory
 from app.core.tenancy.repository import scope_select
 from app.models.device_token import DeviceToken
 from app.services.common.hydration_base import invalidate_hydration_cache
 
 logger = logging.getLogger(__name__)
-
-INVALIDATION_CHANNEL = "cache:invalidate"
 
 
 class NotificationService:
@@ -101,19 +97,8 @@ class NotificationService:
 
     @staticmethod
     async def _publish_redis_invalidation(user_id: str, action: str, target: str) -> None:
-        """Publish cache invalidation event to Redis pub/sub."""
-        if not redis_core.redis_client:
-            return
+        """Invalidate the user's tenant-scoped hydration cache."""
         try:
-            payload = json.dumps(
-                {
-                    "user_id": user_id,
-                    "action": action,
-                    "target": target,
-                    "type": "INVALIDATE_HYDRATION_CACHE",
-                }
-            )
-            await redis_core.redis_client.publish(INVALIDATION_CHANNEL, payload)
             await invalidate_hydration_cache(
                 "faculty"
                 if "@" in user_id and user_id.split("@")[0].startswith("fac")
@@ -121,7 +106,7 @@ class NotificationService:
                 user_id,
             )
         except Exception as e:
-            logger.warning("Redis invalidation publish failed: %s", e)
+            logger.warning("Redis invalidation failed: %s", e)
 
     @staticmethod
     async def broadcast_invalidation(

@@ -66,6 +66,15 @@ class SmartBoardResponse(BaseModel):
     ram_free_gb: float | None = None
     network_latency_ms: int | None = None
 
+    # Host security posture
+    security_risk_level: str | None = None
+    av_product: str | None = None
+    av_enabled: bool | None = None
+    av_up_to_date: bool | None = None
+    secure_boot: bool | None = None
+    firewall_enabled: bool | None = None
+    security_checked_at: str | None = None
+
     # Detail-only fields
     firebase_uid: str | None = None
     institution_id: str | None = None

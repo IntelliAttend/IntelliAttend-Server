@@ -1,3 +1,7 @@
+from sqlalchemy import select
+
+from app.core.websocket_tickets import TicketError, validate_ticket_payload
+
 """
 Unified WebSocket — single endpoint for all IntelliAttend clients.
 
@@ -19,7 +23,7 @@ Access Matrix:
   Faculty    → faculty:{id} (private) + attendance:{sid} (RW monitoring, auto-joined)
   Board      → attendance:{sid} (RO monitoring) + board:{id} (private notifications)
   SmartBoard → attendance:{sid} (RO monitoring, JWT path) + board:{id} (private notifications)
-  Admin      → admin_heatmap (global campus telemetry)
+  Admin      → admin_heatmap|{tenant_id} (tenant-scoped campus telemetry)
 """
 
 import json
@@ -28,9 +32,21 @@ from datetime import UTC, datetime
 from typing import cast
 from uuid import uuid4
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
 
+from app.core.config import settings
+from app.core.rbac.permissions import Permission
 from app.core.security import decode_token
+
+
+def can_join_admin_rooms(role: str, permissions: set[str] | list[str]) -> bool:
+    """Administrator WebSocket rooms are granted by resolved authority.
+
+    A tenant-defined role (e.g. ``exam_cell``, whose legacy ``users.role`` is
+    ``admin``) must not join the administrator heat-map unless the resolved
+    permission set carries the override authority.
+    """
+    return role == "super_admin" or Permission.ATTENDANCE_OVERRIDE.value in permissions
 from app.core.tenancy.context import (
     TenantContext,
     set_tenant_context,
@@ -63,10 +79,19 @@ async def legacy_section_websocket(websocket: WebSocket, section_id: str):
         logger.warning("WS(legacy) AUTH FAILED: missing token")
         return
 
+    # SECURITY-004: legacy raw-token URL auth is development-only.
+    if settings.ENVIRONMENT.strip().lower() not in {"development", "local", "test"}:
+        await websocket.accept()
+        await websocket.close(code=1008, reason="Legacy token URL auth disabled")
+        logger.warning("WS(legacy) AUTH FAILED: raw token rejected outside development")
+        return
+
     try:
         from firebase_admin import auth as firebase_auth
 
-        decoded = firebase_auth.verify_id_token(token)
+        decoded = firebase_auth.verify_id_token(
+            token, clock_skew_seconds=settings.FIREBASE_CLOCK_SKEW_SECONDS
+        )
         uid = decoded.get("uid", "")
         user_repo = UserRepository()
         with system_context("ws-auth-legacy"):
@@ -216,35 +241,71 @@ async def unified_websocket(websocket: WebSocket):
             logger.warning("WS AUTH FAILED: ticket error: %s", e)
             return
     elif token:
+        # SECURITY-004: a long-lived token in a URL query string leaks into
+        # proxy logs and browser history. Only the short-lived one-time ticket
+        # is acceptable outside development.
+        from app.core.config import settings
+
+        if settings.ENVIRONMENT.strip().lower() not in {"development", "local", "test"}:
+            await websocket.accept()
+            await websocket.close(code=1008, reason="Raw token in WS URL is not allowed; use a ticket")
+            logger.warning("WS AUTH FAILED: raw token rejected outside development")
+            return
         try:
             if token_type == "firebase":
                 from firebase_admin import auth as firebase_auth
 
-                decoded = firebase_auth.verify_id_token(token)
+                decoded = firebase_auth.verify_id_token(
+            token, clock_skew_seconds=settings.FIREBASE_CLOCK_SKEW_SECONDS
+        )
                 uid = decoded.get("uid", "")
-                user_repo = UserRepository()
-                with system_context("ws-auth"):
-                    user_doc = await user_repo.get_user_by_firebase_uid(uid)
-                if user_doc and getattr(user_doc, "institution_id", None):
+                if decoded.get("platform_admin"):
+                    # Platform operators have no `users` row (by design, I5);
+                    # resolve them from platform_admins like authorize() does
+                    # instead of rejecting every super-admin WS connection.
+                    from app.core.tenancy.platform_auth import resolve_platform_admin
+
+                    resolved = await resolve_platform_admin(uid)
+                    if resolved is None:
+                        await websocket.accept()
+                        await websocket.close(code=1008, reason="Platform admin not found")
+                        logger.warning("WS AUTH FAILED: platform admin not found uid=%s", uid)
+                        return
                     set_tenant_context(
                         TenantContext(
-                            tenant_id=user_doc.institution_id,
-                            user_id=getattr(user_doc, "id", "") or uid,
-                            role=getattr(user_doc, "role", "") or "",
+                            tenant_id="",
+                            user_id=uid,
+                            role="super_admin",
+                            status="platform",
                         )
                     )
-                if not user_doc:
-                    await websocket.accept()
-                    await websocket.close(code=1008, reason="User not found")
-                    logger.warning("WS AUTH FAILED: user not found uid=%s", uid)
-                    return
+                    role = "super_admin"
+                    user_id = uid
+                    section_id = ""
+                else:
+                    user_repo = UserRepository()
+                    with system_context("ws-auth"):
+                        user_doc = await user_repo.get_user_by_firebase_uid(uid)
+                    if user_doc and getattr(user_doc, "institution_id", None):
+                        set_tenant_context(
+                            TenantContext(
+                                tenant_id=user_doc.institution_id,
+                                user_id=getattr(user_doc, "id", "") or uid,
+                                role=getattr(user_doc, "role", "") or "",
+                            )
+                        )
+                    if not user_doc:
+                        await websocket.accept()
+                        await websocket.close(code=1008, reason="User not found")
+                        logger.warning("WS AUTH FAILED: user not found uid=%s", uid)
+                        return
 
-                role = user_doc.role or ""
-                user_id = user_doc.id or uid
-                section_id = getattr(user_doc, "section_id", "")
+                    role = user_doc.role or ""
+                    user_id = user_doc.id or uid
+                    section_id = getattr(user_doc, "section_id", "")
 
-                if role == "faculty":
-                    faculty_id = user_doc.id or uid
+                    if role == "faculty":
+                        faculty_id = user_doc.id or uid
 
                 if role == "student" and not section_id:
                     await websocket.accept()
@@ -298,6 +359,13 @@ async def unified_websocket(websocket: WebSocket):
 
     await bind_tenant_context(str(user_id), role)
 
+    # The socket must be judged by resolved authority, not the legacy role
+    # name. This is what stops a tenant-defined role (e.g. exam_cell whose
+    # legacy users.role is "admin") from joining administrator rooms.
+    from app.core.tenancy.websocket_auth import websocket_permissions
+
+    ws_permissions = await websocket_permissions(str(user_id), role)
+
     # ── Accept and assign rooms ───────────────────────────────────────
     await manager.connect(websocket)
 
@@ -340,6 +408,23 @@ async def unified_websocket(websocket: WebSocket):
 
     elif role in ("smartboard", "board"):
         if query_session_id:
+            # SMARTBOARD-003: reuse the connect-path visibility rule for the
+            # session named in the query string. A board may only watch the
+            # session running on its own board, in its own tenant.
+            from app.core.tenancy.websocket_auth import session_is_visible, user_tenant
+
+            caller_tenant = await user_tenant(str(user_id))
+            if not await session_is_visible(
+                query_session_id, tenant_id=caller_tenant, board_id=str(user_id)
+            ):
+                await websocket.close(code=1008, reason="Session not accessible")
+                logger.warning(
+                    "WS AUTH FAILED: board=%s may not watch session=%s",
+                    user_id,
+                    query_session_id,
+                )
+                return
+
             manager.join_room(websocket, f"attendance:{query_session_id}")
             logger.info("WS JOINED ROOM: board=%s room=attendance:%s", user_id, query_session_id)
 
@@ -366,8 +451,15 @@ async def unified_websocket(websocket: WebSocket):
                 logger.info("WS JOINED ROOM: board=%s room=board:%s (fallback)", user_id, user_id)
 
             await _send_board_sync(websocket, query_session_id)
+        else:
+            # Idle board (connected without a class session): still join its
+            # private room so board-targeted events (commands, notifications,
+            # update_available) reach it. Previously such boards joined no
+            # board room at all and every broadcast missed them.
+            manager.join_room(websocket, f"board:{user_id}")
+            logger.info("WS JOINED ROOM: board=%s room=board:%s (idle)", user_id, user_id)
 
-    elif role in ("admin", "super_admin"):
+    elif can_join_admin_rooms(role, ws_permissions):
         manager.join_global(websocket, "admin_heatmap")
         logger.info("WS JOINED ROOM: admin=%s room=admin_heatmap", user_id)
 
@@ -387,6 +479,16 @@ async def unified_websocket(websocket: WebSocket):
             elif msg_type == "join_session" and role == "faculty":
                 join_session_id = message.get("session_id")
                 if join_session_id:
+                    # SMARTBOARD-003: a mid-socket join must repeat the
+                    # visibility check done when the socket first opened.
+                    from app.core.tenancy.websocket_auth import session_is_visible, user_tenant
+
+                    caller_tenant = await user_tenant(str(user_id))
+                    if not await session_is_visible(join_session_id, tenant_id=caller_tenant):
+                        await websocket.send_json(
+                            {"type": "error", "error_code": "SESSION_NOT_ACCESSIBLE"}
+                        )
+                        continue
                     manager.join_room(websocket, f"attendance:{join_session_id}")
                     logger.info(
                         "WS JOINED ROOM (late): faculty=%s room=attendance:%s",
@@ -445,15 +547,17 @@ async def unified_websocket(websocket: WebSocket):
 
             elif msg_type == "attendance_submit" and role in ("board", "smartboard", "faculty"):
                 sess_id = query_session_id or message.get("session_id")
-                await _handle_attendance_submit(websocket, message, sess_id)
+                board_identity = user_id if role in ("board", "smartboard") else None
+                await _handle_attendance_submit(websocket, message, sess_id, board_identity)
 
             elif msg_type == "attendance_save_draft" and role in ("board", "smartboard", "faculty"):
                 sess_id = query_session_id or message.get("session_id")
-                await _handle_attendance_save_draft(websocket, message, sess_id)
+                board_identity = user_id if role in ("board", "smartboard") else None
+                await _handle_attendance_save_draft(websocket, message, sess_id, board_identity)
 
             elif msg_type == "attendance_tap" and role in ("board", "smartboard"):
                 sess_id = query_session_id or message.get("session_id")
-                await _handle_attendance_tap(websocket, message, sess_id)
+                await _handle_attendance_tap(websocket, message, sess_id, user_id)
 
             elif msg_type == "UPDATE_VERIFIED" and role in ("board", "smartboard"):
                 await _handle_update_verified(websocket, message, user_id)
@@ -858,15 +962,15 @@ async def board_websocket(websocket: WebSocket, board_id: str):
 
                 elif msg_type == "attendance_submit":
                     sess_id = session_id or message.get("session_id")
-                    await _handle_attendance_submit(websocket, message, sess_id)
+                    await _handle_attendance_submit(websocket, message, sess_id, board_id)
 
                 elif msg_type == "attendance_save_draft":
                     sess_id = session_id or message.get("session_id")
-                    await _handle_attendance_save_draft(websocket, message, sess_id)
+                    await _handle_attendance_save_draft(websocket, message, sess_id, board_id)
 
                 elif msg_type == "attendance_tap":
                     sess_id = session_id or message.get("session_id")
-                    await _handle_attendance_tap(websocket, message, sess_id)
+                    await _handle_attendance_tap(websocket, message, sess_id, board_id)
 
                 elif msg_type == "UPDATE_VERIFIED":
                     await _handle_update_verified(websocket, message, board_id)
@@ -887,6 +991,22 @@ async def board_websocket(websocket: WebSocket, board_id: str):
                                 "BOARD WS join_session: board=%s session=%s not found",
                                 board_id,
                                 sid,
+                            )
+                            continue
+                        # SMARTBOARD-003: a board may only join its own session.
+                        from app.services.board.board_mark_service import BoardMarkService
+
+                        try:
+                            await BoardMarkService.assert_board_session_binding(sess, board_id)
+                        except ValueError as exc:
+                            logger.warning(
+                                "BOARD WS join_session denied: board=%s session=%s reason=%s",
+                                board_id,
+                                sid,
+                                exc,
+                            )
+                            await websocket.send_json(
+                                {"type": "error", "error_code": str(exc)}
                             )
                             continue
                         session_id = sid
@@ -967,6 +1087,7 @@ async def _handle_attendance_submit(
     websocket: WebSocket,
     message: dict,
     session_id: str | None = None,
+    authenticated_board_id: str | None = None,
 ) -> None:
     """Process attendance_submit via BoardMarkService.
 
@@ -1001,17 +1122,23 @@ async def _handle_attendance_submit(
         )
         return
 
-    board_id = message.get("board_id", "smartboard")
+    # SMARTBOARD-003: board identity comes from the authenticated socket,
+    # never from the client message. Faculty callers (no board identity) keep
+    # the legacy device label only for the audit trail.
+    board_id = authenticated_board_id or message.get("board_id", "smartboard")
 
     try:
         from app.services.board.board_mark_service import BoardMarkService
 
-        result = await BoardMarkService.mark_students(
-            session_id=sid,
-            present_student_ids=present_ids,
-            absent_student_ids=absent_ids,
-            board_id=board_id,
-        )
+        mark_kwargs = {
+            "session_id": sid,
+            "present_student_ids": present_ids,
+            "absent_student_ids": absent_ids,
+            "board_id": board_id,
+        }
+        if authenticated_board_id:
+            mark_kwargs["enforce_binding"] = True
+        result = await BoardMarkService.mark_students(**mark_kwargs)
 
         await websocket.send_json(
             {
@@ -1057,6 +1184,7 @@ async def _handle_attendance_save_draft(
     websocket: WebSocket,
     message: dict,
     session_id: str | None = None,
+    authenticated_board_id: str | None = None,
 ) -> None:
     """Process attendance_save_draft — writes records without finalizing.
 
@@ -1088,18 +1216,22 @@ async def _handle_attendance_save_draft(
         )
         return
 
-    board_id = message.get("board_id", "smartboard")
+    # SMARTBOARD-003: never trust a client-supplied board_id on a board socket.
+    board_id = authenticated_board_id or message.get("board_id", "smartboard")
 
     try:
         from app.services.board.board_mark_service import BoardMarkService
 
-        result = await BoardMarkService.mark_students(
-            session_id=sid,
-            present_student_ids=present_ids,
-            absent_student_ids=absent_ids,
-            board_id=board_id,
-            finalize=False,
-        )
+        mark_kwargs = {
+            "session_id": sid,
+            "present_student_ids": present_ids,
+            "absent_student_ids": absent_ids,
+            "board_id": board_id,
+            "finalize": False,
+        }
+        if authenticated_board_id:
+            mark_kwargs["enforce_binding"] = True
+        result = await BoardMarkService.mark_students(**mark_kwargs)
 
         await websocket.send_json(
             {
@@ -1145,6 +1277,7 @@ async def _handle_attendance_tap(
     websocket: WebSocket,
     message: dict,
     session_id: str | None = None,
+    authenticated_board_id: str | None = None,
 ) -> None:
     """Process attendance_tap — individual SmartBoard tap, persisted immediately.
 
@@ -1153,6 +1286,86 @@ async def _handle_attendance_tap(
     """
     sid = message.get("session_id", session_id)
     student_id = message.get("student_id") or message.get("email")
+    card_uid = message.get("card_uid")
+
+    # RFID tap: the board may send the chip UID instead of a student id.
+    # Resolve it through the registry before any attendance row is written.
+    if card_uid:
+        try:
+            from app.core.database import get_session_factory
+            from app.modules.rfid.registry import RfidRegistryService
+
+            expected_tenant = message.get("institution_id") or websocket.query_params.get(
+                "institution_id"
+            )
+            async with get_session_factory()() as session:
+                # A UID is global; the tap's tenant must come from the caller's
+                # session (or an explicit claimed tenant), never from the card.
+                if not expected_tenant and sid:
+                    from sqlalchemy import select as _select
+
+                    from app.models.attendance_session import AttendanceSession
+
+                    expected_tenant = (
+                        await session.execute(
+                            _select(AttendanceSession.institution_id).where(
+                                AttendanceSession.id == sid
+                            )
+                        )
+                    ).scalar_one_or_none()
+                # Board requests have no user TenantContext: bind the session
+                # before any tenant-scoped RFID query (RLS backstop).
+                from app.core.database import bind_session_tenant
+
+                await bind_session_tenant(session, expected_tenant)
+                identity = await RfidRegistryService.lookup_any(session, card_uid)
+            if not identity.get("active"):
+                await websocket.send_json(
+                    {
+                        "type": "attendance_tap_ack",
+                        "success": False,
+                        "error": "CARD_INACTIVE",
+                        "message": f"Card is {identity.get('reason', 'inactive')}",
+                    }
+                )
+                return
+            if (
+                not expected_tenant
+                or not identity.get("institution_id")
+                or str(identity["institution_id"]) != str(expected_tenant)
+            ):
+                await websocket.send_json(
+                    {
+                        "type": "attendance_tap_ack",
+                        "success": False,
+                        "error": "CARD_WRONG_TENANT",
+                        "message": "Card does not belong to this institution",
+                    }
+                )
+                return
+            resolved_person = identity["person_id"]
+            if student_id and student_id != resolved_person:
+                await websocket.send_json(
+                    {
+                        "type": "attendance_tap_ack",
+                        "success": False,
+                        "error": "CARD_MISMATCH",
+                        "message": "Card does not belong to the supplied student",
+                    }
+                )
+                return
+            student_id = resolved_person
+        except Exception as exc:  # malformed UID / registry unavailable
+            logger.warning("RFID tap resolution failed: %s", exc)
+            await websocket.send_json(
+                {
+                    "type": "attendance_tap_ack",
+                    "success": False,
+                    "error": "INVALID_CARD",
+                    "message": "Could not resolve card UID",
+                }
+            )
+            return
 
     if not sid or not student_id:
         await websocket.send_json(
@@ -1166,7 +1379,26 @@ async def _handle_attendance_tap(
         return
 
     status = message.get("status", "present")
-    board_id = message.get("board_id", "smartboard")
+    # SMARTBOARD-003: board identity from the authenticated socket only.
+    board_id = authenticated_board_id or message.get("board_id", "smartboard")
+
+    if authenticated_board_id:
+        try:
+            from app.repositories.session_repository import SessionRepository
+            from app.services.board.board_mark_service import BoardMarkService
+
+            sess = await SessionRepository().find_one(id=sid)
+            if not sess:
+                await websocket.send_json(
+                    {"type": "attendance_tap_ack", "success": False, "error": "SESSION_NOT_FOUND"}
+                )
+                return
+            await BoardMarkService.assert_board_session_binding(sess, authenticated_board_id)
+        except ValueError as exc:
+            await websocket.send_json(
+                {"type": "attendance_tap_ack", "success": False, "error": str(exc)}
+            )
+            return
 
     try:
         from app.repositories.attendance_repository import AttendanceRepository
@@ -1421,3 +1653,129 @@ async def session_websocket(websocket: WebSocket, session_id: str):
             await websocket.close(code=1008, reason=f"Auth error: {str(e)}")
         except Exception as inner_e:
             logger.warning("SESSION WS failed to accept before close: %s", inner_e)
+
+
+async def _redeem_ws_ticket(ticket: str) -> dict | None:
+    """Redeem a single-use WS ticket -> resolved principal dict or None.
+
+    QE-002: validates expiry/purpose, re-resolves the principal from the
+    database and requires role + tenant to still match the ticket (fails
+    closed on any mismatch). Ticket values are never logged. Legacy
+    (pre-v2) board tickets skip DB re-resolution for transition
+    compatibility — they are board-purpose only by construction.
+    """
+
+    try:
+        from app.core.redis import redis_client as ws_redis
+    except Exception:
+        return None
+    if not ws_redis:
+        return None
+    try:
+        raw = await ws_redis.getdel(f"ws_ticket:{ticket}")
+    except Exception:
+        return None
+    if not raw:
+        return None
+    try:
+        payload = validate_ticket_payload(json.loads(raw))
+    except (TicketError, ValueError, TypeError):
+        return None
+
+    purpose = payload.get("purpose", "")
+    session_id = payload.get("session_id", "") or ""
+    ticket_user_id = payload.get("user_id", "") or ""
+    ticket_role = payload.get("role", "") or ""
+    board_id = payload.get("board_id") or ticket_user_id
+
+    if payload.get("legacy"):
+        return {
+            "user_id": ticket_user_id,
+            "role": ticket_role,
+            "tenant_id": "",
+            "section_id": None,
+            "faculty_id": ticket_user_id if ticket_role == "faculty" else None,
+            "purpose": purpose,
+            "session_id": session_id,
+            "board_id": board_id,
+        }
+
+    uid = payload.get("uid", "") or ""
+    ticket_tenant = payload.get("tenant_id", "") or ""
+
+    if not ticket_tenant:
+        # Platform principal: must still be an active platform admin.
+        if purpose != "web" or not uid or ticket_role != "super_admin":
+            return None
+        from app.core.tenancy.platform_auth import resolve_platform_admin
+
+        try:
+            admin = await resolve_platform_admin(uid)
+        except Exception:
+            return None
+        if admin is None:
+            return None
+        return {
+            "user_id": ticket_user_id,
+            "role": ticket_role,
+            "tenant_id": "",
+            "section_id": None,
+            "faculty_id": None,
+            "purpose": purpose,
+            "session_id": session_id,
+            "board_id": None,
+        }
+
+    user_repo = UserRepository()
+    user_doc = None
+    with system_context("ws-auth-ticket"):
+        if uid:
+            # Multi-unit users share one Firebase UID; always select the row
+            # belonging to the ticket's tenant.
+            try:
+                user_doc = await user_repo.get_user_by_firebase_uid_and_institution(
+                    uid, ticket_tenant
+                )
+            except AttributeError:
+                user_doc = await user_repo.get_user_by_firebase_uid(uid)
+        if not user_doc and uid:
+            # Legacy single-row repository stubs (tests only); tenant check below
+            # still refuses a mismatch.
+            user_doc = await user_repo.get_user_by_firebase_uid(uid)
+        if not user_doc and ticket_user_id:
+            from app.core.database import get_session_factory
+            from app.models.user import User
+
+            set_tenant_context(
+                TenantContext(
+                    tenant_id=ticket_tenant,
+                    user_id=ticket_user_id,
+                    role=ticket_role,
+                )
+            )
+            factory = get_session_factory()
+            async with factory() as s:
+                stmt = scope_select(select(User), User).where(User.id == ticket_user_id)
+                user_doc = (await s.execute(stmt)).scalar_one_or_none()
+    if not user_doc:
+        return None
+    if (getattr(user_doc, "role", "") or "") != ticket_role:
+        return None
+    if str(getattr(user_doc, "institution_id", "") or "") != str(ticket_tenant):
+        return None
+    section_id = getattr(user_doc, "section_id", "") or None
+    if ticket_role == "student" and not section_id:
+        return None
+    resolved_id = getattr(user_doc, "id", "") or ticket_user_id
+    return {
+        "user_id": resolved_id,
+        "role": ticket_role,
+        "tenant_id": ticket_tenant,
+        "section_id": section_id,
+        "faculty_id": resolved_id if ticket_role == "faculty" else None,
+        "purpose": purpose,
+        "session_id": session_id,
+        "board_id": board_id if purpose == "board" else None,
+    }
+
+

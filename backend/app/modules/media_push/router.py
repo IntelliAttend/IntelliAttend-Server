@@ -3,6 +3,7 @@ import logging
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 
 from app.core.authorization import AuthContext, authorize
+from app.core.rbac.permissions import Permission
 from app.modules.media_push.schemas import (
     MediaPushActiveResponse,
     MediaPushClearRequest,
@@ -15,78 +16,53 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/v2/admin/media-push", tags=["Admin: Media Push"])
 
-ALLOWED_MEDIA_TYPES = {
-    "video/mp4",
-    "video/webm",
-    "video/quicktime",
-    "video/x-msvideo",
-    "image/jpeg",
-    "image/png",
-    "image/gif",
-    "image/webp",
-}
-
-ALLOWED_EXTENSIONS = {
-    ".mp4",
-    ".webm",
-    ".mov",
-    ".avi",
-    ".jpg",
-    ".jpeg",
-    ".png",
-    ".gif",
-    ".webp",
-}
+# Type, size and TTL rules for board media live in the single kind policy:
+# app/core/tenancy/artifact_policy.py (kind="media_push"). Duplicating them
+# here is how the old pipeline drifted into three different limits.
 
 
 @router.post("/upload")
 async def upload_media(
     file: UploadFile = File(...),
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.NOTIFICATION_SEND])),
 ):
-    """Upload a media file to R2 and return the presigned URL."""
+    """Upload board media through the artifact engine and return its URL."""
     if not file.filename:
         raise HTTPException(status_code=400, detail="No filename provided")
 
-    ext = "." + file.filename.rsplit(".", 1)[-1].lower() if "." in file.filename else ""
-    if ext not in ALLOWED_EXTENSIONS:
-        raise HTTPException(
-            status_code=400,
-            detail=f"File type {ext} not allowed. Accepted: {', '.join(sorted(ALLOWED_EXTENSIONS))}",
-        )
-
-    content_type = file.content_type or ""
-    if content_type and content_type not in ALLOWED_MEDIA_TYPES:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Content type {content_type} not allowed",
-        )
-
     file_data = await file.read()
-    if not file_data:
-        raise HTTPException(status_code=400, detail="Empty file")
+    ext = "." + file.filename.rsplit(".", 1)[-1].lower() if "." in file.filename else ""
 
-    from app.services.storage.r2_client import generate_presigned_url, upload_to_r2
+    from app.core.database import get_session_factory
+    from app.services.storage.artifact_service import ArtifactService, ArtifactServiceError
 
-    storage_path = await upload_to_r2(
-        data=file_data,
-        institution_id="media_push",
-        scope="media",
-        file_name=file.filename,
-    )
-
-    if not storage_path:
-        raise HTTPException(status_code=500, detail="Failed to upload to storage")
-
-    presigned_url = await generate_presigned_url(storage_path, expires_in=86400 * 7)
-    if not presigned_url:
-        raise HTTPException(status_code=500, detail="Failed to generate download URL")
+    factory = get_session_factory()
+    async with factory() as session:
+        try:
+            artifact = await ArtifactService.upload(
+                session,
+                data=file_data,
+                file_name=file.filename,
+                mime_type=file.content_type or "",
+                kind="media_push",
+                entity_type="media_push",
+                owner_id=ctx.user_id,
+                actor_id=ctx.user_id,
+            )
+            issued = await ArtifactService.get_url(
+                session, artifact_id=artifact.id, actor_id=ctx.user_id, role=ctx.role
+            )
+            await session.commit()
+        except ArtifactServiceError as exc:
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail={"error_code": exc.code, "message": exc.message},
+            ) from exc
 
     media_type = "video" if ext in {".mp4", ".webm", ".mov", ".avi"} else "image"
-
     return {
-        "url": presigned_url,
-        "storage_path": storage_path,
+        "url": issued["url"],
+        "storage_path": artifact.storage_path,
         "media_type": media_type,
         "filename": file.filename,
         "size_bytes": len(file_data),
@@ -96,7 +72,7 @@ async def upload_media(
 @router.post("/push")
 async def push_media(
     body: MediaPushRequest,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.NOTIFICATION_SEND])),
 ):
     """Push media to targeted SmartBoards (immediate or scheduled)."""
     from app.modules.media_push.service import MediaPushService
@@ -108,7 +84,7 @@ async def push_media(
 @router.post("/schedule")
 async def schedule_media(
     body: MediaPushRequest,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.NOTIFICATION_SEND])),
 ):
     """Create a recurring media push schedule."""
     from app.modules.media_push.service import MediaPushService
@@ -125,7 +101,7 @@ async def schedule_media(
 
 @router.get("/active")
 async def list_active_pushes(
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.NOTIFICATION_VIEW])),
 ):
     """List all active media push sessions."""
     from app.modules.media_push.service import MediaPushService
@@ -137,7 +113,7 @@ async def list_active_pushes(
 @router.post("/{session_id}/clear")
 async def clear_media(
     session_id: str,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.NOTIFICATION_SEND])),
 ):
     """Clear media from all boards that received it."""
     from app.modules.media_push.service import MediaPushService
@@ -151,7 +127,7 @@ async def clear_media(
 @router.delete("/{session_id}")
 async def delete_media_push(
     session_id: str,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.NOTIFICATION_SEND])),
 ):
     """Delete a media push session. Clears if active."""
     from app.modules.media_push.service import MediaPushService
@@ -164,7 +140,7 @@ async def delete_media_push(
 
 @router.get("/schedules")
 async def list_schedules(
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.NOTIFICATION_VIEW])),
 ):
     """List all scheduled media push sessions."""
     from app.modules.media_push.service import MediaPushService
@@ -177,7 +153,7 @@ async def list_schedules(
 async def update_schedule(
     session_id: str,
     body: dict,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.NOTIFICATION_SEND])),
 ):
     """Update a schedule's config."""
     from app.modules.media_push.schemas import ScheduleConfig
@@ -193,7 +169,7 @@ async def update_schedule(
 @router.delete("/schedules/{session_id}")
 async def delete_schedule(
     session_id: str,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.NOTIFICATION_SEND])),
 ):
     """Delete a scheduled media push."""
     from app.modules.media_push.service import MediaPushService

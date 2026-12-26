@@ -43,6 +43,30 @@ class LeaveService:
             ).all()
             names = dict(rows)
 
+        # One batched read for every attachment on this page of leave rows.
+        from app.models.artifact import Artifact
+
+        attachments: dict[str, list[dict]] = {r.id: [] for r in requests}
+        artifact_rows = (
+            await session.execute(
+                scope_select(select(Artifact), Artifact).where(
+                    Artifact.entity_type == "leave_request",
+                    Artifact.entity_id.in_(list(attachments)),
+                    Artifact.is_active.is_(True),
+                )
+            )
+        ).scalars().all()
+        for artifact in artifact_rows:
+            attachments.setdefault(artifact.entity_id, []).append(
+                {
+                    "artifact_id": artifact.id,
+                    "file_name": artifact.storage_path.rsplit("/", 1)[-1],
+                    "mime": artifact.mime,
+                    "size_bytes": artifact.size_bytes,
+                    "security_status": artifact.security_status,
+                }
+            )
+
         out = []
         for r in requests:
             reviewer = names.get(r.reviewed_by) if r.reviewed_by else None
@@ -67,9 +91,53 @@ class LeaveService:
                     "reviewer_name": reviewer,
                     "review_comment": r.review_comment,
                     "created_at": created.isoformat() + "Z" if created else None,
+                    "attachments": attachments.get(r.id, []),
                 }
             )
         return out
+
+    @staticmethod
+    async def _reject_overlap(
+        session,
+        *,
+        applicant_id: str,
+        applicant_type: str,
+        from_date: date,
+        to_date: date,
+    ) -> None:
+        """API-019: reject a second active leave whose dates intersect."""
+        stmt = (
+            scope_select(select(LeaveRequest.id), LeaveRequest)
+            .where(
+                LeaveRequest.faculty_id == applicant_id,
+                LeaveRequest.applicant_type == applicant_type,
+                LeaveRequest.status.in_(["pending", "approved"]),
+                LeaveRequest.from_date <= to_date,
+                LeaveRequest.to_date >= from_date,
+            )
+            .limit(1)
+        )
+        if (await session.execute(stmt)).first() is not None:
+            raise ValueError("Leave overlaps an existing pending or approved request")
+
+    @staticmethod
+    async def _quota_warning(
+        session,
+        applicant_id: str,
+        leave_type: str,
+        days: int,
+        *,
+        student: bool,
+    ) -> str | None:
+        """API-019: warn at apply time; the review path still enforces quota."""
+        quotas = STUDENT_LEAVE_QUOTAS if student else LEAVE_QUOTAS
+        if leave_type not in quotas:
+            return None
+        balances = await LeaveService._balances(session, applicant_id, student=student)
+        remaining = balances[leave_type]["remaining"]
+        if days > remaining:
+            return f"{leave_type} quota may be exceeded: {remaining} days remaining"
+        return None
 
     # ── faculty actions ────────────────────────────────────────────────────
     @staticmethod
@@ -81,6 +149,7 @@ class LeaveService:
         to_date: date,
         reason: str,
         substitute_faculty_id: str | None = None,
+        attachment_ids: list[str] | None = None,
     ) -> dict[str, Any]:
         if to_date < from_date:
             raise ValueError("to_date must be on or after from_date")
@@ -89,6 +158,13 @@ class LeaveService:
 
         factory = get_session_factory()
         async with factory() as session:
+            await LeaveService._reject_overlap(
+                session,
+                applicant_id=faculty_id,
+                applicant_type="faculty",
+                from_date=from_date,
+                to_date=to_date,
+            )
             request = LeaveRequest(
                 institution_id=institution_id,
                 faculty_id=faculty_id,
@@ -101,9 +177,33 @@ class LeaveService:
                 status="pending",
             )
             session.add(request)
+            await session.flush()
+            if attachment_ids:
+                from app.services.storage.artifact_service import (
+                    ArtifactService,
+                    ArtifactServiceError,
+                )
+
+                try:
+                    await ArtifactService.bind(
+                        session,
+                        artifact_ids=attachment_ids,
+                        entity_type="leave_request",
+                        entity_id=request.id,
+                        actor_id=faculty_id,
+                    )
+                except ArtifactServiceError as exc:
+                    raise ValueError(exc.message) from exc
             await session.commit()
             await session.refresh(request)
-            return {"id": request.id, "days": days, "status": request.status}
+            return {
+                "id": request.id,
+                "days": days,
+                "status": request.status,
+                "quota_warning": await LeaveService._quota_warning(
+                    session, faculty_id, leave_type, days, student=False
+                ),
+            }
 
     @staticmethod
     async def list_mine(faculty_id: str) -> dict[str, Any]:
@@ -131,7 +231,11 @@ class LeaveService:
         factory = get_session_factory()
         async with factory() as session:
             req = (
-                await session.execute(scope_select(select(LeaveRequest), LeaveRequest).where(LeaveRequest.id == request_id))
+                await session.execute(
+                    scope_select(select(LeaveRequest), LeaveRequest)
+                    .where(LeaveRequest.id == request_id)
+                    .with_for_update()
+                )
             ).scalar_one_or_none()
             if not req or req.faculty_id != faculty_id:
                 raise LookupError("Leave request not found")
@@ -149,6 +253,7 @@ class LeaveService:
         from_date: date,
         to_date: date,
         reason: str,
+        attachment_ids: list[str] | None = None,
     ) -> dict[str, Any]:
         if to_date < from_date:
             raise ValueError("to_date must be on or after from_date")
@@ -157,6 +262,13 @@ class LeaveService:
 
         factory = get_session_factory()
         async with factory() as session:
+            await LeaveService._reject_overlap(
+                session,
+                applicant_id=user_id,
+                applicant_type="student",
+                from_date=from_date,
+                to_date=to_date,
+            )
             request = LeaveRequest(
                 institution_id=institution_id,
                 faculty_id=user_id,
@@ -169,9 +281,33 @@ class LeaveService:
                 status="pending",
             )
             session.add(request)
+            await session.flush()
+            if attachment_ids:
+                from app.services.storage.artifact_service import (
+                    ArtifactService,
+                    ArtifactServiceError,
+                )
+
+                try:
+                    await ArtifactService.bind(
+                        session,
+                        artifact_ids=attachment_ids,
+                        entity_type="leave_request",
+                        entity_id=request.id,
+                        actor_id=user_id,
+                    )
+                except ArtifactServiceError as exc:
+                    raise ValueError(exc.message) from exc
             await session.commit()
             await session.refresh(request)
-            return {"id": request.id, "days": days, "status": request.status}
+            return {
+                "id": request.id,
+                "days": days,
+                "status": request.status,
+                "quota_warning": await LeaveService._quota_warning(
+                    session, user_id, leave_type, days, student=True
+                ),
+            }
 
     @staticmethod
     async def list_mine_student(user_id: str) -> dict[str, Any]:
@@ -266,7 +402,11 @@ class LeaveService:
         factory = get_session_factory()
         async with factory() as session:
             req = (
-                await session.execute(scope_select(select(LeaveRequest), LeaveRequest).where(LeaveRequest.id == request_id))
+                await session.execute(
+                    scope_select(select(LeaveRequest), LeaveRequest)
+                    .where(LeaveRequest.id == request_id)
+                    .with_for_update()
+                )
             ).scalar_one_or_none()
             if not req:
                 raise LookupError("Leave request not found")

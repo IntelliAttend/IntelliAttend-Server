@@ -3,7 +3,7 @@ import logging
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 
 from app.core.authorization import AuthContext, authorize
-from app.core.constants import UserRole
+from app.core.rbac.permissions import Permission
 from app.core.tenancy.repository import scope_select
 from app.modules.resources.schemas import (
     PresignedUrlResponse,
@@ -19,6 +19,18 @@ from app.modules.resources.service import ResourceService
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/resources", tags=["Faculty: Resources"])
+
+
+def _can_manage_resources(ctx: AuthContext) -> bool:
+    """Whether this caller may run tenant-wide resource administration.
+
+    Resolved permission, not the legacy role name. ``academic:manage`` is
+    held by the tenant administrator; a platform super-admin is exempt.
+    """
+    return (
+        ctx.role == "super_admin"
+        or Permission.ACADEMIC_MANAGE.value in ctx.permissions
+    )
 
 
 async def _resolve_institution(faculty_id: str) -> str:
@@ -66,10 +78,10 @@ async def upload_resource(
     scope: str = Form("faculty_private"),
     allowed_sections: str | None = Form(None),
     subject_code: str | None = Form(None),
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
 ):
-    faculty_id = ctx.uid
-    is_admin = ctx.role in (UserRole.ADMIN, UserRole.SUPER_ADMIN)
+    faculty_id = ctx.user_id
+    is_admin = _can_manage_resources(ctx)
     institution_id = (
         await _resolve_institution_for_admin(faculty_id)
         if is_admin
@@ -123,20 +135,20 @@ async def upload_resource(
 async def list_my_resources(
     ctx: AuthContext = Depends(authorize()),
 ):
-    is_admin = ctx.role in (UserRole.ADMIN, UserRole.SUPER_ADMIN)
+    is_admin = _can_manage_resources(ctx)
     if is_admin:
-        institution_id = await _resolve_institution_for_admin(ctx.uid)
+        institution_id = await _resolve_institution_for_admin(ctx.user_id)
         return await ResourceService.admin_list_all(
             institution_id=institution_id,
         )
-    return await ResourceService.list_my_resources(ctx.uid)
+    return await ResourceService.list_my_resources(ctx.user_id)
 
 
 @router.get("/college-resources", response_model=list[ResourceItem])
 async def list_college_resources(
     ctx: AuthContext = Depends(authorize()),
 ):
-    institution_id = await _resolve_institution(ctx.uid)
+    institution_id = await _resolve_institution(ctx.user_id)
     return await ResourceService.list_college_resources(institution_id)
 
 
@@ -145,7 +157,7 @@ async def get_presigned_url(
     resource_id: str,
     ctx: AuthContext = Depends(authorize()),
 ):
-    result = await ResourceService.get_presigned_url(resource_id, ctx.uid)
+    result = await ResourceService.get_presigned_url(resource_id, ctx.user_id)
     if not result.get("success"):
         code = 403 if result.get("error") == "ACCESS_DENIED" else 404
         raise HTTPException(status_code=code, detail=result.get("error"))
@@ -162,10 +174,10 @@ async def get_presigned_url(
 @router.delete("/{resource_id}", response_model=ResourceActionResponse)
 async def delete_resource(
     resource_id: str,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
 ):
-    is_admin = ctx.role in (UserRole.ADMIN, UserRole.SUPER_ADMIN)
-    result = await ResourceService.delete(resource_id, ctx.uid, is_admin=is_admin)
+    is_admin = _can_manage_resources(ctx)
+    result = await ResourceService.delete(resource_id, ctx.user_id, is_admin=is_admin)
     if not result.get("success"):
         raise HTTPException(status_code=404, detail=result.get("error"))
     return ResourceActionResponse(success=True)
@@ -175,12 +187,12 @@ async def delete_resource(
 async def push_resource_to_session(
     resource_id: str,
     body: PushToSessionRequest,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
 ):
     result = await ResourceService.push_to_session(
         resource_id=resource_id,
         session_id=body.session_id,
-        faculty_id=ctx.uid,
+        faculty_id=ctx.user_id,
     )
     if not result.get("success"):
         code = 403 if result.get("error") == "ACCESS_DENIED" else 404
@@ -195,12 +207,12 @@ async def push_resource_to_session(
 async def push_resource_to_section(
     resource_id: str,
     body: PushToSectionRequest,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
 ):
     result = await ResourceService.push_to_section(
         resource_id=resource_id,
         section_id=body.section_id,
-        faculty_id=ctx.uid,
+        faculty_id=ctx.user_id,
     )
     if not result.get("success"):
         code = 403 if result.get("error") == "ACCESS_DENIED" else 404
@@ -214,7 +226,7 @@ async def push_resource_to_section(
 @router.post("/{resource_id}/push-to-smartboard", response_model=PushResponse)
 async def push_resource_to_smartboard(
     resource_id: str,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
 ):
     """Push resource to the SmartBoard in the faculty's current timetable room.
 
@@ -224,7 +236,7 @@ async def push_resource_to_smartboard(
     """
     result = await ResourceService.push_to_current_smartboard(
         resource_id=resource_id,
-        faculty_id=ctx.uid,
+        faculty_id=ctx.user_id,
     )
     if not result.get("success"):
         error = result.get("error", "Push failed")
@@ -254,7 +266,7 @@ async def admin_list_all_resources(
     faculty_id: str | None = Query(None),
     ctx: AuthContext = Depends(authorize()),
 ):
-    institution_id = await _resolve_institution_for_admin(ctx.uid)
+    institution_id = await _resolve_institution_for_admin(ctx.user_id)
     return await ResourceService.admin_list_all(
         institution_id=institution_id,
         scope=scope,
@@ -267,7 +279,7 @@ async def admin_list_all_resources(
 @router.post("/{resource_id}/restore", response_model=ResourceActionResponse)
 async def admin_restore_resource(
     resource_id: str,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
 ):
     result = await ResourceService.admin_restore(resource_id=resource_id)
     if not result.get("success"):
@@ -278,7 +290,7 @@ async def admin_restore_resource(
 @router.delete("/{resource_id}/hard-delete", response_model=ResourceActionResponse)
 async def admin_hard_delete_resource(
     resource_id: str,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
 ):
     result = await ResourceService.admin_hard_delete(resource_id=resource_id)
     if not result.get("success"):

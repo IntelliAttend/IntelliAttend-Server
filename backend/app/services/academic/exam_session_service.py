@@ -14,7 +14,9 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.timekernel.engine import CalendarEngine
 from app.core.timekernel.registry import CATEGORIES
+from app.core.timekernel.terms import TermResolver
 from app.models.exam_series import ExamSeries
 from app.models.exam_session import EXAM_SESSION_STATUSES, ExamSession
 
@@ -133,17 +135,32 @@ class ExamSessionService:
     async def resolve_for_board(
         self, tenant_id: str, room_id: str, day: date, at_time: time
     ) -> list[dict[str, Any]]:
-        """Published exam sessions active for a room at a given local date/time."""
+        """Published exam sessions active for a room at a given local date/time.
+
+        The window is strictly half-open ``[start, end)`` with a deterministic
+        ``ORDER BY start_time, id`` so back-to-back exams never both match at
+        the boundary. An exam is never resolved outside an active academic
+        term, or on a day the calendar explicitly declares a holiday.
+        """
+        term = await TermResolver(self.session).current(tenant_id, day)
+        if term is None or term.status != "active" or not term.contains(day):
+            return []
+        profile = await CalendarEngine(self.session).resolve_day(tenant_id, day)
+        if any(d.category_code == "holiday" for d in profile.declarations):
+            return []
+
         rows = (
             await self.session.scalars(
-                select(ExamSession).where(
+                select(ExamSession)
+                .where(
                     ExamSession.institution_id == tenant_id,
                     ExamSession.room_id == room_id,
                     ExamSession.exam_date == day,
                     ExamSession.status == "published",
                     ExamSession.start_time <= at_time,
-                    ExamSession.end_time >= at_time,
+                    ExamSession.end_time > at_time,
                 )
+                .order_by(ExamSession.start_time, ExamSession.id)
             )
         ).all()
         return [self.serialize(row) for row in rows]

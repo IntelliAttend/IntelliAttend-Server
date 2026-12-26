@@ -12,7 +12,7 @@ class DepartmentResponse(BaseModel):
 
 
 class CreateDepartmentRequest(BaseModel):
-    id: str = Field(..., min_length=2, max_length=20)
+    id: str | None = Field(None, min_length=2, max_length=20)
     institution_id: str | None = Field(
         None,
         max_length=20,

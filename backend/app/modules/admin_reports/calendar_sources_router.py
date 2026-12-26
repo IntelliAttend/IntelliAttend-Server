@@ -8,6 +8,7 @@ from pydantic import BaseModel
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
+from app.core.rbac.permissions import Permission
 from app.services.academic.calendar_admin_service import CalendarAdminService
 
 logger = logging.getLogger(__name__)
@@ -43,7 +44,7 @@ async def list_sources(ctx: AuthContext = Depends(authorize())):
 async def update_source(
     code: str,
     body: SourceUpdate,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
 ):
     _require_admin(ctx)
     factory = get_session_factory()

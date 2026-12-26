@@ -8,6 +8,7 @@ from pydantic import BaseModel
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
+from app.core.rbac.permissions import Permission
 from app.services.planning.grid_service import (
     GridInput,
     PeriodInput,
@@ -53,14 +54,14 @@ def _bad(exc: ValueError) -> HTTPException:
 
 
 @router.get("")
-async def list_grids(ctx: AuthContext = Depends(authorize())):
+async def list_grids(ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE]))):
     factory = get_session_factory()
     async with factory() as session:
         return await PlanningGridService(session).list_grids(_tenant(ctx))
 
 
 @router.post("", status_code=201)
-async def create_grid(body: GridCreate, ctx: AuthContext = Depends(authorize())):
+async def create_grid(body: GridCreate, ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE]))):
     _require_admin(ctx)
     factory = get_session_factory()
     async with factory() as session:
@@ -81,7 +82,7 @@ async def create_grid(body: GridCreate, ctx: AuthContext = Depends(authorize()))
 
 @router.put("/{grid_id}")
 async def update_grid(
-    grid_id: str, body: GridCreate, ctx: AuthContext = Depends(authorize())
+    grid_id: str, body: GridCreate, ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE]))
 ):
     _require_admin(ctx)
     factory = get_session_factory()
@@ -106,7 +107,7 @@ async def update_grid(
 
 @router.post("/{grid_id}/periods", status_code=201)
 async def create_period(
-    grid_id: str, body: PeriodCreate, ctx: AuthContext = Depends(authorize())
+    grid_id: str, body: PeriodCreate, ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE]))
 ):
     _require_admin(ctx)
     factory = get_session_factory()
@@ -135,7 +136,7 @@ async def update_period(
     grid_id: str,
     period_id: int,
     body: PeriodCreate,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
 ):
     _require_admin(ctx)
     factory = get_session_factory()
@@ -162,7 +163,7 @@ async def update_period(
 
 @router.delete("/{grid_id}/periods/{period_id}")
 async def delete_period(
-    grid_id: str, period_id: int, ctx: AuthContext = Depends(authorize())
+    grid_id: str, period_id: int, ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE]))
 ):
     _require_admin(ctx)
     factory = get_session_factory()

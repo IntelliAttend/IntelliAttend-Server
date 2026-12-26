@@ -330,6 +330,32 @@ def _now():
 # ── the gate ──────────────────────────────────────────────────────────────
 
 #: step key -> the check that answers it.
+async def _check_statutory_pending(
+    session: AsyncSession, institution_id: str
+) -> tuple[bool, str]:
+    """Pending statutory codes allow handover but never allow go-live.
+
+    A tenant without a locked onboarding snapshot is a legacy tenant and is
+    unaffected; a v1 snapshot that recorded an approved pending exception stays
+    unresolved until a v2 snapshot replaces it.
+    """
+    from app.models.tenant_onboarding_record import TenantOnboardingRecord
+
+    row = (
+        await session.execute(
+            select(TenantOnboardingRecord)
+            .where(TenantOnboardingRecord.institution_id == institution_id)
+            .order_by(TenantOnboardingRecord.version.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        return True, "no locked onboarding snapshot; legacy tenant"
+    if bool((row.attestation_json or {}).get("legal", {}).get("pending")):
+        return False, "statutory codes are pending; resolve via a v2 onboarding snapshot"
+    return True, "no pending statutory exceptions"
+
+
 CHECKS = {
     "identity": _check_identity,
     "archetype": _check_archetype,
@@ -339,6 +365,7 @@ CHECKS = {
     "people": _check_people,
     "timetable": _check_timetable,
     "smoke": _check_smoke,
+    "statutory_pending": _check_statutory_pending,
 }
 
 
@@ -349,8 +376,40 @@ async def evaluate(session: AsyncSession, institution_id: str) -> Readiness:
     that crashes on a missing table would tell the operator nothing, and a
     gate that silently passes would let a broken tenant go live.
     """
+    # Head Office / Shared Services units have no academic graph. Only the
+    # academic-only gates are waived; identity, modules, staff and statutory
+    # gates still apply.
+    academic_only_steps = {"structure", "time", "timetable", "smoke"}
+    is_central = False
+    try:
+        from app.models.institution import Institution
+
+        row = (
+            await session.execute(
+                select(Institution.unit_type, Institution.institution_type).where(
+                    Institution.id == institution_id
+                )
+            )
+        ).first()
+        if row:
+            is_central = row[0] == "central" or row[1] == "central"
+    except Exception:
+        is_central = False
+
     results: list[StepResult] = []
     for step in ONBOARDING_STEPS:
+        if is_central and step.key in academic_only_steps:
+            results.append(
+                StepResult(
+                    key=step.key,
+                    label=step.label,
+                    passed=True,
+                    mandatory=False,
+                    detail="not required for central unit",
+                    remedy=step.remedy,
+                )
+            )
+            continue
         check = CHECKS.get(step.key)
         if check is None:
             results.append(

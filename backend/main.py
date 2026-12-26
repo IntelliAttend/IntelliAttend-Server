@@ -13,12 +13,14 @@ from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 
 # from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
+from sqlalchemy.exc import IntegrityError
 
 # Windows' default event loop is the Proactor loop, which psycopg cannot
 # use in async mode - the application fails to start against PostgreSQL with
@@ -31,6 +33,7 @@ from slowapi.errors import RateLimitExceeded
 if sys.platform == "win32":
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
+from app.core.authorization import AuthContext, authorize
 from app.core.config import settings
 from app.core.database import close_db, init_db
 from app.core.firebase import initialize_firebase
@@ -49,6 +52,7 @@ from app.core.observability.metrics import (
 from app.core.observability.tracing import shutdown_observability
 from app.core.redis import close_redis, init_redis
 from app.core.tenancy.errors import TenancyError
+from app.services.onboarding.gate_validator import RawSecretRejectedError
 from app.services.registration_pipeline_service import RegistrationPipelineError
 
 # Configure structured logging
@@ -233,11 +237,20 @@ async def lifespan(app: FastAPI):
 
 
 # Initialize FastAPI app
+# SECURITY-002: interactive/OpenAPI docs are a development convenience, not
+# a production surface. They enumerate every route to anonymous callers.
+_DOCS_ENABLED = settings.ENVIRONMENT.strip().lower() in {
+    "development", "local", "test"
+}
+
 app = FastAPI(
     title="IntelliAttend API",
     description="IntelliAttend API — Attendance Management System",
     version=settings.VERSION,
     lifespan=lifespan,
+    docs_url="/docs" if _DOCS_ENABLED else None,
+    redoc_url="/redoc" if _DOCS_ENABLED else None,
+    openapi_url="/openapi.json" if _DOCS_ENABLED else None,
 )
 
 
@@ -256,6 +269,20 @@ async def registration_pipeline_error_handler(request: Request, exc: Registratio
     )
 
 
+@app.exception_handler(RawSecretRejectedError)
+async def raw_secret_rejected_handler(request: Request, exc: RawSecretRejectedError):
+    """Raw credentials are refused without echoing the supplied value."""
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        content={
+            "success": False,
+            "error_code": RawSecretRejectedError.code,
+            "message": str(exc),
+            "trace_id": request_trace_id.get(),
+        },
+    )
+
+
 # Global Exception Handler
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
@@ -267,6 +294,28 @@ async def global_exception_handler(request: Request, exc: Exception):
             "success": False,
             "error_code": "INTERNAL_SERVER_ERROR",
             "message": "An unexpected error occurred. Please try again later.",
+            "trace_id": request_trace_id.get(),
+        },
+    )
+
+
+@app.exception_handler(IntegrityError)
+async def integrity_error_handler(request: Request, exc: IntegrityError):
+    """Constraint violations as a readable 409.
+
+    Registered for the concrete class (not ``Exception``) so it runs inside
+    the CORS middleware. The catch-all handler above sits on the outermost
+    ServerErrorMiddleware, whose responses never get CORS headers stamped —
+    browsers then report a network failure instead of the real error
+    (staging draft-save incident, 2026-12-11).
+    """
+    logger.warning("Integrity conflict: %s", exc)
+    return JSONResponse(
+        status_code=status.HTTP_409_CONFLICT,
+        content={
+            "success": False,
+            "error_code": "CONFLICT",
+            "message": "This change conflicts with existing records (duplicate or referenced data). Please review the details and retry.",
             "trace_id": request_trace_id.get(),
         },
     )
@@ -290,11 +339,35 @@ async def http_exception_handler(request: Request, exc: HTTPException):
     )
 
 
+@app.exception_handler(RequestValidationError)
+async def request_validation_exception_handler(request: Request, exc: RequestValidationError):
+    """Return clean validation errors without leaking raw input internals."""
+    errors = []
+    for e in exc.errors():
+        errors.append({
+            "loc": e.get("loc"),
+            "msg": e.get("msg"),
+            "type": e.get("type"),
+        })
+    return JSONResponse(
+        status_code=422,
+        content={
+            "success": False,
+            "error_code": "VALIDATION_ERROR",
+            "message": "Invalid request",
+            "errors": errors,
+            "trace_id": request_trace_id.get(),
+        },
+    )
+
+
 # Tenancy failures (MULTITENANCY.md D7). Cross-tenant reads are 404 so an
 # attacker cannot confirm another tenant's IDs exist; module absence is 403
 # so the client knows to hide the surface; mismatch/suspension are 403.
 _TENANCY_STATUS = {
     "MODULE_NOT_ENABLED": 403,
+    "MODULE_READ_ONLY": 403,
+    "MODULE_DISABLED": 403,
     "TENANT_MISMATCH": 403,
     "TENANT_SUSPENDED": 403,
     "TENANT_CONTEXT_MISSING": 403,
@@ -496,9 +569,25 @@ async def tenant_context_middleware(request: Request, call_next):
         clear_tenant_context()
 
 
+def _platform_read_is_sensitive(path: str) -> bool:
+    """Only genuinely sensitive platform reads earn an audit row.
+
+    The console polls list/dashboard/support endpoints constantly; logging
+    every GET floods the audit trail with PLATFORM_READ noise and pushes
+    real operator actions out of exports. What matters forensically is who
+    read the audit trail itself and who opened a single tenant's detail —
+    those stay recorded. Mutations are already audited explicitly by the
+    services (PLATFORM_AUDIT_REQUIRED), so nothing else needs this net.
+    """
+    if "/audit" in path:
+        return True
+    prefix = "/api/v1/platform/institutions/"
+    return path.startswith(prefix) and path.count("/") == prefix.count("/") + 1
+
+
 @app.middleware("http")
 async def platform_read_audit(request: Request, call_next):
-    """Record platform console reads; mutation audits already cover writes."""
+    """Record sensitive platform console reads; mutations audit themselves."""
     response = await call_next(request)
     path = request.url.path
     actor = getattr(request.state, "user_id", None)
@@ -507,6 +596,7 @@ async def platform_read_audit(request: Request, call_next):
         and path.startswith("/api/v1/platform/")
         and request.method in {"GET", "HEAD"}
         and response.status_code < 400
+        and _platform_read_is_sensitive(path)
     ):
         try:
             from app.core.database import get_session_factory
@@ -540,9 +630,15 @@ app.add_middleware(
         "X-Device-Model",
         "X-App-Version",
         "X-Trace-ID",
+        "X-Reader-Device-Uid",
+        "X-Reader-Secret",
         "X-Org-Unit",
         "X-Impersonation-Session",
+        "X-IA-Session",
+        "X-Institution-ID",
     ],
+    allow_origin_regex=settings.CORS_ORIGIN_REGEX or None,
+    max_age=86400,
 )
 
 # Phase 4.3: Payload Compression (Bypass bandwidth bottleneck) — skip /metrics/ for Prometheus scraping
@@ -571,6 +667,7 @@ from app.api.v1 import (
     workflow as workflow_api,
 )
 from app.api.v1.board_context import router as board_context_router
+from app.api.v1.board_security import router as board_security_router
 from app.api.v1.board_update import router as board_update_router
 from app.api.v1.permissions import router as permissions_router
 from app.modules.academics.router import router as academics_router
@@ -594,17 +691,44 @@ from app.modules.admin_reports.exam_sessions_router import (
 )
 from app.modules.admin_reports.holidays_router import router as holidays_router
 from app.modules.admin_reports.router import router as admin_reports_router
+from app.modules.admissions.router import public_router as admissions_public_router
 from app.modules.admissions.router import router as admissions_router
 from app.modules.allocation.router import router as v2_allocation_router
+from app.modules.artifacts.router import router as artifacts_router
+from app.modules.campuses.router import router as campuses_router
 from app.modules.dashboard.router import router as v2_dashboard_router
 from app.modules.departments.router import router as v2_departments_router
 from app.modules.discipline.router import router as discipline_router
+from app.modules.employees.router import router as employees_router
 from app.modules.enrollments.router import router as v2_enrollments_router
+from app.modules.exam_management.router import (
+    examinations_router as exam_management_examinations_router,
+)
+from app.modules.exam_management.router import (
+    papers_router as exam_management_papers_router,
+)
+from app.modules.exam_management.router import (
+    setup_router as exam_management_setup_router,
+)
+from app.modules.exam_management.router import (
+    templates_router as exam_management_templates_router,
+)
 from app.modules.exams.router import router as exams_router
 from app.modules.exit.router import router as exit_router
 from app.modules.faculties.router import router as v2_faculties_router
 from app.modules.fees.router import router as fees_router
 from app.modules.hod.router import router as hod_router
+from app.modules.id_cards.public_router import (
+    router as id_cards_public_router,
+)
+from app.modules.id_cards.public_router import (
+    short_router as id_cards_short_router,
+)
+from app.modules.id_cards.router import router as id_cards_router
+from app.modules.idcard_access import platform_router as idcard_access_platform_router
+from app.modules.idcard_access import tenant_router as idcard_access_tenant_router
+from app.modules.idcard_platform.router import router as idcard_platform_router
+from app.modules.institution_settings.router import router as institution_settings_router
 from app.modules.integrations.router import (
     public_router as public_api_router,
 )
@@ -617,13 +741,15 @@ from app.modules.leaves.student_router import router as student_leaves_router
 from app.modules.me.router import router as me_router
 from app.modules.media_push.router import router as v2_media_push_router
 from app.modules.messaging.router import router as messaging_router
-from app.modules.planning.router import router as planning_grids_router
+from app.modules.org.router import router as org_router
 from app.modules.platform.router import router as platform_router
 from app.modules.principal.router import router as principal_router
 from app.modules.progression.router import router as progression_router
 from app.modules.reporting.router import router as reporting_router
 from app.modules.reports.router import router as v2_reports_router
 from app.modules.resources.router import router as resource_router
+from app.modules.rfid.router import device_router as rfid_device_router
+from app.modules.rfid.router import router as rfid_router
 from app.modules.rooms.router import router as v2_rooms_router
 from app.modules.sections.router import router as v2_sections_router
 from app.modules.sessions.router import router as v2_sessions_router
@@ -632,8 +758,11 @@ from app.modules.smartboards.router import router as v2_smartboards_router
 from app.modules.student_resources.router import router as student_resource_router
 from app.modules.students.router import router as v2_students_router
 from app.modules.subjects.router import router as v2_subjects_router
+from app.modules.support_router import router as support_router
 from app.modules.syllabus.router import router as v2_syllabus_router
+from app.modules.timetable.me_router import router as me_timetable_router
 from app.modules.timetable.router import router as v2_timetable_router
+from app.modules.timetable.version_router import router as v2_timetable_versions_router
 from app.modules.user_notifications.router import router as v2_user_notifications_router
 from app.modules.withdrawal.router import router as withdrawal_router
 
@@ -645,12 +774,24 @@ async def health_check_v1():
     Lightweight health check for GCP Cloud Scheduler Heartbeat.
     Prevents Cloud Run from spinning down to zero instances.
     """
-    return {"status": "ok", "timestamp": datetime.now(UTC).isoformat()}
+    return {
+        "status": "ok",
+        "git_sha": os.getenv("GIT_SHA", "unknown"),
+        "build_time": os.getenv("BUILD_TIME", "unknown"),
+        "timestamp": datetime.now(UTC).isoformat(),
+    }
 
 
 @app.get("/api/v1/health/db", tags=["Health"])
-async def health_check_db():
-    """DB connectivity check — returns connection details for diagnosis."""
+async def health_check_db(
+    ctx: AuthContext = Depends(authorize(platform_admin=True)),
+):
+    """Platform-only DB connectivity check.
+
+    SECURITY-001: this used to be anonymous and returned the database name,
+    DB user and server address to anyone. Keep the public /health endpoint
+    limited to status + timestamp; diagnostics require a platform admin.
+    """
     from sqlalchemy import text
 
     from app.core.database import get_session_factory
@@ -674,8 +815,13 @@ async def health_check_db():
 
 
 @app.get("/api/v1/health/diag", tags=["Health"])
-async def health_diag():
-    """Diagnostic: test user lookup by firebase_uid and email."""
+async def health_diag(
+    ctx: AuthContext = Depends(authorize(platform_admin=True)),
+):
+    """Platform-only diagnostic. Exposes user rows and schema metadata."""
+    from app.modules.platform import service as platform_service
+
+    platform_service.require_super_admin(ctx)
     from sqlalchemy import text
 
     from app.core.database import get_session_factory
@@ -756,7 +902,7 @@ async def get_server_time():
 
 from pydantic import BaseModel
 
-from app.core.authorization import AuthContext, authorize
+from app.core.authorization import AuthContext, authorize, require_any_permission
 from app.core.rbac.permissions import Permission
 
 
@@ -824,6 +970,42 @@ async def create_ws_ticket_global(
 
     ws_url = f"{settings.WS_BASE_URL}/ws?ticket={ticket}"
     return {"ticket": ticket, "url": ws_url, "expires_in": 120}
+
+
+@app.post("/api/v1/auth/ws-ticket")
+async def create_own_ws_ticket(
+    ctx: AuthContext = Depends(authorize()),
+    body: _WSTicketBody | None = None,
+):
+    """SECURITY-004: a short-lived, one-time ticket for the CALLER'S OWN role.
+
+    The admin SPA uses this instead of putting its Firebase ID token in the
+    WebSocket URL. Tenant/role are resolved from the authenticated user when
+    the socket connects, so the ticket itself carries no long-lived secret.
+    """
+    from uuid import uuid4
+
+    from app.core.redis import redis_client as ticket_redis
+
+    ticket = uuid4().hex[:16]
+    ticket_data = json.dumps(
+        {
+            "user_id": ctx.user_id,
+            "role": ctx.role,
+            "session_id": (body.session_id if body else None) or "",
+        }
+    )
+    try:
+        if not ticket_redis:
+            raise RuntimeError("Redis unavailable")
+        await ticket_redis.setex(f"ws_ticket:{ticket}", 120, ticket_data)
+    except Exception as exc:
+        logger.warning("Own WS ticket issue failed: %s", exc)
+        return JSONResponse(
+            status_code=503,
+            content={"error": "service_unavailable", "message": "Ticket service unavailable."},
+        )
+    return {"ticket": ticket, "expires_in": 120}
 
 
 # ── Faculty Mobile: Start Existing Session (PREPARING→IGNITING transition) ──
@@ -939,8 +1121,14 @@ _G_CORE = [
 ]
 _G_ADMIN = [
     Depends(_gated_route(_Module.ADMIN_CONSOLE)),
-    Depends(_gated_scoped_capability("report.view")),
+    # Explicit resolved permission (admin console read visibility), not a
+    # legacy role name. Held by admin/principal/HOD (report:view) and by the
+    # institution-admin persona (room:view); NOT by faculty or exam_cell. The
+    # module entitlement alone used to admit any authenticated tenant user.
+    Depends(require_any_permission(Permission.REPORT_VIEW, Permission.ROOM_VIEW)),
 ]
+_G_CARDS = [Depends(_gated_route(_Module.ID_CARDS))]
+_G_RFID = [Depends(_gated_route(_Module.RFID_ACCESS))]
 _G_LEAVES = [
     Depends(_gated_route(_Module.LEAVES)),
     Depends(_gated_capability("leave.approve")),
@@ -977,6 +1165,10 @@ _G_EXAMS = [
     Depends(_gated_capability("exams.view", "exams.schedule")),
     Depends(_gated_scoped_capability("exams.view")),
 ]
+# Paper authoring sits behind the same module entitlement, but NOT behind
+# the exams.view capability: faculty hold only exam:paper_contribute and
+# would otherwise be shut out. Each route enforces its own permission.
+_G_EXAM_MANAGEMENT = [Depends(_gated_route(_Module.EXAMINATIONS))]
 
 # App-surface gates: a tenant can switch a whole app or one function off.
 _G_STUDENT_APP = [Depends(_gated_client("student_mobile"))]
@@ -1013,6 +1205,7 @@ app.include_router(
     dependencies=_G_BOARD + _G_BOARD_CLIENT,
 )
 app.include_router(board_context_router, tags=["SmartBoard Context"], dependencies=_G_BOARD)
+app.include_router(board_security_router, tags=["Board Security"])
 app.include_router(
     board_update_router, prefix="/api/v1/board", tags=["Board Updates"], dependencies=_G_BOARD
 )
@@ -1050,6 +1243,17 @@ app.include_router(
     dependencies=_G_CORE + _G_STUDENT_APP + _G_STUDENT_TIMETABLE,
 )
 app.include_router(hod_router, prefix="/api", tags=["HOD"], dependencies=_G_CORE)
+
+# Identity cards + physical RFID credentials (ordered-to-issued lifecycle).
+app.include_router(id_cards_router, dependencies=_G_CARDS)
+app.include_router(idcard_access_tenant_router, dependencies=_G_CARDS)
+# Public QR verification: token-authenticated, no user session or tenant gate.
+app.include_router(id_cards_public_router)
+# Short /v/<token> alias for the flower_new_one QR (same public field set).
+app.include_router(id_cards_short_router)
+app.include_router(rfid_router, dependencies=_G_RFID)
+# Reader device routes authenticate with device credentials only (no user JWT).
+app.include_router(rfid_device_router)
 app.include_router(principal_router, prefix="/api", tags=["Principal"], dependencies=_G_CORE)
 
 # V2 Admin Module Routers
@@ -1064,10 +1268,16 @@ app.include_router(
 )
 app.include_router(v2_rooms_router, prefix="/api", tags=["V2 Admin: Rooms"], dependencies=_G_ADMIN)
 app.include_router(
-    v2_sessions_router, prefix="/api", tags=["V2 Admin: Sessions"], dependencies=_G_CORE
+    v2_sessions_router,
+    prefix="/api",
+    tags=["V2 Admin: Sessions"],
+    dependencies=[*_G_CORE, Depends(require_any_permission(Permission.ATTENDANCE_VIEW))],
 )
 app.include_router(
     v2_settings_router, prefix="/api", tags=["V2 Admin: Settings"], dependencies=_G_ADMIN
+)
+app.include_router(
+    institution_settings_router, tags=["Institution settings"], dependencies=_G_ADMIN
 )
 app.include_router(
     v2_students_router, prefix="/api", tags=["V2 Admin: Students"], dependencies=_G_ADMIN
@@ -1082,17 +1292,42 @@ app.include_router(
     dependencies=[*_G_ADMIN, *_G_TIMETABLE_CAPABILITY],
 )
 app.include_router(
+    v2_timetable_versions_router,
+    prefix="/api",
+    tags=["V2 Admin: Timetable Versions"],
+    dependencies=[*_G_ADMIN, *_G_TIMETABLE_CAPABILITY],
+)
+app.include_router(
+    me_timetable_router,
+    tags=["Me: Timetable"],
+    dependencies=_G_CORE,
+)
+app.include_router(
     v2_admin_leaves_router, prefix="/api", tags=["V2 Admin: Leaves"], dependencies=_G_LEAVES
 )
-app.include_router(workflow_api.router, dependencies=_G_CORE)
 from app.core.tenancy.break_glass import gated_no_impersonation as _gated_no_impersonation  # noqa: E402
 
+# The generic workflow act route can mirror fee.refund and admission state
+# changes, so it must carry the same no-impersonation guard as the dedicated
+# fee/admission routers. Without it, a support session could mutate money via
+# the alternate path.
+app.include_router(
+    workflow_api.router, dependencies=[*_G_CORE, Depends(_gated_no_impersonation())]
+)
 app.include_router(
     admissions_router, dependencies=[*_G_ADMISSIONS, Depends(_gated_no_impersonation())]
 )
+# Public admissions portal: intentionally NO auth/module gates (unauthenticated
+# by design, rate-limited in the handlers, tenant resolved by slug).
+app.include_router(admissions_public_router)
+app.include_router(employees_router)
 app.include_router(fees_router, dependencies=[*_G_FEES, Depends(_gated_no_impersonation())])
 app.include_router(exit_router, dependencies=_G_CORE)
 app.include_router(exams_router, dependencies=_G_EXAMS)
+app.include_router(exam_management_templates_router, dependencies=_G_EXAM_MANAGEMENT)
+app.include_router(exam_management_examinations_router, dependencies=_G_EXAM_MANAGEMENT)
+app.include_router(exam_management_papers_router, dependencies=_G_EXAM_MANAGEMENT)
+app.include_router(exam_management_setup_router, dependencies=_G_EXAM_MANAGEMENT)
 app.include_router(progression_router, dependencies=_G_CORE)
 app.include_router(reporting_router, dependencies=_G_ADMIN)
 app.include_router(discipline_router, dependencies=_G_ADMIN)
@@ -1118,6 +1353,9 @@ app.include_router(
     v2_departments_router, prefix="/api", tags=["V2 Admin: Departments"], dependencies=_G_ADMIN
 )
 app.include_router(
+    campuses_router, dependencies=_G_ADMIN
+)
+app.include_router(
     v2_syllabus_router, prefix="/api", tags=["Syllabus & Curriculum"], dependencies=_G_SYLLABUS
 )
 app.include_router(
@@ -1125,7 +1363,12 @@ app.include_router(
 )
 
 # Platform (super-admin ops) — /api/v1/platform/* (class: PLATFORM, audited)
+app.include_router(org_router, tags=["Organization Overview"])
 app.include_router(platform_router, tags=["Platform"])
+app.include_router(support_router, tags=["Support Sessions"])
+# ID Card platform governance: no tenant module gate, no tenant data access.
+app.include_router(idcard_platform_router)
+app.include_router(idcard_access_platform_router)
 
 # Me (tenant projections) — /api/v1/me/* (class: TENANT)
 app.include_router(me_router, tags=["Me"])
@@ -1158,9 +1401,9 @@ app.include_router(
 app.include_router(
     calendar_actions_router, tags=["Admin: Calendar Actions"], dependencies=_G_ADMIN
 )
-app.include_router(
-    planning_grids_router, tags=["Admin: Planning Grids"], dependencies=_G_ADMIN
-)
+
+# Artifact engine — module gating is per-kind inside ArtifactService, not here.
+app.include_router(artifacts_router, tags=["Artifacts"])
 
 # V1 Faculty Resources Router
 app.include_router(resource_router, tags=["Faculty: Resources"], dependencies=_G_RESOURCES)
@@ -1255,8 +1498,16 @@ async def update_slot_definitions(
             raise HTTPException(
                 status_code=400, detail=f"Slot at index {i} has invalid time format. Use HH:MM"
             )
+        if slot.get("slot_type", "regular") not in ("regular", "lab", "break"):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Slot at index {i} has invalid slot_type; use regular, lab or break",
+            )
 
-    updated_ids = await SlotDefinitionService.save_definitions(institution_id, new_slots)
+    try:
+        updated_ids = await SlotDefinitionService.save_definitions(institution_id, new_slots)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     return {"message": "Slot definitions saved", "updated_slot_ids": updated_ids}
 
 
@@ -1283,6 +1534,10 @@ async def create_slot_definition(
             raise ValueError
     except (ValueError, AttributeError):
         raise HTTPException(status_code=400, detail="Invalid time format. Use HH:MM")
+    if body.get("slot_type", "regular") not in ("regular", "lab", "break"):
+        raise HTTPException(
+            status_code=400, detail="Invalid slot_type; use regular, lab or break"
+        )
 
     # Add to existing definitions
     existing = await SlotDefinitionService.get_definitions(institution_id)
@@ -1344,7 +1599,7 @@ async def root():
     return {
         "message": "Welcome to IntelliAttend API v2.1 (Optimized)",
         "version": "2.1.0",
-        "docs": "/docs",
+        **({"docs": "/docs"} if _DOCS_ENABLED else {}),
     }
 
 
@@ -1395,3 +1650,31 @@ if __name__ == "__main__":
     import uvicorn
 
     uvicorn.run("main:app", host=settings.HOST, port=settings.PORT, reload=settings.DEBUG)
+
+# --- QA gap-closure modules ---
+from app.modules.access.router import router as access_router
+from app.modules.accounts import subscribers as _accounts_subscribers
+from app.modules.accounts.router import router as accounts_router
+from app.modules.hostel.router import router as hostel_router
+from app.modules.kitchen.router import router as kitchen_router
+from app.modules.planning.router import router as planning_grids_router
+from app.modules.stores.router import router as stores_router
+from app.modules.student_expenses.router import (
+    portal_users_router as student_expenses_portal_users_router,
+)
+from app.modules.student_expenses.router import router as student_expenses_router
+
+_G_HOSTEL = [Depends(_gated_route(_Module.HOSTEL_SEATS))]
+_G_KITCHEN = [Depends(_gated_route(_Module.KITCHEN_INVENTORY))]
+_G_ACCOUNTS = [Depends(_gated_route(_Module.ACCOUNTS))]
+_G_STORES = [Depends(_gated_route(_Module.STORES))]
+_G_STUDENT_EXPENSES = [Depends(_gated_route(_Module.STUDENT_EXPENSES))]
+
+app.include_router(hostel_router, tags=["Hostel: Seat Inventory"], dependencies=_G_HOSTEL)
+app.include_router(kitchen_router, tags=["Hostel: Kitchen"], dependencies=_G_KITCHEN)
+app.include_router(accounts_router, tags=["Accounts"], dependencies=_G_ACCOUNTS)
+app.include_router(access_router, tags=["Contextual Access"], dependencies=_G_ADMIN)
+app.include_router(planning_grids_router, tags=["Admin: Planning Grids"], dependencies=_G_ADMIN)
+app.include_router(stores_router, tags=["Stores"], dependencies=_G_STORES)
+app.include_router(student_expenses_router, tags=["Student Expenses"], dependencies=_G_STUDENT_EXPENSES)
+app.include_router(student_expenses_portal_users_router, tags=["Student Expenses Portal Users"])

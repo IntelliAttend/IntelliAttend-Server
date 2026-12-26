@@ -8,7 +8,7 @@ Keys:
 """
 
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 
 from fastapi import HTTPException, Request, status
 from firebase_admin import auth
@@ -27,6 +27,73 @@ from app.services.audit_service import AuditService
 from app.services.auth.otp_service import OTPService
 
 logger = logging.getLogger(__name__)
+
+
+async def _resolve_login_user(
+    user_repo: UserRepository,
+    uid: str,
+    email: str | None,
+    *,
+    institution_id: str | None = None,
+):
+    """Resolve the login `users` row deterministically across multi-unit users."""
+    from sqlalchemy import func, select
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from app.core.database import get_session_factory
+    from app.models.institution import Institution
+
+    if institution_id:
+        user = await user_repo.get_user_by_firebase_uid_and_institution(uid, institution_id)
+        if not user and email:
+            user = await user_repo.get_user_by_email_and_institution(email, institution_id)
+        return user
+
+    user = await user_repo.get_user_by_firebase_uid(uid)
+    try:
+        rows = await user_repo.get_users_by_firebase_uid(uid)
+        if not isinstance(rows, list):
+            rows = []
+    except (AttributeError, SQLAlchemyError):
+        rows = []
+    if len(rows) > 1:
+        try:
+            factory = get_session_factory()
+            async with factory() as session:
+                active_ids = [
+                    r.institution_id for r in rows
+                    if getattr(r, "institution_id", None) and r.is_active and r.deleted_at is None
+                ]
+                inst_stmt = select(Institution).where(
+                    Institution.id.in_(active_ids), Institution.status == "active"
+                )
+                insts = {i.id: i for i in (await session.execute(inst_stmt)).scalars().all()}
+            ordered = sorted(
+                (r for r in rows if r.institution_id in insts),
+                key=lambda r: (
+                    getattr(insts[r.institution_id], "unit_type", "academic") != "academic",
+                    str(getattr(insts[r.institution_id], "created_at", "") or ""),
+                    r.institution_id,
+                ),
+            )
+            if ordered:
+                return ordered[0]
+        except (SQLAlchemyError, AttributeError):
+            pass
+    if user:
+        return user
+    if email:
+        try:
+            candidates = await user_repo.get_users_by_email(email)
+            if not isinstance(candidates, list):
+                candidates = []
+        except (AttributeError, SQLAlchemyError):
+            fallback = await user_repo.get_user_by_email(email)
+            candidates = [fallback] if fallback else []
+        unlinked = [c for c in candidates if not getattr(c, "firebase_uid", None)]
+        if len(unlinked) == 1:
+            return unlinked[0]
+    return None
 
 
 class AuthService:
@@ -55,7 +122,9 @@ class AuthService:
         user_agent = request.headers.get("User-Agent", "Unknown") if request else "Unknown"
 
         try:
-            decoded_token = auth.verify_id_token(login_data.token)
+            decoded_token = auth.verify_id_token(
+                login_data.token, clock_skew_seconds=settings.FIREBASE_CLOCK_SKEW_SECONDS
+            )
         except Exception as e:
             logger.warning("Token verification failed: %s", str(e)[:80])
             raise HTTPException(
@@ -69,18 +138,34 @@ class AuthService:
         uid = decoded_token.get("uid")
         email = decoded_token.get("email")
 
-        # Lookup chain: firebase_uid → email only.
-        #
-        # The roll-number fallback that used to sit here was removed: a
-        # token whose email local-part equals some student's roll number
-        # could bind to that student's account, which crosses tenants
-        # whenever two schools use the same roll-number scheme.
-        user_data = await user_repo.get_user_by_firebase_uid(uid)
-        if not user_data and email:
-            user_data = await user_repo.get_user_by_email(email)
+        # Tenant-aware lookup (firebase_uid → email). Multi-unit users are
+        # resolved by the active unit from X-Institution-ID / host, never by
+        # an arbitrary first row.
+        institution_id = (
+            (request.headers.get("x-institution-id") or "").strip()
+            if request is not None else None
+        ) or None
+        user_data = await _resolve_login_user(user_repo, uid, email, institution_id=institution_id)
 
         if not user_data:
             return {"status": "registration_required", "auth_status": "not_found"}
+
+        # Lifecycle gate: an off-service campus cannot verify a session,
+        # even though its individual user account is active. Fail closed —
+        # a DB error is not permission to let them in.
+        if getattr(user_data, "institution_id", None):
+            from app.core.tenancy.errors import TenantSuspendedError
+            from app.core.tenancy.lifecycle_gate import assert_tenant_live
+
+            try:
+                await assert_tenant_live(user_data.institution_id)
+            except TenantSuspendedError as exc:
+                return {
+                    "status": "suspended",
+                    "auth_status": "suspended",
+                    "error_code": "TENANT_SUSPENDED",
+                    "message": str(exc),
+                }
 
         user_id = user_data.id
 
@@ -161,12 +246,17 @@ class AuthService:
         pass  # Device binding check disabled — allow login with valid credentials
 
         # ── Device match — update metadata ──
-        await user_repo.update_user(
-            user_id,
-            {
-                "firebase_uid": uid,
-            },
-        )
+        updates: dict = {"firebase_uid": uid}
+        # A fresh sign-in after a logout clears the revocation stamp. Only a
+        # token issued AFTER the stamp is allowed to do that — replaying an
+        # old token must not lift its own revocation.
+        revoked = getattr(user_data, "permission_revoked_at", None)
+        issued = decoded_token.get("auth_time") or decoded_token.get("iat")
+        if revoked is not None:
+            revoked_at = revoked if revoked.tzinfo else revoked.replace(tzinfo=UTC)
+            if issued is not None and float(issued) > revoked_at.timestamp():
+                updates["permission_revoked_at"] = None
+        await user_repo.update_user(user_id, updates)
 
         # ── Device binding disabled — skip last_seen_at update ──
         # registered_device.last_seen_at = datetime.now(timezone.utc).replace(tzinfo=None)
@@ -186,13 +276,13 @@ class AuthService:
         return {"status": "authenticated", "auth_status": "active"}
 
     @staticmethod
-    async def check_auth_status(token: str) -> dict:
+    async def check_auth_status(token: str, institution_id: str | None = None) -> dict:
         """
         Lightweight registration status check.
         No device binding, no token issuance.
         """
         try:
-            decoded_token = auth.verify_id_token(token)
+            decoded_token = auth.verify_id_token(token, clock_skew_seconds=settings.FIREBASE_CLOCK_SKEW_SECONDS)
         except Exception as e:
             raise HTTPException(status_code=401, detail=f"Invalid Firebase token: {str(e)}")
 
@@ -228,9 +318,9 @@ class AuthService:
         # under the platform exemption first, then scope the rest of the
         # lookup to that user's institution.
         with system_context("auth-status"):
-            user_data = await user_repo.get_user_by_firebase_uid(uid)
-            if not user_data:
-                user_data = await user_repo.get_user_by_email(email)
+            user_data = await _resolve_login_user(
+                user_repo, uid, email, institution_id=institution_id
+            )
 
         if not user_data:
             return {
@@ -269,6 +359,27 @@ class AuthService:
                         section_id = sp.section_id
         finally:
             clear_tenant_context()
+
+        # Tenant lifecycle gate: a suspended / exiting / archived institution
+        # must not let its users in, even if their own account is active.
+        # No except-and-fall-through: a failed status lookup must not turn
+        # into a green light for an off-service campus.
+        if user_data.institution_id:
+            from app.core.tenancy.errors import TenantSuspendedError
+            from app.core.tenancy.lifecycle_gate import assert_tenant_live
+
+            try:
+                await assert_tenant_live(user_data.institution_id)
+            except TenantSuspendedError as exc:
+                return {
+                    "auth_status": "suspended",
+                    "name": user_data.name,
+                    "role": user_data.role,
+                    "section_id": section_id,
+                    "user_id": user_data.id,
+                    "error_code": "TENANT_SUSPENDED",
+                    "message": str(exc),
+                }
 
         return {
             "auth_status": user_data.auth_status or "",

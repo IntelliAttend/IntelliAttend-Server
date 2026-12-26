@@ -738,14 +738,11 @@ class SessionService:
             created_at = session.get("created_at")
             ended_at = session.get("ended_at")
 
-            # Ensure scan happened during session
-            # We allow 60s grace period for clock skew/last QR
+            # Ensure scan happened during session. The QR skew grace comes
+            # from configuration, never a hardcoded 60 seconds.
+            skew = timedelta(seconds=settings.QR_CLOCK_SKEW_TOLERANCE_SECONDS)
             if created_at and ended_at:
-                if (
-                    (created_at - timedelta(seconds=60))
-                    <= scan_dt
-                    <= (ended_at + timedelta(seconds=60))
-                ):
+                if (created_at - skew) <= scan_dt <= (ended_at + skew):
                     # Check if the sync is within the max offline delay (1 hour default)
                     server_time = datetime.now(UTC)
                     delay_seconds = (server_time - scan_dt).total_seconds()

@@ -155,7 +155,10 @@ class IgnitionEngine:
                 },
             )
 
-        await runtime_state_store.store_otp_auth(session_id, auth_payload, otp, OTP_TTL_SECONDS)
+        await runtime_state_store.store_otp_auth(
+            session_id, auth_payload, otp, OTP_TTL_SECONDS,
+            board_id=smartboard_id,
+        )
 
         # ── Defer non-critical I/O to background ─────────────────────
         # Previously: set_session_state, Section query, create_session,
@@ -324,7 +327,9 @@ class IgnitionEngine:
             )
 
         # Atomic OTP lookup: reads OTP index + auth payload in one pipeline
-        session_id, auth_payload = await runtime_state_store.lookup_otp_atomic(otp)
+        session_id, auth_payload = await runtime_state_store.lookup_otp_atomic(
+            otp, board_id=board_id
+        )
 
         # PostgreSQL fallback: if Redis is unavailable or keys expired
         if not session_id or not auth_payload:
@@ -359,7 +364,7 @@ class IgnitionEngine:
             )
 
             if attempt_count >= OTP_MAX_ATTEMPTS:
-                await runtime_state_store.delete_otp_auth(session_id, otp)
+                await runtime_state_store.delete_otp_auth(session_id, otp, board_id=board_id)
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail={
@@ -390,7 +395,7 @@ class IgnitionEngine:
             )
 
         # Delete OTP keys (one-time use)
-        await runtime_state_store.delete_otp_auth(session_id, otp)
+        await runtime_state_store.delete_otp_auth(session_id, otp, board_id=board_id)
 
         # Transition session to ACTIVE
         await session_engine.transition(session_id, SessionStatus.ACTIVE)
@@ -415,25 +420,6 @@ class IgnitionEngine:
         course_name, faculty_name, roster_count = await session_engine.resolve_metadata(
             faculty_id, subject_id, section_id
         )
-
-        # Publish session_activated
-        try:
-            if r:
-                await r.publish(
-                    "student:events",
-                    json.dumps(
-                        {
-                            "event": "session_activated",
-                            "session_id": session_id,
-                            "section_id": section_id,
-                            "status": SessionStatus.ACTIVE,
-                            "subject_id": subject_id,
-                            "timestamp": datetime.now(UTC).isoformat(),
-                        }
-                    ),
-                )
-        except Exception as pub_err:
-            logger.warning("OtpService: Redis publish failed: %s", pub_err)
 
         # Background post-activation tasks
         asyncio.create_task(

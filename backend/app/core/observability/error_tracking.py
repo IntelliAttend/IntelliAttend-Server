@@ -30,7 +30,7 @@ def init_error_tracking():
             traces_sample_rate=0.1,
             send_default_pii=False,
         )
-        logger.info("Error tracking initialized with DSN: %s", dsn[:20] + "...")
+        logger.info("Error tracking initialized (Sentry/GlitchTip)")
     except ImportError:
         logger.info("Error tracking: sentry-sdk not installed, skipping")
     except Exception as e:

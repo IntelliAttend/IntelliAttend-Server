@@ -31,6 +31,8 @@ from collections import Counter, defaultdict
 from datetime import date
 from pathlib import Path
 
+from app.core.time import today as tenant_today
+
 # Imported lazily inside main() so --help works without app dependencies.
 
 AUTHORIZATION_FILE = "authorization.py"
@@ -357,7 +359,7 @@ def main(argv: list[str] | None = None) -> int:
     app = load_app()
     rows = collect(app)
 
-    report = render(rows, today=date.today().isoformat())
+    report = render(rows, today=tenant_today().isoformat())
 
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)

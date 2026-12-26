@@ -13,6 +13,9 @@ class TimetableSlotCreate(BaseModel):
     end_time: str = Field(..., alias="endTime")
     day_of_week: str = Field(..., alias="dayOfWeek")
     slot_definition_id: int | None = Field(None, alias="slotDefinitionId")
+    slot_type: str | None = Field(None, alias="slotType")
+    section_id: str | None = Field(None, alias="sectionId")
+    room_id: str | None = Field(None, alias="roomId")
 
 
 class TimetableSlotUpdate(BaseModel):
@@ -27,6 +30,9 @@ class TimetableSlotUpdate(BaseModel):
     end_time: str | None = Field(None, alias="endTime")
     day_of_week: str | None = Field(None, alias="dayOfWeek")
     slot_definition_id: int | None = Field(None, alias="slotDefinitionId")
+    slot_type: str | None = Field(None, alias="slotType")
+    section_id: str | None = Field(None, alias="sectionId")
+    room_id: str | None = Field(None, alias="roomId")
 
 
 class TimetableSlotResponse(BaseModel):
@@ -37,6 +43,8 @@ class TimetableSlotResponse(BaseModel):
     short_name: str | None = None
     year: int | None = None
     section: str
+    class_level: str | None = None
+    term_id: str | None = None
     class_teacher: str | None = None
     room: str
     subject_name: str

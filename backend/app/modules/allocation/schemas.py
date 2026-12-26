@@ -4,7 +4,7 @@ from pydantic import BaseModel, Field
 
 
 class AllocationCreate(BaseModel):
-    institution_id: str
+    institution_id: str | None = None
     faculty_id: str
     course_code: str
     section_id: str
@@ -15,7 +15,7 @@ class AllocationCreate(BaseModel):
 
 
 class AllocationBulkCreate(BaseModel):
-    institution_id: str
+    institution_id: str | None = None
     faculty_id: str
     course_code: str
     section_ids: list[str]

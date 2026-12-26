@@ -190,15 +190,23 @@ class Outbox:
             return result
 
     @staticmethod
-    async def _dispatch_in(session: AsyncSession, limit: int) -> dict[str, Any]:
+    async def _dispatch_in(
+        session: AsyncSession,
+        limit: int,
+        *,
+        event_ids: list[str] | None = None,
+    ) -> dict[str, Any]:
         # Background dispatch is cross-tenant: the caller supplies the platform
         # RLS exemption, so no application-level tenant filter is applicable.
-        stmt = (
-            select(DomainEventRecord)  # audit-exempt: cross-tenant outbox dispatch under system_context + RLS
-            .where(DomainEventRecord.status.in_(("pending", "failed")))
-            .order_by(DomainEventRecord.occurred_at)
-            .limit(limit)
+        stmt = select(DomainEventRecord).where(  # audit-exempt: cross-tenant outbox dispatch under system_context + RLS
+            DomainEventRecord.status.in_(("pending", "failed"))
         )
+        if event_ids is not None:
+            # Targeted dispatch: deliver the event(s) the caller just claimed
+            # or published. Without this, publish_and_dispatch can deliver an
+            # older failing event instead of its own, starving the new effect.
+            stmt = stmt.where(DomainEventRecord.id.in_(event_ids))
+        stmt = stmt.order_by(DomainEventRecord.occurred_at).limit(limit)
         events = list((await session.execute(stmt)).scalars().all())
 
         delivered = 0
@@ -275,7 +283,7 @@ class Outbox:
             payload=payload,
             dedupe_key=dedupe_key,
         )
-        await Outbox._dispatch_in(session, limit=1)
+        await Outbox._dispatch_in(session, limit=1, event_ids=[event.id])
         return event
 
 

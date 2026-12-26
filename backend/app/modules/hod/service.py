@@ -40,23 +40,15 @@ class HodService:
         dept_id = ctx.department_id or ""
         factory = _factory()
         async with factory() as session:
-            # Students in department
-            student_count = (
-                await session.scalar(
-                    select(func.count())
-                    .select_from(StudentProfile)
-                    .where(StudentProfile.department_id == dept_id)
-                )
-            ) or 0
+            # ADMIN-003: one shared "active person" definition, tenant-scoped.
+            from app.services.people_metrics import count_active_people
 
-            # Faculty in department
-            faculty_count = (
-                await session.scalar(
-                    select(func.count())
-                    .select_from(FacultyProfile)
-                    .where(FacultyProfile.department_id == dept_id)
-                )
-            ) or 0
+            student_count = await count_active_people(
+                session, StudentProfile, department_id=dept_id
+            )
+            faculty_count = await count_active_people(
+                session, FacultyProfile, department_id=dept_id
+            )
 
             # Sections in department
             sections = await session.execute(

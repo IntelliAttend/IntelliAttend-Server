@@ -29,6 +29,7 @@ import io
 import logging
 import operator
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Any, Callable
 
 from sqlalchemy import select
@@ -861,7 +862,7 @@ def _totals(rows: list[dict[str, Any]], columns: list[Any]) -> dict[str, Any]:
         if not column.is_total:
             continue
         values = [row.get(column.column_key) for row in rows]
-        numbers = [float(v) for v in values if isinstance(v, (int, float))]
+        numbers = [float(v) for v in values if isinstance(v, (int, float, Decimal))]
         if numbers:
             totals[column.column_key] = round(sum(numbers), 2)
         elif column.formula:
@@ -891,7 +892,10 @@ def _render_xlsx(result: dict[str, Any]) -> bytes:
 
     workbook = Workbook()
     sheet = workbook.active
-    sheet.title = (result.get("name") or "Report")[:31]
+    # API-012: report names are tenant-owned free text, not valid sheet names.
+    from app.core.excel_titles import safe_sheet_name
+
+    sheet.title = safe_sheet_name(result.get("name") or "Report")
     columns = result["columns"]
     sheet.append([c["label"] for c in columns])
     for row in result["rows"]:

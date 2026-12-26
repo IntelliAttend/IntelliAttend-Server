@@ -76,6 +76,19 @@ def _from_static(
 
 
 #: Every role the platform offers. Materialised per institution.
+#: Axis every seeded role starts with. Institutions may change it later.
+ROLE_AXIS: dict[str, str] = {
+    UserRole.SUPER_ADMIN: "infra",
+    UserRole.PRINCIPAL: "oversight",
+    UserRole.ADMIN: "academic",
+    UserRole.HOD: "hod",
+    UserRole.FACULTY: "faculty",
+    UserRole.STUDENT: "student",
+    UserRole.BOARD: "board",
+    UserRole.WATCHMAN: "operational",
+    UserRole.INSTITUTION_ADMIN: "infra",
+}
+
 SYSTEM_ROLES: tuple[SystemRole, ...] = (
     _from_static(
         UserRole.SUPER_ADMIN,
@@ -287,6 +300,7 @@ async def seed_institution_roles(
             InstitutionRole(
                 institution_id=institution_id,
                 role_key=role.key,
+                axis=ROLE_AXIS.get(role.key),
                 name=role.name,
                 description=role.description or None,
                 scope_class=str(role.scope_class),

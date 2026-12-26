@@ -5,9 +5,11 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import joinedload
 
 from app.core.database import get_session_factory
+from app.core.tenancy.ids import tenant_scoped_id
 from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.models.department import Section
 from app.models.enrollment import Enrollment
+from app.models.user import User
 
 logger = logging.getLogger(__name__)
 
@@ -43,12 +45,22 @@ class SectionService:
 
             out = []
             for sec in sections:
+                # ADMIN-003: roster counts use the same "active person"
+                # predicate as the other people surfaces.
+                from app.models.user import User
+
                 count_result = await session.execute(
-                    select(func.count(func.distinct(Enrollment.student_id)))
-                    .select_from(Enrollment)
-                    .where(
-                        Enrollment.section_id == sec.id,
-                        Enrollment.status == "active",
+                    scope_select(
+                        select(func.count(func.distinct(Enrollment.student_id)))
+                        .select_from(Enrollment)
+                        .join(User, User.id == Enrollment.student_id)
+                        .where(
+                            Enrollment.section_id == sec.id,
+                            Enrollment.status == "active",
+                            User.is_active.is_(True),  # noqa: E712
+                            User.deleted_at.is_(None),
+                        ),
+                        Enrollment,
                     )
                 )
                 student_count = count_result.scalar() or 0
@@ -56,7 +68,10 @@ class SectionService:
                     {
                         "id": sec.id,
                         "name": sec.name,
+                        "class_level": sec.class_level,
                         "program_id": sec.program_id,
+                        "term_id": sec.term_id,
+                        "batch_id": sec.batch_id,
                         "academic_year": sec.academic_year,
                         "semester": sec.semester,
                         "student_count": student_count,
@@ -80,9 +95,12 @@ class SectionService:
                     Enrollment.student_id,
                     func.count(func.distinct(Enrollment.course_code)).label("course_count"),
                 ), Enrollment)
+                .join(User, User.id == Enrollment.student_id)
                 .where(
                     Enrollment.section_id == section_id,
                     Enrollment.status == "active",
+                    User.is_active.is_(True),  # noqa: E712
+                    User.deleted_at.is_(None),
                 )
                 .group_by(Enrollment.student_id)
             )
@@ -188,10 +206,13 @@ class SectionService:
             return {
                 "id": section.id,
                 "name": section.name,
+                "class_level": section.class_level,
                 "program_id": section.program_id,
                 "academic_year": section.academic_year,
                 "semester": section.semester,
                 "student_count": len(students),
+                "term_id": section.term_id,
+                "batch_id": section.batch_id,
                 "created_at": section.created_at.isoformat() if section.created_at else None,
                 "updated_at": section.updated_at.isoformat() if section.updated_at else None,
                 "students": students,
@@ -214,20 +235,30 @@ class SectionService:
             if existing.scalar_one_or_none():
                 raise ValueError("SECTION_EXISTS")
 
-            section_id = f"{data['academic_year']}-{data['semester'][:3].upper()}-{data['name'].replace(' ', '').upper()[:10]}"
+            natural_id = f"{data['academic_year']}-{data['semester'][:3].upper()}-{data['name'].replace(' ', '').upper()[:10]}"
             now = datetime.now(UTC)
             from app.core.tenancy.repository import stamp_if_context
 
             section = Section(
-                id=section_id,
+                id="pending",
                 program_id=data.get("program_id"),
+                term_id=data.get("term_id"),
+                batch_id=data.get("batch_id"),
                 name=data["name"],
+                class_level=data.get("class_level"),
                 academic_year=data["academic_year"],
                 semester=data["semester"],
                 created_at=now,
                 updated_at=now,
             )
             stamp_if_context(section)
+            # Bare natural ids collide globally under sections_pkey; qualify
+            # new ids with the tenant and keep the human name in `name`.
+            section.id = tenant_scoped_id(
+                str(section.institution_id or data.get("institution_id") or "unknown"),
+                natural_id,
+                max_len=50,
+            )
             session.add(section)
             await session.commit()
             await session.refresh(section)
@@ -235,7 +266,10 @@ class SectionService:
             return {
                 "id": section.id,
                 "name": section.name,
+                "class_level": section.class_level,
                 "program_id": section.program_id,
+                "term_id": section.term_id,
+                "batch_id": section.batch_id,
                 "academic_year": section.academic_year,
                 "semester": section.semester,
                 "student_count": 0,
@@ -243,11 +277,20 @@ class SectionService:
 
     @staticmethod
     async def update_section(section_id: str, data: dict) -> None:
+        data = dict(data)
+        expected = data.pop("expected_updated_at", None)
         factory = get_session_factory()
         async with factory() as session:
             section = guard_fetch_or_none(await session.get(Section, section_id))
             if not section:
                 raise ValueError("SECTION_NOT_FOUND")
+
+            # ADMIN-004: refuse a stale section save.
+            if expected is not None and section.updated_at is not None:
+                loaded = expected.replace(tzinfo=None) if expected.tzinfo else expected
+                current = section.updated_at.replace(tzinfo=None) if section.updated_at.tzinfo else section.updated_at
+                if current != loaded:
+                    raise ValueError("VERSION_CONFLICT")
 
             for key, value in data.items():
                 if value is not None and hasattr(section, key):

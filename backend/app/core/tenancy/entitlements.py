@@ -49,6 +49,14 @@ class Module(StrEnum):
     LEAVES = "leaves"
     RESOURCES = "resources"
     FEES = "fees"
+    KITCHEN_INVENTORY = "kitchen_inventory"
+    HOSTEL_SEATS = "hostel_seats"
+    ACCOUNTS = "accounts"
+    STORES = "stores"
+    ID_CARDS = "id_cards"
+    RFID_ACCESS = "rfid_access"
+    EMPLOYEES = "employees"
+    STUDENT_EXPENSES = "student_expenses"
 
 
 class Plan(StrEnum):
@@ -172,6 +180,62 @@ CATALOG: dict[Module, ModuleSpec] = {
         ModuleStatus.SHIPPING,
         "Fee catalogue, structures, agreements, collection, refunds, and the ledger.",
     ),
+    Module.KITCHEN_INVENTORY: ModuleSpec(
+        Module.KITCHEN_INVENTORY,
+        frozenset({Module.ADMIN_CONSOLE}),
+        ("Admin", "Kitchen"),
+        ModuleStatus.SHIPPING,
+        "Hostel members, meal counts, menus, versioned recipes, ingredient stock, planning, purchases, issues, consumption and wastage.",
+    ),
+    Module.HOSTEL_SEATS: ModuleSpec(
+        Module.HOSTEL_SEATS,
+        frozenset({Module.ADMIN_CONSOLE}),
+        ("Admin",),
+        ModuleStatus.SHIPPING,
+        "Hostel seat inventory: rooms, seats, occupancy, availability, transfers and reservations.",
+    ),
+    Module.ACCOUNTS: ModuleSpec(
+        Module.ACCOUNTS,
+        frozenset({Module.ADMIN_CONSOLE}),
+        ("Admin", "Accounts"),
+        ModuleStatus.SHIPPING,
+        "Accounts: chart of accounts, vouchers, double-entry ledger, cheques, fuel, vehicle expenses and financial reports.",
+    ),
+    Module.STORES: ModuleSpec(
+        Module.STORES,
+        frozenset({Module.ADMIN_CONSOLE}),
+        ("Admin", "Stores"),
+        ModuleStatus.SHIPPING,
+        "Stores: item and category masters, stock, purchases, sales, returns, branch outward/inward transfers, adjustments and store reports.",
+    ),
+    Module.STUDENT_EXPENSES: ModuleSpec(
+        Module.STUDENT_EXPENSES,
+        frozenset({Module.ADMIN_CONSOLE}),
+        ("Admin", "Student Expenses"),
+        ModuleStatus.SHIPPING,
+        "Student expenses: deposits, cafeteria, hostel and mess charges, paybacks and mess attendance.",
+    ),
+    Module.ID_CARDS: ModuleSpec(
+        Module.ID_CARDS,
+        frozenset({Module.ADMIN_CONSOLE}),
+        ("Admin", "Faculty", "Student"),
+        ModuleStatus.SHIPPING,
+        "Template catalogue, card booking, issue/reissue and printable artifacts.",
+    ),
+    Module.RFID_ACCESS: ModuleSpec(
+        Module.RFID_ACCESS,
+        frozenset({Module.ATTENDANCE_CORE}),
+        ("Admin", "Watchman", "SmartBoard", "BusUnit"),
+        ModuleStatus.SHIPPING,
+        "Physical card inventory, UID assignment, adaptive zone policies and tap ledger.",
+    ),
+    Module.EMPLOYEES: ModuleSpec(
+        Module.EMPLOYEES,
+        frozenset({Module.ADMIN_CONSOLE}),
+        ("Admin", "Faculty"),
+        ModuleStatus.SHIPPING,
+        "Employee directory, onboarding invitations, statutory masters and salary records.",
+    ),
 }
 
 
@@ -184,6 +248,56 @@ _CORE = frozenset(
         Module.ADMISSIONS,
         Module.FEES,
         Module.EXAMINATIONS,
+    }
+)
+_SMART = _CORE | frozenset({Module.SMARTBOARD, Module.MEDIA_PUSH})
+_ENTERPRISE = frozenset(CATALOG)
+
+PLAN_MODULES: dict[Plan, frozenset[Module]] = {
+    Plan.CAMPUS_CORE: _CORE,
+    Plan.SMART_CAMPUS: _SMART,
+    Plan.CAMPUS_ENTERPRISE: _ENTERPRISE,
+    Module.ID_CARDS: ModuleSpec(
+        Module.ID_CARDS,
+        frozenset({Module.ADMIN_CONSOLE}),
+        ("Admin", "Faculty", "Student"),
+        ModuleStatus.SHIPPING,
+        "Template catalogue, card booking, issue/reissue and printable artifacts.",
+    ),
+    Module.RFID_ACCESS: ModuleSpec(
+        Module.RFID_ACCESS,
+        frozenset({Module.ATTENDANCE_CORE}),
+        ("Admin", "Watchman", "SmartBoard", "BusUnit"),
+        ModuleStatus.SHIPPING,
+        "Physical card inventory, UID assignment, adaptive zone policies and tap ledger.",
+    ),
+    Module.EMPLOYEES: ModuleSpec(
+        Module.EMPLOYEES,
+        frozenset({Module.ADMIN_CONSOLE}),
+        ("Admin", "Faculty"),
+        ModuleStatus.SHIPPING,
+        "Employee directory, onboarding invitations, statutory masters and salary records.",
+    ),
+}
+
+
+# Each plan is the previous plan plus its own modules. Enterprise names every
+# module, including reserved ones. Activation grants only what is shipping.
+# Plan shapes are a commercial contract — leave CAMPUS_CORE unchanged.
+# ID cards / RFID are shipping modules activated explicitly (and seeded for
+# existing tenants by migration 0054), not silently folded into a sold plan.
+_CORE = frozenset(
+    {
+        Module.ATTENDANCE_CORE,
+        Module.ADMIN_CONSOLE,
+        Module.ADMISSIONS,
+        Module.FEES,
+        Module.EXAMINATIONS,
+        # API-024: campus communication is a core need, not an enterprise
+        # add-on. Core and smart tenants must be able to send notices; keeping
+        # this enterprise-only made every notification surface 403 despite a
+        # valid session and rendered as a generic "feature switched off".
+        Module.NOTIFICATIONS,
     }
 )
 _SMART = _CORE | frozenset({Module.SMARTBOARD, Module.MEDIA_PUSH})
@@ -266,21 +380,24 @@ def infer_plan(modules: frozenset | set) -> str:
 
 
 def effective_modules(
-    rows: list[tuple[str, bool, datetime | None]],
+    rows: list[tuple] ,
     *,
     now: datetime,
 ) -> frozenset[Module]:
-    """Modules a request may use.
+    """Modules a request may use (read or write).
 
-    `rows` are `(module_code, enabled, expires_at)` as stored. Unknown codes,
-    disabled rows, expired rows, and rows whose dependency is not effective
-    are omitted. The omission is fail-closed: a broken row never grants access.
+    `rows` are `(module_code, enabled, expires_at)` or the newer
+    `(module_code, enabled, expires_at, access_mode)`. Unknown codes, disabled
+    rows, expired rows, and rows whose dependency is not effective are omitted.
+    The omission is fail-closed: a broken row never grants access.
     """
     candidates: set[Module] = set()
-    for code, enabled, expires_at in rows:
-        if not enabled:
+    for row in rows:
+        code, enabled, expires_at = row[:3]
+        mode = row[3] if len(row) > 3 else ("active" if enabled else "disabled")
+        if not enabled or mode == AccessMode.DISABLED.value:
             continue
-        if expires_at is not None and expires_at <= now:
+        if is_expired(expires_at, now=now):
             continue
         try:
             module = parse_module(code)
@@ -300,6 +417,45 @@ def effective_modules(
     return frozenset(candidates)
 
 
+def effective_access_modes(rows: list[tuple], *, now: datetime) -> dict[str, str]:
+    """Access mode per effective module code (active or grace_read_only)."""
+    modes: dict[str, str] = {}
+    for row in rows:
+        code, enabled, expires_at = row[:3]
+        mode = row[3] if len(row) > 3 else ("active" if enabled else "disabled")
+        if not enabled or mode == AccessMode.DISABLED.value:
+            continue
+        if is_expired(expires_at, now=now):
+            continue
+        try:
+            module = parse_module(code)
+        except UnknownModuleError:
+            continue
+        if spec(module).status is not ModuleStatus.SHIPPING:
+            continue
+        modes[str(module)] = mode
+    # A module whose dependency is not effective is pruned exactly as in
+    # effective_modules.
+    effective = effective_modules(rows, now=now)
+    return {code: mode for code, mode in modes.items() if code in {str(m) for m in effective}}
+
+
+def assert_module_access(
+    modes: dict[str, str] | None,
+    required: Module,
+    *,
+    write: bool = False,
+) -> None:
+    """Three-state gate. Raises ModuleError subclasses with explicit codes."""
+    from app.core.tenancy.errors import ModuleDisabledError, ModuleReadOnlyError
+
+    mode = (modes or {}).get(required.value, AccessMode.DISABLED.value)
+    if mode == AccessMode.DISABLED.value:
+        raise ModuleDisabledError(required.value)
+    if write and mode != AccessMode.ACTIVE.value:
+        raise ModuleReadOnlyError(required.value)
+
+
 def assert_module(granted: frozenset[Module] | None, required: Module) -> None:
     """Gate used by routers once the request context exists.
 
@@ -308,3 +464,17 @@ def assert_module(granted: frozenset[Module] | None, required: Module) -> None:
     """
     if granted is None or required not in granted:
         raise ModuleNotEnabledError(required.value)
+
+
+
+
+class AccessMode(StrEnum):
+    ACTIVE = "active"
+    GRACE_READ_ONLY = "grace_read_only"
+    DISABLED = "disabled"
+
+
+def is_expired(value, *, now):
+    return value is not None and value <= now
+
+

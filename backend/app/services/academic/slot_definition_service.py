@@ -256,6 +256,30 @@ class SlotDefinitionService:
                     await session.flush()
                     updated_ids.append(sd.id)
 
+            # ATTENDANCE-009: a save is the authoritative blueprint. Slots
+            # removed from the grid must actually be deleted, otherwise they
+            # reappear on the next GET. Refuse to delete a slot still placed in
+            # a section's period grid (FK) with a clear error instead of
+            # silently leaving a ghost block.
+            submitted_numbers = {
+                int(s["period_number"])
+                for s in new_slots
+                if s.get("period_number") is not None
+            }
+            from app.models.period_grid import Period
+
+            for period_number, sd in existing.items():
+                if period_number in submitted_numbers:
+                    continue
+                placed = await session.execute(
+                    select(Period.id).where(Period.slot_definition_id == sd.id).limit(1)
+                )
+                if placed.first() is not None:
+                    raise ValueError(
+                        f"SLOT_IN_USE: period {period_number} is placed in a timetable"
+                    )
+                await session.delete(sd)
+
             # Invalidate cache BEFORE commit to prevent stale reads on crash.
             # If commit fails, cache miss forces re-read from PG (old data).
             # If commit succeeds, next read populates fresh data.

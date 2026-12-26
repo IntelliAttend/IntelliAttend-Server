@@ -42,6 +42,7 @@ def test_campus_core_is_the_academic_surface_without_boards() -> None:
             Module.ADMISSIONS,
             Module.FEES,
             Module.EXAMINATIONS,
+            Module.NOTIFICATIONS,
         }
     )
     assert activation.deferred == frozenset()

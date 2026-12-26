@@ -69,9 +69,17 @@ async def get_daily_summary(
 
         # Get students per section based on filter
         student_sets: dict[str, set[str]] = {}
+        # ADMIN-003: the daily summary must use the same "active person"
+        # definition as student-details and the people surfaces, not raw
+        # enrollment rows (which include inactive/deleted accounts).
         stmt = (
             scope_select(select(Enrollment.section_id, Enrollment.student_id), Enrollment)
+            .join(User, User.id == Enrollment.student_id)
+            .join(StudentProfile, StudentProfile.user_id == Enrollment.student_id)
             .where(Enrollment.status.in_(enrollment_status))
+            .where(User.is_active.is_(True))  # noqa: E712
+            .where(User.deleted_at.is_(None))
+            .where(StudentProfile.deleted_at.is_(None))
             .where(Enrollment.section_id.in_(section_ids) if section_ids else True)
             .distinct()
         )

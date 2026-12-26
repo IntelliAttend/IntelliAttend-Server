@@ -6,7 +6,7 @@ Room naming convention (4 types):
   attendance:{session_id}    — faculty (RW) + SmartBoard (RO) receive live attendance
   user:{student_id}          — one student receives private notifications
   faculty:{faculty_id}       — one faculty receives private notifications
-  admin_heatmap              — global channel for admin dashboards
+  admin_heatmap              — tenant-scoped channel for admin dashboards
 
 Cross-instance broadcasts use a Redis Pub/Sub backplane so all Cloud Run
 replicas stay in sync without central coordination.
@@ -65,12 +65,15 @@ def _room_key(room_id: str) -> str:
     A section code ("CSE-3A") is only unique inside a campus, so a room
     named after a section would put two campuses' students in the same
     room - and a timetable or session broadcast to one would reach the
-    other. Section rooms are therefore qualified by the campus.
+    other. Section rooms and admin heat-map channels are therefore qualified
+    by the tenant.
 
     Every other room is named after an id that is unique across campuses
     (a board id, a session id, a user id), so those are left alone.
     """
-    if not room_id.startswith(ROOM_PREFIX_SECTION):
+    if "|" in room_id:
+        return room_id
+    if not (room_id.startswith(ROOM_PREFIX_SECTION) or room_id.startswith("admin_heatmap")):
         return room_id
 
     from app.core.tenancy.context import get_tenant_context
@@ -96,7 +99,7 @@ class ConnectionManager:
 
     def __init__(self):
         self.rooms: dict[str, set[WebSocket]] = {}
-        self.global_channels: dict[str, set[WebSocket]] = {"admin_heatmap": set()}
+        self.global_channels: dict[str, set[WebSocket]] = {}
         self.active_sockets: set[WebSocket] = set()
         self._backplane_task: asyncio.Task | None = None
         self._heartbeat_task: asyncio.Task | None = None
@@ -127,10 +130,10 @@ class ConnectionManager:
             logger.debug("Socket left room: %s", key)
 
     def join_global(self, websocket: WebSocket, channel: str):
-        """Subscribe a socket to a global channel."""
-        if channel in self.global_channels:
-            self.global_channels[channel].add(websocket)
-            logger.debug("Socket joined global channel: %s", channel)
+        """Subscribe a socket to a tenant-qualified global channel."""
+        key = _room_key(channel)
+        self.global_channels.setdefault(key, set()).add(websocket)
+        logger.debug("Socket joined global channel: %s", key)
 
     def disconnect(self, websocket: WebSocket, room_type: str = "unknown"):
         """Remove socket from all rooms, channels, and tracking."""
@@ -175,8 +178,9 @@ class ConnectionManager:
         await self._local_broadcast_to_room(key, payload)
 
     async def broadcast_to_global(self, channel: str, message: Any):
-        """Publish to a global channel via Redis backplane AND local broadcast."""
+        """Publish to a tenant-scoped global channel via Redis backplane AND local broadcast."""
         payload = message if isinstance(message, str) else json.dumps(message)
+        key = _room_key(channel)
 
         try:
             from app.core.redis import redis_client
@@ -184,13 +188,13 @@ class ConnectionManager:
             if redis_client:
                 envelope = json.dumps({"_origin": WS_INSTANCE_ID, "data": payload})
                 await redis_client.publish(
-                    f"{GLOBAL_PUBSUB_PREFIX}{channel}",
+                    f"{GLOBAL_PUBSUB_PREFIX}{key}",
                     envelope,
                 )
         except Exception:
             logger.debug("Redis backplane unavailable, falling back to local broadcast")
 
-        await self._local_broadcast_to_global(channel, payload)
+        await self._local_broadcast_to_global(key, payload)
 
     async def broadcast_to_section(self, section_id: str, message: Any):
         """Broadcast to a section room (students)."""
@@ -285,12 +289,13 @@ class ConnectionManager:
             self.disconnect(socket)
 
     async def _local_broadcast_to_global(self, channel: str, payload: str) -> None:
-        """Send payload to all local WebSocket connections on a global channel."""
-        if channel not in self.global_channels:
+        """Send payload to all local WebSocket connections on a tenant channel."""
+        sockets = self.global_channels.get(_room_key(channel))
+        if not sockets:
             return
 
         dead_sockets = set()
-        for socket in list(self.global_channels[channel]):
+        for socket in list(sockets):
             try:
                 await socket.send_text(payload)
                 record_ws_message("global")

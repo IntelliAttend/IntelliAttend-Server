@@ -90,6 +90,9 @@ async def session_is_visible(
     """
     if not session_id:
         return False
+    if not tenant_id:
+        logger.warning("WS session visibility requires a tenant; refusing session=%s", session_id)
+        return False
 
     from app.core.database import get_session_factory
     from app.models.attendance_session import AttendanceSession
@@ -117,7 +120,7 @@ async def session_is_visible(
             session_id,
         )
         return False
-    if tenant_id and str(session_institution) != str(tenant_id):
+    if str(session_institution) != str(tenant_id):
         logger.warning(
             "WS cross-tenant session refused: session=%s session_tenant=%s caller_tenant=%s",
             session_id,
@@ -156,6 +159,9 @@ async def section_is_visible(
     """
     if not section_id:
         return False
+    if not tenant_id:
+        logger.warning("WS section visibility requires a tenant; refusing section=%s", section_id)
+        return False
 
     if own_section_id is not None:
         return str(own_section_id) == str(section_id)
@@ -173,9 +179,73 @@ async def section_is_visible(
             row = (await own.execute(stmt)).scalar_one_or_none()
     if row is None:
         return False
-    if tenant_id and str(row) != str(tenant_id):
+    if str(row) != str(tenant_id):
         return False
     return True
+
+
+async def websocket_permissions(
+    user_id: str,
+    role: str = "",
+    session: AsyncSession | None = None,
+) -> set[str]:
+    """Resolved permissions for a websocket principal.
+
+    A socket authenticates in the handler body, so it never passes through
+    ``authorize()``. Resolve the same authoritative set here (institution
+    roles + grants + module ceiling) so a room grant is never decided by the
+    legacy role name.
+    """
+    tenant_id = await user_tenant(user_id, session)
+    if not tenant_id:
+        return set()
+
+    from datetime import UTC, datetime
+
+    from app.core.tenancy.access import resolve_access
+    from app.core.tenancy.entitlements import effective_modules
+    from app.models.institution_module import InstitutionModule
+
+    async def _resolve(active: AsyncSession) -> set[str]:
+        from app.core.tenancy.repository import scope_select
+
+        rows = (
+            await active.execute(
+                scope_select(
+                    select(
+                        InstitutionModule.module_code,
+                        InstitutionModule.enabled,
+                        InstitutionModule.expires_at,
+                    ).where(InstitutionModule.institution_id == tenant_id),
+                    InstitutionModule,
+                )
+            )
+        ).all()
+        modules = effective_modules(
+            [(c, bool(e), x) for c, e, x in rows], now=datetime.now(UTC)
+        )
+        access = await resolve_access(
+            user_id=user_id,
+            role=role,
+            institution_id=tenant_id,
+            modules=frozenset(str(m) for m in modules),
+            session=active,
+        )
+        return set(access.permissions)
+
+    try:
+        if session is not None:
+            return await _resolve(session)
+        from app.core.database import get_session_factory
+
+        factory = get_session_factory()
+        async with factory() as own:
+            return await _resolve(own)
+    except Exception:
+        logger.exception(
+            "WS permission resolution failed for user=%s; denying rooms", user_id
+        )
+        return set()
 
 
 async def bind_tenant_context(
@@ -202,13 +272,17 @@ async def bind_tenant_context(
         return None
 
     from app.core.tenancy.context import TenantContext, set_tenant_context
+    from app.core.tenancy.lifecycle_gate import assert_tenant_live
 
+    # Every socket (including ticket redemption) binds through here. An
+    # off-service campus must not keep streaming or marking attendance.
+    status = await assert_tenant_live(tenant_id, session=session)
     set_tenant_context(
         TenantContext(
             tenant_id=tenant_id,
             user_id=user_id,
             role=role,
-            status="active",
+            status=status,
         )
     )
     return tenant_id
@@ -220,4 +294,5 @@ __all__ = [
     "session_is_visible",
     "session_tenant",
     "user_tenant",
+    "websocket_permissions",
 ]

@@ -47,6 +47,11 @@ def _env(**overrides) -> dict[str, object]:
         "DATABASE_URL": "postgresql+asyncpg://u:p@localhost:5432/db",
         "WS_BASE_URL": "wss://localhost:8000",
         "CORS_ORIGINS": ["https://school.example"],
+        "STORAGE_ADAPTER": "r2",
+        "R2_ACCOUNT_ID": "test-account",
+        "R2_ACCESS_KEY_ID": "test-access-key",  # noqa: S105 - test value
+        "R2_SECRET_ACCESS_KEY": "test-secret-key",  # noqa: S105 - test value
+        "R2_BUCKET_NAME": "test-bucket",
     }
     base.update(overrides)
     return base
@@ -135,3 +140,124 @@ class TestProductionGuards:
         settings = _build(ENVIRONMENT="production")
         assert settings.ENVIRONMENT == "production"
         assert settings.DEBUG is False
+
+    def test_missing_r2_credentials_in_production_are_rejected(self):
+        with pytest.raises(ValidationError) as exc:
+            _build(
+                ENVIRONMENT="production",
+                R2_ACCOUNT_ID="",
+                R2_ACCESS_KEY_ID="",
+                R2_SECRET_ACCESS_KEY="",
+            )
+        assert "R2" in str(exc.value)
+
+    def test_local_storage_in_production_is_rejected(self):
+        with pytest.raises(ValidationError) as exc:
+            _build(ENVIRONMENT="production", STORAGE_ADAPTER="local")
+        assert "STORAGE_ADAPTER" in str(exc.value)
+
+
+class TestStagingR2Required:
+    """Staging is production-parity: R2 is mandatory, never local disk."""
+
+    def test_staging_with_complete_r2_config_starts(self):
+        settings = _build(ENVIRONMENT="staging")
+        assert settings.ENVIRONMENT == "staging"
+        assert settings.STORAGE_ADAPTER == "r2"
+
+    def test_staging_without_r2_credentials_is_rejected(self):
+        with pytest.raises(ValidationError) as exc:
+            _build(
+                ENVIRONMENT="staging",
+                R2_ACCOUNT_ID="",
+                R2_ACCESS_KEY_ID="",
+                R2_SECRET_ACCESS_KEY="",
+            )
+        assert "STORAGE_ADAPTER=r2" in str(exc.value)
+
+    def test_staging_local_storage_is_rejected(self):
+        with pytest.raises(ValidationError) as exc:
+            _build(ENVIRONMENT="staging", STORAGE_ADAPTER="local")
+        assert "STORAGE_ADAPTER" in str(exc.value)
+
+    def test_staging_requires_explicit_bucket(self):
+        with pytest.raises(ValidationError) as exc:
+            _build(ENVIRONMENT="staging", R2_BUCKET_NAME="")
+        assert "R2_BUCKET_NAME" in str(exc.value)
+
+    @pytest.mark.parametrize(
+        "bucket",
+        ["intelliattend-assets", "intelliattend-production-assets"],
+    )
+    def test_staging_rejects_production_buckets(self, bucket):
+        with pytest.raises(ValidationError) as exc:
+            _build(ENVIRONMENT="staging", R2_BUCKET_NAME=bucket)
+        assert "production R2 bucket" in str(exc.value)
+
+    def test_production_rejects_staging_bucket(self):
+        with pytest.raises(ValidationError) as exc:
+            _build(
+                ENVIRONMENT="production",
+                R2_BUCKET_NAME="intelliattend-staging-assets",
+            )
+        assert "staging R2 bucket" in str(exc.value)
+
+
+class TestR2Configuration:
+    """Partial R2 config looks configured and fails on every upload."""
+
+    @pytest.mark.parametrize(
+        "overrides",
+        [
+            {"R2_ACCESS_KEY_ID": ""},
+            {"R2_SECRET_ACCESS_KEY": ""},
+            {"R2_ACCOUNT_ID": ""},
+        ],
+    )
+    def test_partial_credentials_are_rejected(self, overrides):
+        with pytest.raises(ValidationError) as exc:
+            _build(**overrides)
+        assert "all be set together" in str(exc.value)
+
+    def test_empty_credentials_with_r2_adapter_are_rejected(self):
+        with pytest.raises(ValidationError) as exc:
+            _build(
+                R2_ACCOUNT_ID="", R2_ACCESS_KEY_ID="", R2_SECRET_ACCESS_KEY=""
+            )
+        assert "STORAGE_ADAPTER=r2" in str(exc.value)
+
+    def test_empty_credentials_with_explicit_local_adapter_are_valid(self):
+        settings = _build(
+            STORAGE_ADAPTER="local",
+            R2_ACCOUNT_ID="",
+            R2_ACCESS_KEY_ID="",
+            R2_SECRET_ACCESS_KEY="",
+            R2_BUCKET_NAME="",
+        )
+        assert settings.STORAGE_ADAPTER == "local"
+        assert settings.R2_BUCKET_NAME == ""
+
+    def test_no_hardcoded_default_bucket(self):
+        with pytest.raises(ValidationError) as exc:
+            _build(R2_BUCKET_NAME="")
+        assert "R2_BUCKET_NAME" in str(exc.value)
+
+    def test_r2_values_are_normalized(self):
+        settings = _build(
+            STORAGE_ADAPTER=" R2 ",
+            R2_ACCOUNT_ID=" acct ",
+            R2_ACCESS_KEY_ID=" key ",
+            R2_SECRET_ACCESS_KEY=" secret ",
+            R2_BUCKET_NAME="  test-bucket  ",
+        )
+        assert settings.STORAGE_ADAPTER == "r2"
+        assert settings.R2_ACCOUNT_ID == "acct"
+        assert settings.R2_BUCKET_NAME == "test-bucket"
+
+    @pytest.mark.parametrize(
+        "bucket",
+        ["  ", "IntelliAttend-Assets", "-leading", "trailing-", "has space", "ab"],
+    )
+    def test_invalid_bucket_names_are_rejected(self, bucket):
+        with pytest.raises(ValidationError):
+            _build(R2_BUCKET_NAME=bucket)

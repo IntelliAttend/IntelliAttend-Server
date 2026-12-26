@@ -14,7 +14,7 @@ on validating the business logic of time-window validation.
 import asyncio
 import os
 import sys
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from datetime import time as dt_time
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -90,31 +90,61 @@ class TestTimeHelpers:
 # ═══════════════════════════════════════════════════════════════════
 
 def _patch_slot_lookup(row):
-    """Patch the PostgreSQL lookup backing `_is_slot_current`.
+    """Patch the canonical resolver boundary backing `_is_slot_current`.
 
-    `_is_slot_current` was rewritten (commit 9c929cfe) to read
-    `timetable_slots` directly via raw SQL instead of going through
-    `TimetableAssignmentService`. Patching that service no longer has any
-    effect: the mock is bypassed, the real query fails, and the function
-    takes its fail-open path (returning True), which made several negative
-    assertions fail.
+    `_is_slot_current` no longer runs a parallel raw-SQL window check: it
+    delegates to `SessionWindowResolver.resolve_slot`, which is fail-closed
+    on term/calendar/timing. These legacy simulation tests patch the resolver
+    at that boundary; the real resolver is exercised by the TimeKernel tests
+    and by `tests/architecture/test_timekernel_invariants.py`.
 
-    This patches the DB boundary instead and yields the single row the
-    function expects: `(day_of_week:int, start_time, end_time)`.
+    `row` is `(day_of_week:int, start_time, end_time)` or None for a missing
+    slot. The patched resolve keeps the same wall-clock/weekday semantics so
+    the scenario assertions stay meaningful.
     """
-    fake_result = MagicMock()
-    fake_result.fetchone.return_value = row
+    from contextlib import ExitStack
+
+    from app.api.v1.session import _now_day_of_week, _now_minutes, _parse_time_to_minutes
+    from app.core.tenancy.context import TenantContext
+    from app.core.timekernel.sessions import SessionWindowResolver, WindowDecision
 
     fake_session = MagicMock()
-    fake_session.execute = AsyncMock(return_value=fake_result)
-
     fake_cm = MagicMock()
     fake_cm.__aenter__ = AsyncMock(return_value=fake_session)
     fake_cm.__aexit__ = AsyncMock(return_value=False)
-
     fake_factory = MagicMock(return_value=fake_cm)
 
-    return patch("app.core.database.get_session_factory", return_value=fake_factory)
+    async def fake_resolve_slot(self, tenant_id, slot_id, at_utc=None, scopes=()):
+        minutes = _now_minutes()
+        weekday = _now_day_of_week()
+        day = date(2026, 11, 25)  # a Wednesday inside the active term
+        if row is None:
+            return WindowDecision(False, "no_slot", day, weekday, minutes)
+        slot_day, start_raw, end_raw = row
+        if slot_day is not None and int(slot_day) != weekday:
+            return WindowDecision(False, "wrong_day", day, weekday, minutes)
+        start = _parse_time_to_minutes(start_raw)
+        end = _parse_time_to_minutes(end_raw)
+        window_start = start - self.policy.start_grace_minutes
+        window_end = end + self.policy.end_grace_minutes
+        if not (window_start <= minutes < window_end):
+            return WindowDecision(False, "outside_window", day, weekday, minutes)
+        return WindowDecision(True, "ok", day, weekday, minutes)
+
+    stack = ExitStack()
+    stack.enter_context(
+        patch.object(SessionWindowResolver, "resolve_slot", new=fake_resolve_slot)
+    )
+    stack.enter_context(
+        patch("app.api.v1.session.get_session_factory", return_value=fake_factory)
+    )
+    stack.enter_context(
+        patch(
+            "app.api.v1.session.get_tenant_context",
+            return_value=TenantContext(tenant_id="mrcet"),
+        )
+    )
+    return stack
 
 
 class TestIsSlotCurrent:
@@ -247,7 +277,7 @@ class TestIsSlotCurrent:
         time correctness requires proof that the class is live.
         """
         with patch(
-            "app.core.database.get_session_factory",
+            "app.api.v1.session.get_session_factory",
             side_effect=Exception("DB connection lost"),
         ):
             from app.api.v1.session import _is_slot_current
@@ -682,7 +712,7 @@ class TestEdgeCases:
 
     @pytest.mark.asyncio
     async def test_boundary_time_exactly_at_grace_limit(self):
-        """Current time is exactly at grace limit → should be valid."""
+        """The submission window is half-open: end + grace is excluded."""
         # Row shape: (day_of_week int, start_time, end_time)
         slot_row = (3, "09:00", "10:00")
 
@@ -694,7 +724,7 @@ class TestEdgeCases:
             return_value=3,
         ), _patch_slot_lookup(slot_row):
             from app.api.v1.session import _is_slot_current
-            assert await _is_slot_current(101) is True
+            assert await _is_slot_current(101) is False
 
     @pytest.mark.asyncio
     async def test_boundary_time_one_minute_past_grace(self):

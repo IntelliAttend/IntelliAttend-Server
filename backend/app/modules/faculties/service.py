@@ -4,7 +4,7 @@ import string
 from datetime import UTC, datetime, timezone
 
 from firebase_admin import auth as firebase_auth
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from app.core.database import get_session_factory
 from app.core.tenancy.repository import guard_fetch_or_none, scope_select
@@ -23,6 +23,8 @@ class FacultyService:
         offset: int = 0,
         department: str | None = None,
         resource_ids: set[str] | None = None,
+        search: str | None = None,
+        department_id: str | None = None,
     ) -> list[dict]:
         factory = get_session_factory()
         async with factory() as session:
@@ -47,6 +49,17 @@ class FacultyService:
             )
             if department:
                 stmt = stmt.where(Department.name == department)
+            if department_id:
+                stmt = stmt.where(FacultyProfile.department_id == department_id)
+            if search and search.strip():
+                like = f"%{search.strip()}%"
+                stmt = stmt.where(
+                    or_(
+                        User.name.ilike(like),
+                        User.email.ilike(like),
+                        FacultyProfile.employee_id.ilike(like),
+                    )
+                )
             if resource_ids:
                 stmt = stmt.where(FacultyProfile.department_id.in_(resource_ids))
 
@@ -161,6 +174,7 @@ class FacultyService:
                     name=data["name"],
                     phone=data.get("phone", ""),
                     role="faculty",
+                    institution_id=institution_id or None,
                     firebase_uid=fb_uid,
                     auth_status="pending",
                     is_active=True,
@@ -221,6 +235,8 @@ class FacultyService:
 
     @staticmethod
     async def update_faculty(faculty_id: str, data: dict) -> None:
+        data = dict(data)
+        expected = data.pop("expected_updated_at", None)
         factory = get_session_factory()
         async with factory() as session:
             user = guard_fetch_or_none(await session.get(User, faculty_id))
@@ -229,19 +245,23 @@ class FacultyService:
 
             if "name" in data:
                 user.name = data["name"]
-            if "email" in data:
-                existing = await session.execute(
-                    scope_select(select(User), User).where(User.email == data["email"], User.id != faculty_id)
-                )
-                if existing.scalar_one_or_none():
-                    raise ValueError("EMAIL_EXISTS")
-                user.email = data["email"]
+            if "email" in data and data["email"] != user.email:
+                # FACULTY-001: Firebase is the credential store. Writing a raw
+                # email here without updating Firebase leaves identity and DB
+                # divergent, so email changes go through a dedicated flow.
+                raise ValueError("EMAIL_CHANGE_NOT_SUPPORTED")
             if "phone" in data:
                 user.phone = data["phone"]
 
             fp_stmt = scope_select(select(FacultyProfile), FacultyProfile).where(FacultyProfile.user_id == faculty_id)
             fp = (await session.execute(fp_stmt)).scalar_one_or_none()
             if fp:
+                # ADMIN-004: refuse a stale faculty save.
+                if expected is not None and fp.updated_at is not None:
+                    loaded = expected.replace(tzinfo=None) if expected.tzinfo else expected
+                    current = fp.updated_at.replace(tzinfo=None) if fp.updated_at.tzinfo else fp.updated_at
+                    if current != loaded:
+                        raise ValueError("VERSION_CONFLICT")
                 if "employee_id" in data:
                     fp.employee_id = data["employee_id"]
                 if "department_id" in data:

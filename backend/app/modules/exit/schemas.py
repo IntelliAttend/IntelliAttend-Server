@@ -8,6 +8,7 @@ class ExitRequestCreate(BaseModel):
     reason: str | None = None
     destination: str | None = Field(None, max_length=150)
     last_day: str | None = Field(None, max_length=20)
+    attachment_ids: list[str] = Field(default_factory=list)
 
 
 class ExitActRequest(BaseModel):

@@ -64,6 +64,13 @@ class FakeDB:
 
 
 def _ctx(role: str, user_id: str = "faculty-x@mrcet.intelliattend.com"):
+    # Capability-based auth: broad edit rights come from attendance:override,
+    # not from a hardcoded role label.
+    permissions = (
+        ["attendance:override"]
+        if role in (UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.PRINCIPAL, UserRole.HOD)
+        else []
+    )
     return SimpleNamespace(
         role=role,
         user_id=user_id,
@@ -75,7 +82,7 @@ def _ctx(role: str, user_id: str = "faculty-x@mrcet.intelliattend.com"):
         section_id=None,
         room_id=None,
         assigned_class_ids=[],
-        permissions=[],
+        permissions=permissions,
         auth_status="active",
     )
 

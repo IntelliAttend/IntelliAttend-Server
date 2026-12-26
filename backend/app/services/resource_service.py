@@ -8,12 +8,10 @@ from sqlalchemy import select, update
 from app.core.database import get_session_factory
 from app.core.tenancy.repository import scope_select
 from app.models.resource import Resource
-from app.services.storage.clamav_client import scan_bytes
 from app.services.storage.r2_client import (
     compute_sha256,
     delete_from_r2,
     generate_presigned_url,
-    upload_to_r2,
 )
 from app.services.storage.resource_cache_service import invalidate_resource_cache
 from app.services.system.broadcast_helper import build_resource_ready_payload
@@ -104,13 +102,11 @@ async def upload_resource(
         if not await _validate_faculty_teaches_course(faculty_id, subject_code):
             return {"success": False, "error": "ACCESS_DENIED: Not assigned to teach this subject"}
 
-    is_clean, scan_result = await scan_bytes(file_data)
-    if not is_clean:
-        logger.warning("Upload rejected — malware detected: %s", scan_result)
-        return {"success": False, "error": scan_result}
-
+    # Shared college assets may reuse an identical object. Private files must
+    # never inherit another faculty member's storage path — the old pipeline
+    # deduped across all owners of a tenant, which leaked private objects.
     sha256 = compute_sha256(file_data)
-    existing = await _find_existing_by_hash(institution_id, sha256, scope)
+    existing = await _find_existing_by_hash(institution_id, sha256, scope) if scope == "college_shared" else None
     if existing:
         logger.info(
             "Dedup hit — reusing existing resource %s for faculty %s", existing.id, faculty_id
@@ -130,18 +126,44 @@ async def upload_resource(
         )
         return {"success": True, "resource_id": new_resource.id, "dedup": True}
 
-    storage_path = await upload_to_r2(
-        data=file_data,
-        institution_id=institution_id,
-        scope=scope,
-        faculty_id=faculty_id,
-        file_name=file_name,
-        subject_code=subject_code,
-    )
-    if not storage_path:
-        return {"success": False, "error": "R2_UPLOAD_FAILED"}
+    # Bytes now go through the artifact engine: one policy, one scan, one
+    # quota ledger, one audit trail. The legacy Resource row is still written
+    # so every existing client (web, mobile, boards) keeps working unchanged.
+    from app.core.tenancy.context import get_tenant_context, tenant_scope
+    from app.services.storage.artifact_service import ArtifactService, ArtifactServiceError
 
-    security_status = "VERIFIED_SAFE" if scan_result == "CLEAN" else scan_result
+    async def _store() -> Any:
+        factory = get_session_factory()
+        async with factory() as session:
+            try:
+                artifact = await ArtifactService.upload(
+                    session,
+                    data=file_data,
+                    file_name=file_name,
+                    mime_type=mime_type,
+                    kind="resource",
+                    entity_type="resource",
+                    entity_id=None,
+                    owner_id=faculty_id,
+                    actor_id=faculty_id,
+                )
+                await session.commit()
+                return artifact
+            except ArtifactServiceError as exc:
+                return {"success": False, "error": exc.code}
+
+    current_ctx = get_tenant_context()
+    if current_ctx is None or current_ctx.tenant_id != institution_id:
+        with tenant_scope(institution_id, role="admin" if is_admin else "faculty"):
+            artifact = await _store()
+    else:
+        artifact = await _store()
+
+    if isinstance(artifact, dict):
+        return artifact
+
+    storage_path = artifact.storage_path
+    security_status = artifact.security_status
 
     resource = await _create_resource_ledger(
         institution_id=institution_id,
@@ -150,7 +172,7 @@ async def upload_resource(
         storage_path=storage_path,
         file_size=len(file_data),
         mime_type=mime_type,
-        sha256_hash=sha256,
+        sha256_hash=artifact.sha256,
         scope=scope,
         allowed_sections=allowed_sections,
         security_status=security_status,

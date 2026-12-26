@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from pydantic import BaseModel, Field
 
 
@@ -23,6 +25,8 @@ class CreateFacultyRequest(BaseModel):
 
 
 class UpdateFacultyRequest(BaseModel):
+    # ADMIN-004: concurrency token echoed from the loaded faculty record.
+    expected_updated_at: datetime | None = None
     name: str | None = Field(None, min_length=1, max_length=150)
     email: str | None = Field(None, pattern=r"^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$")
     phone: str | None = Field(None, max_length=20)

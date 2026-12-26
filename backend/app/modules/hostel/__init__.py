@@ -1,0 +1,1 @@
+"""Hostel seat-inventory module."""

@@ -39,6 +39,8 @@ class RouteEntry:
 # Matched longest-first; every other authenticated product route defaults
 # to TENANT via the final "/" entry below.
 ROUTE_MANIFEST: tuple[RouteEntry, ...] = (
+    # Detailed diagnostic returns user rows and schema metadata: platform only.
+    RouteEntry("/api/v1/health/diag", RouteClass.PLATFORM),
     RouteEntry("/api/v1/health", RouteClass.PUBLIC),
     RouteEntry("/health", RouteClass.PUBLIC),
     RouteEntry("/docs", RouteClass.PUBLIC),
@@ -70,6 +72,11 @@ ROUTE_MANIFEST: tuple[RouteEntry, ...] = (
     # Server clock and version banner: no tenant data.
     RouteEntry("/api/v1/time", RouteClass.PUBLIC),
     RouteEntry("/api/v2/system/version-check", RouteClass.PUBLIC),
+    # RFID readers authenticate with device credentials, never a user login.
+    # The polling endpoint stays TENANT (admin UI); the longer prefix wins.
+    RouteEntry("/api/v1/rfid/reader-events/latest", RouteClass.TENANT),
+    RouteEntry("/api/v1/rfid/reader-events", RouteClass.DEVICE),
+    RouteEntry("/api/v1/rfid/resolve", RouteClass.DEVICE),
     # Super-admin / platform operations.
     RouteEntry("/api/v1/platform", RouteClass.PLATFORM),
     # Default: everything under /api/v1 is tenant-scoped.

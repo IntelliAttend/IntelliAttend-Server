@@ -38,7 +38,11 @@ for f in MODELS.glob("*.py"):
     for node in ast.walk(tree):
         if isinstance(node, ast.ClassDef):
             bases = {ast.unparse(b) for b in node.bases}
-            if any("Base" in b for b in bases) and "institution_id" in src:
+            # Check the CLASS BODY, not the whole file. A docstring that says
+            # "this table deliberately has no institution_id" must not mark
+            # the class as tenant-owned (platform_admins was a false positive).
+            class_src = ast.unparse(node)
+            if any("Base" in b for b in bases) and "institution_id" in class_src:
                 tenant_owned.add(node.name)
                 for stmt in node.body:
                     if isinstance(stmt, ast.Assign):
@@ -96,6 +100,10 @@ EXEMPT_PREFIXES = (
     "scripts/audit_board_firebase",
     # Merges one tenant into another - cross-tenant by definition.
     "scripts/consolidate_tenant",
+    # One-time Phase 2 backfill: runs under system_context (the platform RLS
+    # exemption) and must read every tenant's papers to group them. It is an
+    # operator-run script, never a request path.
+    "scripts/backfill_exam_paper_candidates",
     # Development data inspection and import.
     "scripts/analyze_excel",
     "scripts/sync_excel_to_db",

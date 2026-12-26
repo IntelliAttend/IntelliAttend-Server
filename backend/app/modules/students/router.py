@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
@@ -9,6 +9,48 @@ from app.modules.students import schemas
 from app.modules.students.service import StudentService
 
 router = APIRouter(prefix="/v2/admin/students", tags=["Admin: Students"])
+
+# Additive photo upload for the flower_new_one card theme. The client crops to
+# 3:4 before posting; the server only enforces type and a 2 MB limit.
+PHOTO_TYPES = frozenset({"image/jpeg", "image/png", "image/webp"})
+MAX_PHOTO_BYTES = 2 * 1024 * 1024
+
+
+@router.post("/photo/upload")
+async def upload_student_photo(
+    file: UploadFile = File(...),
+    ctx: AuthContext = Depends(authorize()),
+):
+    content_type = (file.content_type or "").lower()
+    if content_type not in PHOTO_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Photo must be a JPG, PNG or WEBP image.",
+        )
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Empty file")
+    if len(data) > MAX_PHOTO_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="Photo must be 2 MB or smaller.",
+        )
+
+    from app.services.storage.r2_client import generate_presigned_url, upload_to_r2
+
+    storage_path = await upload_to_r2(
+        data=data,
+        institution_id=str(ctx.institution_id or "students"),
+        scope="student-photos",
+        file_name=file.filename or "photo.webp",
+    )
+    if not storage_path:
+        raise HTTPException(status_code=500, detail="Failed to upload photo")
+
+    url = await generate_presigned_url(storage_path, expires_in=86400 * 365)
+    if not url:
+        raise HTTPException(status_code=500, detail="Failed to generate photo URL")
+    return {"url": url, "storage_path": storage_path}
 
 
 @router.get("", response_model=list[schemas.StudentResponse])
@@ -76,12 +118,17 @@ async def create_student(
 async def update_student(
     student_id: str,
     body: schemas.UpdateStudentRequest,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.STUDENT_UPDATE])),
 ):
     try:
         await StudentService.update_student(student_id, body.model_dump(exclude_none=True))
         return {"success": True, "message": "Student updated."}
     except ValueError as e:
+        if str(e) == "VERSION_CONFLICT":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Student was changed by someone else. Reload and retry.",
+            )
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
     except Exception:
         raise HTTPException(status_code=500, detail="Failed to update student.")
@@ -90,7 +137,7 @@ async def update_student(
 @router.delete("/{student_id}")
 async def delete_student(
     student_id: str,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.STUDENT_UPDATE])),
 ):
     try:
         await StudentService.delete_student(student_id)
@@ -102,7 +149,7 @@ async def delete_student(
 @router.post("/{student_id}/reset-device", response_model=schemas.ResetDeviceResponse)
 async def reset_student_device(
     student_id: str,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.STUDENT_UPDATE])),
 ):
     try:
         await StudentService.reset_device(student_id, ctx.uid)
@@ -111,14 +158,40 @@ async def reset_student_device(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
 
 
+@router.post("/allot-section", status_code=status.HTTP_200_OK)
+async def allot_section(
+    body: schemas.AllotSectionRequest,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.STUDENT_UPDATE])),
+):
+    try:
+        count = await StudentService.allot_section(body.student_ids, body.section_id)
+        return {"success": True, "allotted": count}
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+
+@router.post("/allot-roll-numbers", status_code=status.HTTP_200_OK)
+async def allot_roll_numbers(
+    body: schemas.AllotRollNumbersRequest,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.STUDENT_UPDATE])),
+):
+    try:
+        count = await StudentService.allot_roll_numbers(body.assignments)
+        return {"success": True, "allotted": count}
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+
 @router.post("/{user_id}/toggle-status", response_model=schemas.ToggleStatusResponse)
 async def toggle_student_status(
     user_id: str,
     body: schemas.ToggleStatusRequest,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.STUDENT_UPDATE])),
 ):
     try:
         new_status = await StudentService.toggle_status(user_id, body.current_status, ctx.uid)
         return schemas.ToggleStatusResponse(user_id=user_id, new_status=new_status)
     except ValueError as e:
+        if str(e) in ("STALE_STATUS", "NOT_A_STUDENT"):
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))

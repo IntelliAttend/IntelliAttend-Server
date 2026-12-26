@@ -77,21 +77,10 @@ class RuntimeStateStore:
 
     @classmethod
     def _belongs_to_current_tenant(cls, state: dict[str, str]) -> bool:
-        """Reject session state that belongs to another campus.
+        """Fail closed when the hash has no owner or no tenant is on the stack."""
+        from app.core.session_cache import _belongs_to_current_tenant as check
 
-        A hash written before the tenant stamp existed carries no
-        ``institution_id``. Those expire within the session TTL, so they are
-        allowed rather than silently breaking a live classroom.
-        """
-        owner = state.get("institution_id")
-        if not owner:
-            return True
-        current = cls._current_institution_id()
-        if current is None:
-            # No tenant on the stack: the caller is a platform-level or
-            # device-level reader, which is allowed to see the session.
-            return True
-        return owner == current
+        return check(state)
 
     @classmethod
     def _stamp_tenant(cls, mapping: dict) -> dict:
@@ -307,17 +296,27 @@ class RuntimeStateStore:
 
     # ── OTP Keys ─────────────────────────────────────────────────────
 
+    @staticmethod
+    def _otp_index_key(otp: str, board_id: str | None) -> str:
+        """ATTENDANCE-006: namespace the OTP index by board.
+
+        A bare 4-digit OTP collided across concurrent sessions — one board's
+        ignition could resolve into another board's session.
+        """
+        return f"{OTP_INDEX_PREFIX}{board_id}:{otp}" if board_id else f"{OTP_INDEX_PREFIX}{otp}"
+
     async def store_otp_auth(
-        self, session_id: str, auth_payload: dict, otp: str, ttl: int = 180
+        self, session_id: str, auth_payload: dict, otp: str, ttl: int = 180,
+        board_id: str | None = None,
     ) -> None:
-        """Store session_auth:{id} + session_auth:otp:{otp} atomically."""
+        """Store session_auth:{id} and a board-namespaced OTP index atomically."""
         r = redis_core.redis_client
         if not r:
             return
         try:
             pipe = r.pipeline()
             pipe.set(f"{SESSION_AUTH_PREFIX}{session_id}", json.dumps(auth_payload), ex=ttl)
-            pipe.set(f"{OTP_INDEX_PREFIX}{otp}", session_id, ex=ttl)
+            pipe.set(self._otp_index_key(otp, board_id), session_id, ex=ttl)
             await pipe.execute()
         except Exception as e:
             logger.warning("RuntimeStateStore.store_otp_auth failed for %s: %s", session_id, e)
@@ -336,13 +335,13 @@ class RuntimeStateStore:
             logger.debug("RuntimeStateStore.get_otp_auth failed for %s: %s", session_id, e)
         return None
 
-    async def lookup_otp(self, otp: str) -> str | None:
+    async def lookup_otp(self, otp: str, board_id: str | None = None) -> str | None:
         """Read session_auth:otp:{otp} → session_id."""
         r = redis_core.redis_client
         if not r:
             return None
         try:
-            raw = await r.get(f"{OTP_INDEX_PREFIX}{otp}")
+            raw = await r.get(self._otp_index_key(otp, board_id))
             if raw:
                 return raw.decode() if isinstance(raw, bytes) else raw
         except Exception as e:
@@ -350,7 +349,7 @@ class RuntimeStateStore:
         return None
 
     async def lookup_otp_atomic(
-        self, otp: str, max_retries: int = 3
+        self, otp: str, max_retries: int = 3, board_id: str | None = None
     ) -> tuple[str | None, dict | None]:
         """Atomic OTP lookup: reads OTP index and auth payload in a single pipeline.
 
@@ -364,7 +363,7 @@ class RuntimeStateStore:
         for attempt in range(max_retries):
             try:
                 pipe = r.pipeline()
-                pipe.get(f"{OTP_INDEX_PREFIX}{otp}")
+                pipe.get(self._otp_index_key(otp, board_id))
                 result = await pipe.execute()
 
                 raw_session_id = result[0]
@@ -380,7 +379,7 @@ class RuntimeStateStore:
                 if not auth_raw:
                     # OTP index exists but auth payload expired — clean up orphan
                     try:
-                        await r.delete(f"{OTP_INDEX_PREFIX}{otp}")
+                        await r.delete(self._otp_index_key(otp, board_id))
                     except Exception:
                         pass
                     return None, None
@@ -402,7 +401,9 @@ class RuntimeStateStore:
 
         return None, None
 
-    async def delete_otp_auth(self, session_id: str, otp: str) -> None:
+    async def delete_otp_auth(
+        self, session_id: str, otp: str, board_id: str | None = None
+    ) -> None:
         """Delete both session_auth:{id} and session_auth:otp:{otp}."""
         r = redis_core.redis_client
         if not r:
@@ -410,7 +411,7 @@ class RuntimeStateStore:
         try:
             pipe = r.pipeline()
             pipe.delete(f"{SESSION_AUTH_PREFIX}{session_id}")
-            pipe.delete(f"{OTP_INDEX_PREFIX}{otp}")
+            pipe.delete(self._otp_index_key(otp, board_id))
             await pipe.execute()
         except Exception as e:
             logger.warning("RuntimeStateStore.delete_otp_auth failed for %s: %s", session_id, e)

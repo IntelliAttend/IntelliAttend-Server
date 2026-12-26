@@ -52,21 +52,21 @@
 
 ```
 intelliattend-assets/
-├── {institution_id}/
-│   ├── faculty_vaults/
-│   │   ├── {faculty_id}/
-│   │   │   ├── {uuid}.pdf
-│   │   │   └── {uuid}.pptx
-│   │   └── ...
-│   └── shared_college_assets/
-│       ├── {uuid}.pdf
-│       └── {uuid}.pptx
+└── {institution_id}/
+    ├── promo/{uuid}.{ext}
+    ├── media/{uuid}.{ext}
+    └── resources/{subject_code}/
+        ├── faculty_private/{faculty_id}/{uuid}.{ext}
+        └── college_shared/{uuid}.{ext}
 ```
 
-- Files are renamed to UUID on upload — original file name is preserved only in metadata
+- Keys are built by `app/services/storage/r2_client.py::_build_storage_path`.
+  This section is authoritative only while it matches that function.
+- Files are renamed to UUID on upload — the original file name is kept in the DB ledger
 - No original file paths or user-controlled names appear in the bucket
-- `faculty_vaults/` = "My Resources" (private to one faculty)
-- `shared_college_assets/` = "College Resources" (shared across institution)
+- `faculty_private` = "My Resources"; `college_shared` = "College Resources";
+  `promo` = institution poster; `media` = tenant-scoped SmartBoard media.
+- An unknown scope no longer falls into `faculty_private` with a `None` segment.
 
 ---
 
@@ -296,7 +296,7 @@ CREATE INDEX ix_resources_scope ON resources(scope, institution_id);
 | `institution_id` | FK → institutions | Scopes resources to one school |
 | `faculty_id` | FK → users | Uploader / owner |
 | `file_name` | Original file name | Displayed in "My Resources" UI |
-| `storage_path` | R2 key path | `{inst}/faculty_vaults/{fac}/{uuid}.pdf` |
+| `storage_path` | R2 key path | `{inst}/resources/{subject}/faculty_private/{fac}/{uuid}.pdf` |
 | `file_size` | Bytes | Original file size |
 | `mime_type` | e.g. `application/pdf` | Used for Content-Type on download |
 | `sha256_hash` | 64-char hex | Dedup key (unique per institution) |
@@ -349,11 +349,12 @@ Other types default to `application/octet-stream`.
 Add to `.env`:
 
 ```bash
-# ── R2 Cloud Object Storage ─────────────────────────────────
-R2_ACCOUNT_ID=<REDACTED - stored in GitHub secret>
-R2_ACCESS_KEY_ID=<REDACTED - stored in GitHub secret>
-R2_SECRET_ACCESS_KEY=<REDACTED - stored in GitHub secret>
-R2_BUCKET_NAME=intelliattend-assets
+# ── Object storage ──────────────────────────────────────────
+STORAGE_ADAPTER=r2
+R2_ACCOUNT_ID=<REDACTED - stored in environment secret>
+R2_ACCESS_KEY_ID=<REDACTED - stored in environment secret>
+R2_SECRET_ACCESS_KEY=<REDACTED - stored in environment secret>
+R2_BUCKET_NAME=<explicit per environment: intelliattend-staging-assets | intelliattend-assets>
 
 # ── ClamAV (in-memory malware scan) ────────────────────────
 CLAMAV_ENABLED=false                # Set true when ClamAV container is running
@@ -361,6 +362,11 @@ CLAMAV_HOST=127.0.0.1
 CLAMAV_PORT=3310
 CLAMAV_TIMEOUT_SECONDS=30
 ```
+
+There is no default R2 bucket and no local-storage fallback in staging or
+production: `Settings` refuses to start if R2 credentials, bucket, or adapter
+are incomplete. Local development must opt into `STORAGE_ADAPTER=local`
+explicitly.
 
 ---
 
@@ -377,7 +383,6 @@ All new files created for this pipeline:
 | `backend/app/services/storage/resource_cache_service.py` | ~80 | Redis cache for today's resources |
 | `backend/app/services/resource_service.py` | ~200 | Upload orchestration + CRUD |
 | `backend/app/services/cron/__init__.py` | 0 | Package marker |
-| `backend/app/services/cron/resource_hydration.py` | ~100 | 8:30 AM hydration loop |
 | `backend/app/modules/resources/__init__.py` | 0 | Package marker |
 | `backend/app/modules/resources/schemas.py` | ~55 | Pydantic request/response models |
 | `backend/app/modules/resources/service.py` | ~50 | Module wrapper |
@@ -391,30 +396,59 @@ All new files created for this pipeline:
 | `backend/app/models/__init__.py` | Added `Resource` import + `__all__` entry |
 | `backend/app/core/config.py` | Added `R2_*` and `CLAMAV_*` settings |
 | `backend/.env.example` | Added env var stubs |
-| `backend/.env` | Added real R2 credentials |
-| `backend/main.py` | Imported resource router, started hydration loop in lifespan |
+| `backend/.env` | Local env stubs only — never commit real R2 credentials |
+| `backend/main.py` | Imported resource router |
 | `backend/app/services/system/broadcast_helper.py` | Added `build_resource_ready_payload()` |
 
 ---
 
 ## R2 Infrastructure (Cloudflare)
 
-| Resource | Value |
-|----------|-------|
-| Bucket name | `intelliattend-assets` |
-| Location | APAC (auto) |
-| Storage class | Standard |
-| CORS | Allowed origins `*`, methods `GET`/`HEAD`, max-age 3600s |
-| Pre-signed URL TTL | 60 minutes (3600 seconds) |
-| Upload limit | 50 MB before multipart (boto3 TransferConfig) |
+| Resource | Staging | Production |
+|----------|---------|------------|
+| Bucket name | `intelliattend-staging-assets` | `intelliattend-assets` |
+| R2 API token | staging-only, scoped to staging bucket | production-only, scoped to production bucket |
+| Location | APAC (auto) | APAC (auto) |
+| Storage class | Standard | Standard |
+| CORS | Allowed origin `https://school-dev.intelliattend-admin.pages.dev`, methods `GET`/`HEAD`, max-age 3600s | Allowed origins `*`, methods `GET`/`HEAD`, max-age 3600s |
+| Pre-signed URL TTL | 60 minutes (3600 seconds) | 60 minutes (3600 seconds) |
+| Upload limit | Resources: ClamAV + dedup, no multipart (`put_object`); promo: 10 MB; board media: 50 MB | same |
 
-### Wrangler CLI (for future bucket management)
+Staging and production must never share a bucket or token. The staging deploy
+workflow injects `STORAGE_ADAPTER=r2` plus the `STAGING_R2_*` secrets, then
+runs `backend/scripts/verify_r2_storage.py --expect-environment staging` inside
+the live API container (put → head → get → presigned GET → delete →
+head-absent). Any failure fails the deploy. Setup details are in
+[`R2_STAGING_SETUP.md`](R2_STAGING_SETUP.md).
+
+### Operator surface
+
+Platform super-admins can inspect R2 through the existing platform console API:
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/v1/platform/storage/r2/status` | Configured/healthy status, bucket, sanitised error code |
+| `GET /api/v1/platform/storage/r2/objects` | Prefix-filtered, paginated object inventory |
+| `GET /api/v1/platform/storage/r2/presigned` | Short-lived (60–3600s) read URL for one key |
+
+All three require `authorize()` plus `require_super_admin()`. No credentials or
+endpoint/account IDs are returned to the browser. The AdminPanel page is at
+`/dashboard/infrastructure/platform/storage`.
+
+### Wrangler CLI (bucket management)
+
+Bucket names follow `intelliattend-<environment>-<purpose>`. Staging uses
+`intelliattend-staging-assets`; production keeps `intelliattend-assets` until
+the explicit production cutover. See
+[`R2_STAGING_SETUP.md`](R2_STAGING_SETUP.md).
 
 ```bash
-export CLOUDFLARE_API_TOKEN=cfat_...
+wrangler whoami
 wrangler r2 bucket list
-wrangler r2 bucket create intelliattend-assets-new
-wrangler r2 object get intelliattend-assets --path some/key.pdf
+wrangler r2 bucket create intelliattend-staging-assets --location apac
+wrangler r2 bucket cors set intelliattend-staging-assets \
+  --file docs/infrastructure/r2/staging-cors.json --force
+wrangler r2 object get intelliattend-staging-assets --path some/key.pdf
 ```
 
 ---
@@ -473,22 +507,17 @@ python -m alembic current
 
 ### Quick Test (CLI)
 
-```python
-# Test R2 connectivity
-python3 -c "
-import boto3
-from botocore.config import Config
-c = boto3.client('s3',
-    endpoint_url='https://{account_id}.r2.cloudflarestorage.com',
-    aws_access_key_id='...',
-    aws_secret_access_key='...',
-    config=Config(region_name='auto', s3={'addressing_style': 'virtual'}))
-c.put_object(Bucket='intelliattend-assets', Key='test.txt', Body=b'hello')
-url = c.generate_presigned_url('get_object', Params={'Bucket': 'intelliattend-assets', 'Key': 'test.txt'}, ExpiresIn=3600)
-print(url)
-"
+The authoritative live check runs inside the API container and performs a full
+R2 round-trip including a presigned HTTPS fetch:
 
-# Test API upload (with server running)
+```bash
+docker exec intelliattend-api-staging \
+  python scripts/verify_r2_storage.py --expect-environment staging
+```
+
+Manual API upload (with server running):
+
+```bash
 curl -X POST http://localhost:8000/api/v1/resources/upload \
   -H "Authorization: Bearer <firebase-token>" \
   -F "file=@test.pdf" \

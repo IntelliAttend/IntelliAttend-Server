@@ -61,6 +61,17 @@ class FacultyManualAttendanceService:
                 detail={"error_code": "SESSION_NOT_FOUND", "message": "Session not found"},
             )
 
+        # ATTENDANCE-005: the correction path already checks ownership; the
+        # live tap must too, or any faculty can mark into another's session.
+        if session.get("faculty_id") != faculty_email and session.get("faculty_id") != faculty_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "error_code": "SESSION_OWNERSHIP_MISMATCH",
+                    "message": "You can only mark attendance for your own sessions",
+                },
+            )
+
         await self._check_for_duplicates(student_id, session_id)
 
         doc_id = f"{student_id}_{session_id}"

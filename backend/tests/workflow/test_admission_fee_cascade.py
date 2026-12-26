@@ -93,20 +93,30 @@ async def _seed(session: AsyncSession) -> None:
                 workflow_code="admission.approval",
                 from_state="registered",
                 action="agree_fee",
-                to_state="fee_agreed",
+                to_state="fee_selected",
                 label="Agree fee structure",
                 required_capability="admission:fee",
                 order=1,
             ),
             WorkflowTransition(
                 workflow_code="admission.approval",
-                from_state="fee_agreed",
+                from_state="fee_selected",
                 action="approve",
                 to_state="approved",
                 label="Approve admission",
                 required_capability="admission:approve",
-                is_terminal=True,
+                is_terminal=False,
                 order=2,
+            ),
+            WorkflowTransition(
+                workflow_code="admission.approval",
+                from_state="approved",
+                action="enrol",
+                to_state="student",
+                label="Create student record",
+                required_capability="admission:enrol",
+                is_terminal=True,
+                order=3,
             ),
         ]
     )
@@ -123,6 +133,22 @@ async def _seed(session: AsyncSession) -> None:
         academic_year="2026-27",
         session=session,
     )
+
+
+async def _seed_verified_documents(session, admission_id):
+    """Mandatory-document gate: seed + verify every required document."""
+    from datetime import UTC, datetime
+
+    from app.models.document import StudentDocument
+    from app.services.admission_service import REQUIRED_DOCUMENTS
+
+    for _key, label in REQUIRED_DOCUMENTS:
+        session.add(StudentDocument(
+            admission_id=admission_id, institution_id=TENANT_ID,
+            document_title=label, doc_type=label,
+            verified_at=datetime.now(UTC), verified_by="u-1",
+        ))
+    await session.flush()
 
 
 async def _admit_and_enrol(session: AsyncSession, name: str, roll: str) -> str:
@@ -145,6 +171,7 @@ async def _admit_and_enrol(session: AsyncSession, name: str, roll: str) -> str:
         fee_structure_id="2026-27-standard",
         session=session,
     )
+    await _seed_verified_documents(session, enquiry["id"])
     await AdmissionService.act(
         enquiry["id"], "approve", actor_id="u-2", actor_capabilities=CAPS, session=session
     )
@@ -153,6 +180,7 @@ async def _admit_and_enrol(session: AsyncSession, name: str, roll: str) -> str:
         roll_number=roll,
         academic_year="2026-27",
         actor_id="u-1",
+        actor_capabilities=CAPS,
         session=session,
     )
     return enquiry["id"]
@@ -273,6 +301,7 @@ async def test_a_student_whose_structure_vanished_still_enrols(session):
         fee_structure_id="deleted-structure",
         session=session,
     )
+    await _seed_verified_documents(session, enquiry["id"])
     await AdmissionService.act(
         enquiry["id"],
         "approve",
@@ -281,7 +310,7 @@ async def test_a_student_whose_structure_vanished_still_enrols(session):
         session=session,
     )
     await AdmissionService.enrol(
-        enquiry["id"], roll_number="26-003", academic_year="2026-27", session=session
+        enquiry["id"], roll_number="26-003", academic_year="2026-27", actor_capabilities=CAPS, session=session
     )
 
     agreements = (
@@ -315,3 +344,42 @@ async def test_the_student_account_is_tenant_scoped(session):
     # is baked into the identity.
     assert student.id.endswith("@test-school.edu")
     assert "mrcet" not in student.id
+
+
+@pytest.mark.asyncio
+async def test_subscriber_allows_same_student_new_year_agreement(session):
+    from app.models.academic_term import AcademicTerm
+    from app.modules.admissions import subscribers as admission_subscribers
+    from app.modules.fees import subscribers as fee_subscribers
+    from app.services.fee_service import FeeService
+
+    admission_subscribers.register()
+    fee_subscribers.register()
+    await _seed(session)
+    session.add(AcademicTerm(status="active", id="term-2027-28", institution_id=TENANT_ID, code="2027-28-I", name="2027-28 I-Sem", academic_year="2027-28", semester="I-Sem", term_scheme="semester", term_no=1, source="confirmed"))
+    await FeeService.create_structure(code="2027-28-standard", name="Standard 2027-28", lines=[{"head_code": "term1", "amount": 35000.0}], academic_year="2027-28", session=session)
+    await session.commit()
+
+    await _admit_and_enrol(session, "Asha Rao", "26-001")
+    # simulate next-year admission committed event for same student id context
+    from app.core.outbox import Outbox
+    await Outbox.publish_and_dispatch(
+        session,
+        event_type="admission.committed",
+        aggregate_type="admission",
+        aggregate_id="admission-next-year",
+        payload={
+            "admission_id": "admission-next-year",
+            "student_id": "26-001@test-school.edu",
+            "student_name": "Asha Rao",
+            "fee_structure_id": "2027-28-standard",
+            "institution_id": TENANT_ID,
+        },
+        dedupe_key="admission.committed:admission-next-year",
+    )
+    # publish_and_dispatch(limit=1) may drain an older pending event first; drain remaining.
+    await Outbox._dispatch_in(session, limit=20)
+    ledger_26 = await FeeService.ledger(session, "26-001@test-school.edu", academic_year="2026-27")
+    ledger_27 = await FeeService.ledger(session, "26-001@test-school.edu", academic_year="2027-28")
+    assert ledger_26["totals"]["agreed"] == 30000.0
+    assert ledger_27["totals"]["agreed"] == 35000.0

@@ -89,7 +89,7 @@ async def test_activate_rejects_missing_dependency():
         assert exc.value.detail["error_code"] == "MODULE_DEPENDENCY"
 
 
-async def test_dashboard_returns_god_view_shape():
+async def test_dashboard_returns_platform_only_shape():
     from app.modules.platform import service
 
     _, factory = await _session()
@@ -97,11 +97,13 @@ async def test_dashboard_returns_god_view_shape():
         d = await service.dashboard(session)
     assert set(d) >= {
         "live_tenants", "suspended", "archived", "modules_shipping",
-        "boards_online", "boards_total", "boards_dark",
-        "users_total", "users_by_role", "sessions_today",
         "expiring", "attention", "recent_activity",
     }
-    assert isinstance(d["users_by_role"], dict) and isinstance(d["expiring"], list)
+    # Tenant operational metrics must never reach Super Admin.
+    for forbidden in ("users_total", "users_by_role", "sessions_today",
+                      "boards_online", "boards_total", "boards_dark"):
+        assert forbidden not in d
+    assert isinstance(d["expiring"], list)
 
 
 async def test_capability_toggle_persists_into_matrix():
@@ -115,13 +117,13 @@ async def test_capability_toggle_persists_into_matrix():
         )
         await service.set_capability(
             session, institution_id="garden", persona="faculty",
-            capability="session.create", allowed=False, actor_id="ops1", actor_email="ops@x.com",
+            capability="session.create", allowed=False, reason="test revoke", actor_id="ops1", actor_email="ops@x.com",
         )
         matrix = await service.get_matrix(session, institution_id="garden")
         assert matrix["matrix"]["faculty"]["session.create"] is False
         await service.set_capability(
             session, institution_id="garden", persona="faculty",
-            capability="session.create", allowed=True, actor_id="ops1", actor_email="ops@x.com",
+            capability="session.create", allowed=True, reason="test grant", actor_id="ops1", actor_email="ops@x.com",
         )
         matrix = await service.get_matrix(session, institution_id="garden")
         assert matrix["matrix"]["faculty"]["session.create"] is True

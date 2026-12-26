@@ -303,6 +303,35 @@ class WithdrawalService:
         }
 
     @staticmethod
+    async def list_requests(
+        session: AsyncSession, *, status: str | None = None, limit: int = 200
+    ) -> list[dict[str, Any]]:
+        """Withdrawal requests for the operator queue, tenant-scoped."""
+        stmt = scope_select(select(StudentWithdrawal), StudentWithdrawal)
+        if status:
+            stmt = stmt.where(StudentWithdrawal.status == status)
+        rows = (
+            await session.execute(
+                stmt.order_by(StudentWithdrawal.requested_at.desc()).limit(limit)
+            )
+        ).scalars().all()
+        return [
+            {
+                "id": r.id,
+                "student_id": r.student_id,
+                "category": r.category,
+                "status": r.status,
+                "reason": r.reason,
+                "last_day": r.last_day,
+                "workflow_instance_id": r.workflow_instance_id,
+                "requested_by": r.requested_by,
+                "requested_at": r.requested_at.isoformat() if r.requested_at else None,
+                "applied_at": r.applied_at.isoformat() if r.applied_at else None,
+            }
+            for r in rows
+        ]
+
+    @staticmethod
     async def list_for_student(
         session: AsyncSession, student_id: str
     ) -> list[dict[str, Any]]:

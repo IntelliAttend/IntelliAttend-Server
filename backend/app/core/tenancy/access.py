@@ -46,6 +46,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.rbac.permissions import PERMISSION_MODULE, Permission
 from app.core.rbac.scope_class import ScopeClass
 from app.core.tenancy.capabilities import CAPABILITY_PERMISSION, Capability, persona_for_role
+from app.core.tenancy.expiry import is_expired
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +63,7 @@ class RoleAssignment:
 
     @property
     def is_expired(self) -> bool:
-        return self.expires_at is not None and self.expires_at <= datetime.now(UTC)
+        return is_expired(self.expires_at)
 
 
 @dataclass(frozen=True)
@@ -152,7 +153,7 @@ async def _load_assignments(
     out: list[RoleAssignment] = []
     for row in list(rows) + list(group_roles):
         expires_at = getattr(row, "expires_at", None)
-        if expires_at is not None and expires_at <= now:
+        if is_expired(expires_at, now=now):
             continue
         out.append(
             RoleAssignment(

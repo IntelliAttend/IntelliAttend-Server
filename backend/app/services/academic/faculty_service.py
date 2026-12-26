@@ -399,10 +399,11 @@ class FacultyService:
 
             old_hash = None
             from app.core.redis import redis_client as _rc
+            from app.core.redis import tenant_key as _tenant_key
 
             if _rc:
                 try:
-                    old_raw = await _rc.get(f"manifest:{faculty_email}")
+                    old_raw = await _rc.get(_tenant_key("manifest", faculty_email))
                     if old_raw:
                         old_data = json_lib.loads(old_raw)
                         manifest_payload["manifest_version"] = (
@@ -429,7 +430,7 @@ class FacultyService:
             )
 
             if redis_client:
-                redis_key = f"manifest:{faculty_email}"
+                redis_key = _tenant_key("manifest", faculty_email)
                 try:
                     cache_data = {
                         "manifest_hash": manifest_payload["manifest_hash"],

@@ -31,6 +31,26 @@ class ModuleNotEnabledError(TenancyError):
         super().__init__(f"module {module_code} is not enabled for this tenant")
 
 
+class ModuleReadOnlyError(TenancyError):
+    """A downgraded module can be read but not mutated."""
+
+    code = "MODULE_READ_ONLY"
+
+    def __init__(self, module_code: str) -> None:
+        self.module_code = module_code
+        super().__init__(f"module {module_code} is read-only for this tenant")
+
+
+class ModuleDisabledError(TenancyError):
+    """The module is disabled; no read or write is permitted."""
+
+    code = "MODULE_DISABLED"
+
+    def __init__(self, module_code: str) -> None:
+        self.module_code = module_code
+        super().__init__(f"module {module_code} is disabled for this tenant")
+
+
 class ModuleNotShippingError(TenancyError):
     """The catalog reserves the slot. Routes do not exist yet, so it cannot be sold as live."""
 

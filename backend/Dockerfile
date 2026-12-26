@@ -2,6 +2,11 @@
 
 FROM python:3.11-slim
 
+# Deploy traceability — overridden by CI build args, "unknown" for local builds
+ARG GIT_SHA=unknown
+ARG BUILD_TIME=unknown
+ENV GIT_SHA=$GIT_SHA BUILD_TIME=$BUILD_TIME
+
 # Set working directory
 WORKDIR /app
 
@@ -24,8 +29,19 @@ COPY requirements.txt .
 # Install Python dependencies
 RUN pip install --no-cache-dir -r requirements.txt
 
+# Official question-paper PDFs are rendered by headless Chromium through
+# Playwright (Phase 11). Install the bundled browser plus its OS libraries into
+# a shared path that the non-root runtime user can read. At runtime the app
+# launches this bundled Chromium (PDF_BROWSER_CHANNEL is cleared below).
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+ENV PDF_BROWSER_CHANNEL=""
+RUN playwright install --with-deps chromium && rm -rf /var/lib/apt/lists/*
+
 # Copy application code
 COPY . .
+
+# Make the browser readable by the unprivileged runtime user.
+RUN chmod -R a+rX /ms-playwright
 
 # Create non-root user
 RUN useradd -m -u 1000 appuser && chown -R appuser:appuser /app

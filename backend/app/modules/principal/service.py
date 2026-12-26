@@ -52,23 +52,12 @@ class PrincipalService:
         async with factory() as session:
             inst_id = ctx.institution_id or ""
 
-            student_count = (
-                await session.scalar(
-                    select(func.count())
-                    .select_from(StudentProfile)
-                    .join(User, User.id == StudentProfile.user_id)
-                    .where(User.institution_id == inst_id)
-                )
-            ) or 0
+            # ADMIN-003: one shared "active person" definition for both
+            # headline counts (tenant-scoped, not deleted, active account).
+            from app.services.people_metrics import count_active_people
 
-            faculty_count = (
-                await session.scalar(
-                    select(func.count())
-                    .select_from(FacultyProfile)
-                    .join(User, User.id == FacultyProfile.user_id)
-                    .where(User.institution_id == inst_id)
-                )
-            ) or 0
+            student_count = await count_active_people(session, StudentProfile)
+            faculty_count = await count_active_people(session, FacultyProfile)
 
             dept_count = (
                 await session.scalar(

@@ -16,47 +16,18 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
-from datetime import time as dt_time
 from typing import Callable
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo
 
+from app.core import time as time_module
 from app.core.config import settings
+from app.core.time import time_to_minutes  # one conversion implementation
 
 
 def validate_timezone(name: str) -> str:
     """Fail fast on a non-IANA timezone rather than silently using UTC."""
-    if not name or not isinstance(name, str):
-        raise ValueError(f"Invalid timezone: {name!r}")
-    try:
-        ZoneInfo(name)
-    except (ZoneInfoNotFoundError, ValueError) as exc:
-        raise ValueError(f"Invalid IANA timezone: {name!r}") from exc
+    time_module.zone_for(name)
     return name
-
-
-def time_to_minutes(value: dt_time | datetime | str | None) -> int | None:
-    """Convert a wall-clock time to minutes since local midnight.
-
-    Accepts ``datetime.time``, ``datetime`` and ``"HH:MM[:SS]"``. Returns
-    ``None`` for missing/unparseable input — callers must fail closed instead
-    of turning a bad value into 00:00 and silently allowing a session.
-    """
-    if value is None:
-        return None
-    if isinstance(value, datetime):
-        return value.hour * 60 + value.minute
-    if isinstance(value, dt_time):
-        return value.hour * 60 + value.minute
-    if isinstance(value, str):
-        parts = value.strip().split(":")
-        try:
-            hour, minute = int(parts[0]), int(parts[1])
-        except (ValueError, IndexError):
-            return None
-        if not (0 <= hour <= 23 and 0 <= minute <= 59):
-            return None
-        return hour * 60 + minute
-    return None
 
 
 @dataclass(frozen=True)
@@ -65,7 +36,7 @@ class Clock:
 
     timezone_name: str
     _utc_now: Callable[[], datetime] = field(
-        default=lambda: datetime.now(UTC), compare=False, repr=False
+        default=lambda: time_module.utc_now(), compare=False, repr=False
     )
 
     def __post_init__(self) -> None:
@@ -99,7 +70,8 @@ class Clock:
     def minutes_since_midnight(self, instant: datetime | None = None) -> int:
         """Minutes since local midnight, in the tenant's timezone."""
         local = self.now_local() if instant is None else self.to_local(instant)
-        return local.hour * 60 + local.minute
+        minutes = time_to_minutes(local)
+        return minutes if minutes is not None else 0
 
     def iso_weekday(self, instant: datetime | None = None) -> int:
         """ISO weekday: 1=Monday .. 7=Sunday, in the tenant's timezone."""
@@ -112,16 +84,18 @@ class Clock:
             instant = instant.replace(tzinfo=UTC)
         return instant.astimezone(self.zone)
 
-    def to_utc(self, local: datetime) -> datetime:
-        """Attach the tenant zone to a naive wall time and convert to UTC.
+    def to_utc(
+        self, local: datetime, *, fold: int = 0, strict: bool = False
+    ) -> datetime:
+        """Naive local wall time -> UTC in this tenant's zone, DST-safe.
 
-        Around a DST gap the attached offset is the one in effect *before*
-        the transition. This is deterministic and adequate for timetables;
-        for instants always use :meth:`now_utc` instead.
+        A spring-forward gap shifts to the first valid post-gap instant by
+        default, or raises when ``strict``. A fall-back overlap uses
+        ``fold=0`` (first occurrence) unless ``fold=1`` is requested.
+        Delegates to :func:`app.core.time.local_to_utc` — the only conversion
+        implementation. For instants use :meth:`now_utc` instead.
         """
-        if local.tzinfo is None:
-            local = local.replace(tzinfo=self.zone)
-        return local.astimezone(UTC)
+        return time_module.local_to_utc(local, self.zone, fold=fold, strict=strict)
 
 
 def clock_for_timezone(timezone_name: str | None = None) -> Clock:

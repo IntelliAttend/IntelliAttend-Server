@@ -2,6 +2,12 @@
 Application constants for verification and system configuration
 """
 
+# The one platform-wide default for when the fiscal/academic year turns over.
+# July (7) is the canonical default for the Indian school year. A tenant may
+# override it on its institutions row or through a typed institution_setting;
+# no module may hardcode a different month (TODO A1).
+DEFAULT_FISCAL_START_MONTH = 7
+
 # Verification weights (must sum to 1.0)
 VERIFICATION_WEIGHTS = {"qr": 1.0}
 

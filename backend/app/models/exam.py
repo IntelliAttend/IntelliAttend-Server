@@ -97,7 +97,7 @@ class ExamCycle(Base):
     programme_id: Mapped[str | None] = mapped_column(
         String(20), ForeignKey("programs.id", ondelete="RESTRICT"), nullable=True, index=True
     )
-    academic_year: Mapped[str | None] = mapped_column(String(9), nullable=True, index=True)
+    academic_year: Mapped[str | None] = mapped_column(String(7), nullable=True, index=True)
     term_id: Mapped[str | None] = mapped_column(
         String(40), ForeignKey("academic_terms.id", ondelete="SET NULL"), nullable=True, index=True
     )

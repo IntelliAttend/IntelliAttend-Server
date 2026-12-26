@@ -33,6 +33,9 @@ class BoardProfile(Base):
     room_id: Mapped[str] = mapped_column(
         String(50), ForeignKey("rooms.id", ondelete="SET NULL"), nullable=True
     )
+    section_id: Mapped[str | None] = mapped_column(
+        String(50), ForeignKey("sections.id", ondelete="SET NULL"), nullable=True
+    )
     device_name: Mapped[str] = mapped_column(String(150), nullable=True)
     hardware_fingerprint: Mapped[str] = mapped_column(String(255), nullable=True)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")

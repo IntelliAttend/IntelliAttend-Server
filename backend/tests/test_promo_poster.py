@@ -102,7 +102,7 @@ async def test_download_from_r2_calls_get_object_with_storage_path(storage_path)
         result = await download_from_r2(storage_path)
 
     fake_client.get_object.assert_called_once_with(
-        Bucket="intelliattend-assets", Key=storage_path
+        Bucket="test-bucket", Key=storage_path
     )
     assert result == (body, "image/jpeg")
 

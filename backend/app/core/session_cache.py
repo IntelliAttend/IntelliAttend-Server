@@ -31,22 +31,21 @@ _invalidator_task: asyncio.Task | None = None
 
 
 def _belongs_to_current_tenant(state: dict[str, str]) -> bool:
-    """Reject session state that belongs to another campus.
+    """Reject session state with no owner or from another tenant (fail closed).
 
-    A hash written before the tenant stamp existed carries no
-    ``institution_id``; those expire within the session TTL, so they are
-    allowed rather than silently breaking a live classroom.
+    A caller reading ``session:{id}`` must have a bound institution context;
+    platform/system workers must explicitly pass a tenant rather than falling
+    through to an unscoped read.
     """
     owner = state.get("institution_id")
     if not owner:
-        return True
+        return False
 
     from app.core.tenancy.context import get_tenant_context
 
     ctx = get_tenant_context()
-    if ctx is None or ctx.status == "platform":
-        # No tenant on the stack: a platform-level or device-level reader.
-        return True
+    if ctx is None or ctx.status == "platform" or not ctx.tenant_id:
+        return False
     return owner == ctx.tenant_id
 
 

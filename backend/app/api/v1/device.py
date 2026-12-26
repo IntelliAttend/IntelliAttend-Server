@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from firebase_admin import auth as firebase_auth
 
 from app.core.authorization import AuthContext, authorize
+from app.core.config import settings
 from app.repositories.user_repository import UserRepository
 from app.schemas.device_schema import (
     DeviceHeartbeatRequest,
@@ -34,18 +35,29 @@ async def _optional_board_auth(
         if not auth_header or not auth_header.startswith("Bearer "):
             return None
         id_token = auth_header[7:]
-        decoded = firebase_auth.verify_id_token(id_token)
+        decoded = firebase_auth.verify_id_token(
+            id_token, clock_skew_seconds=settings.FIREBASE_CLOCK_SKEW_SECONDS
+        )
         uid = decoded.get("uid")
         email = decoded.get("email")
         if not uid:
             return None
 
         repo = UserRepository()
-        user = await repo.get_user_by_firebase_uid(uid)
-        if not user and email:
-            user = await repo.get_user_by_email(email)
+        from app.services.auth_service import _resolve_login_user
+
+        user = await _resolve_login_user(
+            repo,
+            uid,
+            email,
+            institution_id=(request.headers.get("x-institution-id") or "").strip() or None,
+        )
         if not user:
             return None
+        if getattr(user, "institution_id", None):
+            from app.core.tenancy.lifecycle_gate import assert_tenant_live
+
+            await assert_tenant_live(user.institution_id)
 
         return AuthContext(
             uid=uid,

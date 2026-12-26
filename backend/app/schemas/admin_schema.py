@@ -45,6 +45,7 @@ class SubjectCreate(BaseModel):
     subject_id: str = Field(..., description="Unique subject code")
     name: str
     short_name: str | None = None
+    regulation_code: str | None = None
     department_id: str
     type: str = Field("theory", pattern="^(theory|lab|seminar)$")
 

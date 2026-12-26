@@ -54,7 +54,7 @@ async def context_db():
             )
         )
         session.add(
-            AcademicTerm(
+            AcademicTerm(status="active", 
                 id="term_2026_1",
                 institution_id="mrcet",
                 code="2026-27-I",

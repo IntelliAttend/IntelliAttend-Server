@@ -344,6 +344,15 @@ class BoardAdminService:
                     "storage_free_gb": bp.storage_free_gb,
                     "ram_free_gb": bp.ram_free_gb,
                     "network_latency_ms": bp.network_latency_ms,
+                    "security_risk_level": getattr(bp, "security_risk_level", None),
+                    "av_product": getattr(bp, "av_product", None),
+                    "av_enabled": getattr(bp, "av_enabled", None),
+                    "av_up_to_date": getattr(bp, "av_up_to_date", None),
+                    "secure_boot": getattr(bp, "secure_boot", None),
+                    "firewall_enabled": getattr(bp, "firewall_enabled", None),
+                    "security_checked_at": getattr(bp, "security_checked_at", None).isoformat()
+                    if getattr(bp, "security_checked_at", None)
+                    else None,
                 }
             )
         if detail:

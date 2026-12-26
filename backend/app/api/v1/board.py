@@ -1,3 +1,5 @@
+from urllib.parse import urlparse
+
 """
 SmartBoard API Routes — Firebase Auth
 The SmartBoard authenticates via Firebase Auth with email/password,
@@ -19,7 +21,8 @@ from starlette.responses import RedirectResponse
 
 from app.core import redis as _redis_module
 from app.core.authorization import AuthContext, authorize
-from app.core.constants import SessionStatus
+from app.core.config import settings
+from app.core.constants import SessionStatus, UserRole
 from app.core.json_serializer import safe_json_dumps
 from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.core.timekernel.clock import context_clock, server_time_payload
@@ -29,6 +32,40 @@ from app.services.runtime_state_store import runtime_state_store
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+
+
+# ── SMARTBOARD-002 ownership guards ───────────────────────────────────────
+def _require_board(ctx: AuthContext) -> None:
+    """Attendance marking/termination is a board-only capability.
+
+    A bare authorize() let any active faculty/student token forge attendance
+    or terminate sessions. The board identity always comes from ctx, never
+    from the request body.
+    """
+    if getattr(ctx, "role", "") != UserRole.BOARD:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error_code": "BOARD_ONLY",
+                "message": "Only a SmartBoard account may perform this action.",
+            },
+        )
+
+
+async def _assert_board_owns_session(session: Any, ctx: AuthContext) -> None:
+    """Refuse a session that is not bound to this board's id or room."""
+    from app.services.board.board_mark_service import BoardMarkService
+
+    try:
+        await BoardMarkService.assert_board_session_binding(session, ctx.user_id)
+    except ValueError as exc:
+        if str(exc) in ("BOARD_SESSION_MISMATCH", "BOARD_ROOM_MISMATCH"):
+            raise HTTPException(
+                status_code=403,
+                detail={"error_code": str(exc), "message": "Session does not belong to this board."},
+            ) from None
+        raise
+
 
 # Background task tracking for graceful shutdown
 _pending_tasks: set[asyncio.Task] = set()
@@ -40,6 +77,35 @@ def _background_task(coro):
     _pending_tasks.add(task)
     task.add_done_callback(_pending_tasks.discard)
     return task
+
+
+def _clock_drift_ms(server_received_at_ms: int, board_timestamp_ms: int | None) -> int | None:
+    """Server receipt minus the board's compensated clock; None if unsynced."""
+    if board_timestamp_ms is None:
+        return None
+    return server_received_at_ms - board_timestamp_ms
+
+
+def _reject_board_drift(drift_ms: int | None) -> None:
+    """Fail closed on a drifted board clock.
+
+    The board must be told *why* it was rejected and where to re-sync; an
+    opaque 400 leaves it replaying the same bad timestamps.
+    """
+    threshold = settings.BOARD_CLOCK_DRIFT_THRESHOLD_MS
+    if drift_ms is None or abs(drift_ms) <= threshold:
+        return
+    logger.warning("Clock drift rejected: drift=%dms threshold=%dms", drift_ms, threshold)
+    raise HTTPException(
+        status_code=400,
+        detail={
+            "error_code": "BOARD_CLOCK_DRIFT",
+            "message": "Board clock drift exceeds the allowed threshold. Re-sync via POST /board/time.",
+            "clock_drift_ms": drift_ms,
+            "threshold_ms": threshold,
+            "resync_endpoint": "/board/time",
+        },
+    )
 
 
 # =========================================================================
@@ -74,6 +140,7 @@ class TelemetryRequest(BaseModel):
     storage_free_gb: float | None = None
     ram_free_gb: float | None = None
     network_latency_ms: int | None = None
+    security_posture: dict[str, Any] | None = None
 
 
 class TerminateSessionRequest(BaseModel):
@@ -356,15 +423,15 @@ async def board_heartbeat(
 
     Clock drift monitoring:
       When board_timestamp_ms is provided (the board's compensated server time),
-      the server computes clock offset and logs warnings if drift exceeds 3s.
+      the server compares it with the authoritative receipt instant. Drift
+      beyond the configured threshold fails closed with ``BOARD_CLOCK_DRIFT``
+      and the board must re-sync through POST /board/time before retrying.
 
       Board firmware should:
         1. Call POST /board/time to compute clockOffset
         2. Include clockOffset compensated time as board_timestamp_ms in heartbeat
-        3. Monitor clock_drift_ms in the response; if > 3s, re-sync via /board/time
+        3. On error_code BOARD_CLOCK_DRIFT, call POST /board/time and retry
     """
-    DRIFT_WARN_THRESHOLD_MS = 3000
-
     board_id = ctx.user_id
     cache_key = f"board:heartbeat:{board_id}"
 
@@ -375,15 +442,9 @@ async def board_heartbeat(
         server_received_at_ms = (
             int(ingress_raw * 1000) if ingress_raw is not None else server_now_ms
         )
-        drift_ms = server_received_at_ms - body.board_timestamp_ms
-        if abs(drift_ms) > DRIFT_WARN_THRESHOLD_MS:
-            logger.warning(
-                "Clock drift board=%s drift=%dms threshold=%dms",
-                board_id,
-                drift_ms,
-                DRIFT_WARN_THRESHOLD_MS,
-            )
+        drift_ms = _clock_drift_ms(server_received_at_ms, body.board_timestamp_ms)
 
+        # Audit the reading even when we reject it, then fail closed.
         _background_task(
             _log_drift_to_db(
                 board_id=board_id,
@@ -394,9 +455,10 @@ async def board_heartbeat(
                 uptime_seconds=body.uptimeSeconds,
                 app_version=body.appVersion,
                 screen_state=body.screenState,
-                drift_detected=abs(drift_ms) > DRIFT_WARN_THRESHOLD_MS,
+                drift_detected=abs(drift_ms) > settings.BOARD_CLOCK_DRIFT_THRESHOLD_MS,
             )
         )
+        _reject_board_drift(drift_ms)
 
     _background_task(
         _log_heartbeat_to_db(
@@ -452,11 +514,8 @@ async def board_heartbeat(
         "session": session_context,
     }
     if drift_ms is not None:
+        # Any drift beyond the threshold was already rejected above.
         response["clock_drift_ms"] = drift_ms
-        if abs(drift_ms) > DRIFT_WARN_THRESHOLD_MS:
-            response["clock_drift_warning"] = (
-                "Board clock drift exceeds 3s. Call POST /board/time to re-sync."
-            )
 
     if config:
         response["config"] = config
@@ -500,6 +559,7 @@ async def board_telemetry(
             storage_free_gb=body.storage_free_gb,
             ram_free_gb=body.ram_free_gb,
             network_latency_ms=body.network_latency_ms,
+            security_posture=body.security_posture,
         )
     )
 
@@ -516,6 +576,7 @@ async def _log_telemetry_to_db(
     storage_free_gb: float | None = None,
     ram_free_gb: float | None = None,
     network_latency_ms: int | None = None,
+    security_posture: dict[str, Any] | None = None,
 ) -> None:
     """Fire-and-forget: persist telemetry data to BoardProfile."""
     from datetime import timezone
@@ -543,6 +604,12 @@ async def _log_telemetry_to_db(
                     bp.ram_free_gb = ram_free_gb
                 if network_latency_ms is not None:
                     bp.network_latency_ms = network_latency_ms
+                if security_posture is not None:
+                    from app.core.time import utc_now
+
+                    bp.security_posture = security_posture
+                    bp.security_risk_level = security_posture.get("risk_level")
+                    bp.security_checked_at = utc_now()
             await session.commit()
     except Exception as e:
         logger.warning("Telemetry DB: board=%s error=%s", board_id, str(e)[:150])
@@ -1074,6 +1141,7 @@ async def submit_attendance(
     """
     from app.services.board.board_mark_service import BoardMarkService
 
+    _require_board(ctx)
     board_id = ctx.user_id
 
     try:
@@ -1082,6 +1150,7 @@ async def submit_attendance(
             present_student_ids=request.present_emails,
             absent_student_ids=request.absent_emails,
             board_id=board_id,
+            enforce_binding=True,
         )
 
         logger.info(
@@ -1104,6 +1173,8 @@ async def submit_attendance(
         error_code = str(e)
         if error_code == "SESSION_NOT_FOUND":
             raise HTTPException(status_code=404, detail="Session not found")
+        elif error_code in ("BOARD_SESSION_MISMATCH", "BOARD_ROOM_MISMATCH"):
+            raise HTTPException(status_code=403, detail=error_code)
         elif error_code == "SESSION_INACTIVE":
             raise HTTPException(status_code=400, detail="Session is not active")
         else:
@@ -1141,22 +1212,26 @@ async def tap_attendance(
     from app.services.system.broadcast_helper import build_student_verified_payload
     from app.services.system.websocket_manager import manager
 
+    _require_board(ctx)
     board_id = ctx.user_id
 
     # Validate session exists and is ACTIVE/IGNITING, or CLOSED within grace period
     session = await SessionRepository().find_one(id=request.session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
+    await _assert_board_owns_session(session, ctx)
 
     is_active = session.status in ("active", "ACTIVE", "igniting", "IGNITING")
     is_recently_closed = False
     if not is_active and session.status in ("closed", "CLOSED") and session.ended_at:
         from datetime import timedelta as _td
 
+        from app.core.timekernel.policy import session_time_policy
+
         ended = session.ended_at
         if ended.tzinfo is None:
             ended = ended.replace(tzinfo=UTC)
-        grace_window = ended + _td(minutes=120)
+        grace_window = ended + _td(minutes=session_time_policy().closed_session_grace_minutes)
         if datetime.now(UTC) <= grace_window:
             is_recently_closed = True
 
@@ -1238,22 +1313,28 @@ async def offline_sync_attendance(
     from app.repositories.attendance_repository import AttendanceRepository
     from app.repositories.session_repository import SessionRepository
 
-    board_id = request.board_id or ctx.user_id
+    _require_board(ctx)
+    # SMARTBOARD-002/003: identity comes from the authenticated context only.
+    # A client-supplied board_id was a spoof vector.
+    board_id = ctx.user_id
 
     # 1. Validate session exists and is ACTIVE/IGNITING, or CLOSED within grace period
     session = await SessionRepository().find_one(id=request.session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
+    await _assert_board_owns_session(session, ctx)
 
     is_active = session.status in ("active", "ACTIVE", "igniting", "IGNITING")
     is_recently_closed = False
     if not is_active and session.status in ("closed", "CLOSED") and session.ended_at:
         from datetime import timedelta as _td
 
+        from app.core.timekernel.policy import session_time_policy
+
         ended = session.ended_at
         if ended.tzinfo is None:
             ended = ended.replace(tzinfo=UTC)
-        grace_window = ended + _td(minutes=120)
+        grace_window = ended + _td(minutes=session_time_policy().closed_session_grace_minutes)
         if datetime.now(UTC) <= grace_window:
             is_recently_closed = True
             logger.info(
@@ -1379,7 +1460,14 @@ async def terminate_session(
     Always uses force=True — the board is the authority on slot schedules.
     Idempotent: if session is already CLOSED, returns current state.
     """
+    from app.repositories.session_repository import SessionRepository
     from app.services.session_engine import session_engine
+
+    _require_board(ctx)
+    session = await SessionRepository().find_one(id=request.session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    await _assert_board_owns_session(session, ctx)
 
     try:
         result = await session_engine.end_session(request.session_id, force=True)
@@ -1450,6 +1538,7 @@ async def get_session_present_students(
 
 class WSTicketRequest(BaseModel):
     session_id: str | None = None
+    purpose: str = "web"
 
 
 class WSTicketResponse(BaseModel):
@@ -1808,3 +1897,25 @@ async def download_latest_installer():
         logger.exception("GitHub fallback redirect failed")
 
     raise HTTPException(status_code=404, detail="No installer found")
+
+
+def _ws_base_url(request: Request) -> str:
+    """Derive the WS origin from the caller, never from a hardcoded host."""
+    origin = request.headers.get("origin")
+    if origin:
+        parsed = urlparse(origin)
+        if parsed.scheme in ("http", "https") and parsed.netloc:
+            return f"{'wss' if parsed.scheme == 'https' else 'ws'}://{parsed.netloc}"
+    forwarded = request.headers.get("x-forwarded-host")
+    if forwarded:
+        proto = request.headers.get("x-forwarded-proto", request.url.scheme)
+        return f"{'wss' if proto == 'https' else 'ws'}://{forwarded.split(',')[0].strip()}"
+    proto = request.url.scheme
+    return f"{'wss' if proto == 'https' else 'ws'}://{request.headers.get('host', 'localhost:8000')}"
+
+
+STATIC_DIR = os.environ.get("SMARTBOARD_STATIC_DIR", "/app/static/smartboard")
+GITHUB_REPO = "IntelliAttend/IntelliAttend-SmartBoard"
+GITHUB_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
+
+

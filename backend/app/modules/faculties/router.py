@@ -85,7 +85,7 @@ async def create_faculty(
 async def update_faculty(
     faculty_id: str,
     body: schemas.UpdateFacultyRequest,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FACULTY_UPDATE])),
 ):
     try:
         await FacultyService.update_faculty(faculty_id, body.model_dump(exclude_none=True))
@@ -95,13 +95,23 @@ async def update_faculty(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Faculty not found")
         if str(e) == "EMAIL_EXISTS":
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email already in use")
+        if str(e) == "VERSION_CONFLICT":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Faculty record was changed by someone else. Reload and retry.",
+            )
+        if str(e) == "EMAIL_CHANGE_NOT_SUPPORTED":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Email changes require the dedicated identity-change flow.",
+            )
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
 
 @router.delete("/{faculty_id}")
 async def delete_faculty(
     faculty_id: str,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FACULTY_UPDATE])),
 ):
     try:
         await FacultyService.delete_faculty(faculty_id)

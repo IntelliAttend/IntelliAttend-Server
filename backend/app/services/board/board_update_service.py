@@ -1,6 +1,14 @@
+import re
+import struct
+
+_VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
+MAX_FIRMWARE_BYTES = 20 * 1024 * 1024
+
+import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 from datetime import UTC, datetime
 from pathlib import Path
@@ -8,7 +16,6 @@ from typing import Any
 
 from sqlalchemy import select
 
-from app.core import redis as redis_core
 from app.core.database import get_session_factory
 from app.core.tenancy.repository import scope_select
 from app.models.board_config import BoardConfig
@@ -84,23 +91,24 @@ class BoardUpdateService:
         return version
 
     @staticmethod
-    async def upload_update(
-        version: str,
-        installer_content: bytes,
-        sha256: str,
-        release_notes: str = "",
-        commit_hash: str = "",
-        force: bool = True,
-        rollout_percentage: int = 100,
-        flutter_version: str = "",
-    ) -> dict:
-        """Upload a new update version. Stores installer on disk and manifest in DB.
-        `version` is the 4-part dots format (5.5.0.12) used for filenames.
-        `flutter_version` is the 3+1-part format (5.5.0+12) used for SmartBoard manifest.
-        """
-        UPDATE_DIR.mkdir(exist_ok=True)
+    def store_installer(version: str, installer_content: bytes) -> str:
+        """Write the installer to disk (updates dir + static mirror).
 
-        installer_filename = f"IntelliAttendSmartBoard-{version}-Setup.exe"
+        Storing is separate from applying: staged releases store their file
+        here without touching the live manifest, so nothing reaches boards
+        until an operator activates the release.
+        """
+        # The version comes from the uploader, so it must be a plain version
+        # token — never a path (CodeQL py/path-injection). The on-disk
+        # filename is derived from the content hash, not from user input at
+        # all; discovery (glob by prefix/suffix + newest mtime) is unaffected.
+        if not re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z.\-+]{0,31}", version or ""):
+            raise ValueError(f"Invalid firmware version: {version!r}")
+
+        UPDATE_DIR.mkdir(parents=True, exist_ok=True)
+
+        digest = hashlib.sha256(installer_content).hexdigest()[:16]
+        installer_filename = f"IntelliAttendSmartBoard-{digest}-Setup.exe"
         installer_path = UPDATE_DIR / installer_filename
         with open(installer_path, "wb") as f:
             f.write(installer_content)
@@ -114,6 +122,48 @@ class BoardUpdateService:
             logger.info("Copied installer to %s", static_path)
         except Exception as e:
             logger.warning("Failed to copy installer to static dir: %s", e)
+        return installer_filename
+
+    @staticmethod
+    async def apply_manifest(manifest: dict, audit_event_ids: list[str] | None = None) -> None:
+        """Make a manifest the live global update manifest.
+
+        Writes the DB force_update row (the canonical source boards read),
+        busts board-config caches, and mirrors to latest.json.
+        """
+        from app.services.board.board_config_service import BoardConfigService
+
+        await BoardConfigService.set_force_update(
+            institution_id=None,
+            board_id=None,
+            update=manifest,
+            audit_event_ids=audit_event_ids,
+        )
+
+        from app.services.board.board_config_service import flush_board_config_cache
+
+        await flush_board_config_cache()
+
+        with open(LATEST_JSON, "w") as f:
+            json.dump(manifest, f, indent=2)
+
+    @staticmethod
+    async def upload_update(
+        version: str,
+        installer_content: bytes,
+        sha256: str,
+        release_notes: str = "",
+        commit_hash: str = "",
+        force: bool = True,
+        rollout_percentage: int = 100,
+        flutter_version: str = "",
+        filename: str | None = None,
+    ) -> dict:
+        """Upload a new update version. Stores installer on disk and manifest in DB.
+        `version` is the 4-part dots format (5.5.0.12) used for filenames.
+        `flutter_version` is the 3+1-part format (5.5.0+12) used for SmartBoard manifest.
+        """
+        BoardUpdateService.store_installer(version, installer_content)
 
         now = datetime.now(UTC)
         # Default to local, never silently to production.
@@ -133,35 +183,29 @@ class BoardUpdateService:
             "published_at": now.isoformat(),
         }
 
-        from app.services.board.board_config_service import BoardConfigService
-
-        await BoardConfigService.set_force_update(
-            institution_id=None,
-            board_id=None,
-            update=manifest,
-        )
-
-        if redis_core.redis_client:
-            try:
-                keys = await redis_core.redis_client.keys("board:config:*")
-                if keys:
-                    await redis_core.redis_client.delete(*keys)
-                    logger.info("Busted %d board config cache entries", len(keys))
-            except Exception as e:
-                logger.warning("Failed to bust Redis cache: %s", e)
-
-        with open(LATEST_JSON, "w") as f:
-            json.dump(manifest, f, indent=2)
+        await BoardUpdateService.apply_manifest(manifest)
 
         logger.info("Update uploaded: v%s (sha256=%s)", version, sha256[:16])
         return manifest
 
     @staticmethod
     async def get_update_file(filename: str) -> Path | None:
-        """Get path to an uploaded installer file."""
-        file_path = UPDATE_DIR / filename
-        if file_path.exists():
-            return file_path
+        """Get path to an uploaded installer file by directory-scan match.
+
+        The returned path always comes from listing UPDATE_DIR itself, never
+        from joining user input onto a base path.
+        """
+        if Path(filename).name != filename or not UPDATE_DIR.exists():
+            return None
+        base = UPDATE_DIR.resolve()
+        for entry in UPDATE_DIR.iterdir():
+            if entry.name != filename or not entry.is_file():
+                continue
+            # SECURITY-006: defence in depth — even if the directory listing
+            # is ever replaced by a join, the result must stay under UPDATE_DIR.
+            if not entry.resolve().is_relative_to(base):
+                return None
+            return entry
         return None
 
     @staticmethod
@@ -181,3 +225,27 @@ class BoardUpdateService:
                     }
                 )
         return versions
+
+
+def validate_version_token(version: str) -> str:
+    """Return the version if it is a safe token, else raise ValueError."""
+    if not version or len(version) > 32 or not _VERSION_RE.match(version) or ".." in version:
+        raise ValueError("INVALID_VERSION")
+    return version
+
+
+def validate_firmware_content(content: bytes, filename: str | None = None) -> None:
+    """Content-level firmware validation (PE/MZ signature, size)."""
+    if filename is not None and not filename.lower().endswith(".exe"):
+        raise ValueError("INVALID_FIRMWARE_TYPE")
+    if not content:
+        raise ValueError("FIRMWARE_EMPTY")
+    if len(content) > MAX_FIRMWARE_BYTES:
+        raise ValueError("FIRMWARE_TOO_LARGE")
+    if len(content) < 64 or content[:2] != b"MZ":
+        raise ValueError("INVALID_FIRMWARE_TYPE")
+    (e_lfanew,) = struct.unpack_from("<I", content, 0x3C)
+    if e_lfanew <= 0 or e_lfanew + 4 > len(content):
+        raise ValueError("INVALID_FIRMWARE_TYPE")
+    if content[e_lfanew : e_lfanew + 4] != b"PE\x00\x00":
+        raise ValueError("INVALID_FIRMWARE_TYPE")

@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.timekernel.scopes import ScopeRef, scope_chain
@@ -67,8 +68,26 @@ class TimePatternResolver:
                     matched_scope=scope,
                 )
 
+        # No explicit time_pattern row: fall back to the tenant-owned
+        # working_days setting, resolved along the same scope chain, so a
+        # campus/program override saved in settings actually drives the calendar.
+        from app.core.settings import resolve_setting
+        from app.core.tenancy.errors import TenantContextMissingError
+
+        chain = [(s.scope_type, s.scope_id) for s in scope_chain(scopes)]
+        try:
+            saved = await resolve_setting(
+                self.session, "working_days", institution_id=tenant_id, scope_chain=chain
+            )
+        except (TenantContextMissingError, SQLAlchemyError):
+            # Internal callers (cache hydration, exports, SQLite mirrors) may
+            # have neither a request context nor the settings table; keep the
+            # historical default there rather than failing the calendar.
+            saved = None
+        day_no = {"mon": 1, "tue": 2, "wed": 3, "thu": 4, "fri": 5, "sat": 6, "sun": 7}
+        days = tuple(sorted({day_no[str(d).lower()] for d in (saved or []) if str(d).lower() in day_no}))
         return PatternInfo(
-            working_days=tuple(DEFAULT_WORKING_DAYS),
+            working_days=days or tuple(DEFAULT_WORKING_DAYS),
             grid_id=None,
             source="convention",
             matched_scope=None,

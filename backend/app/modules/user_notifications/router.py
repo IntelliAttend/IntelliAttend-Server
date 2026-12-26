@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
+from app.core.rbac.permissions import Permission
 from app.core.tenancy.scoped import request_scope, scoped_user_ids
 from app.modules.user_notifications.schemas import (
     SendUserNotificationRequest,
@@ -43,7 +44,7 @@ async def list_notifications(
 async def send_user_notification(
     user_id: str,
     body: SendUserNotificationRequest,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.NOTIFICATION_SEND])),
 ):
     success, result = await UserNotificationService.send_to_user(
         admin_uid=ctx.uid,

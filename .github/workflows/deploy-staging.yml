@@ -13,6 +13,7 @@ on:
     paths:
       - "backend/**"
       - "docker-compose.staging.yml"
+      - "scripts/staging_render_env.py"
       - "scripts/staging_smoke.py"
       - ".github/workflows/deploy-staging.yml"
   workflow_dispatch:
@@ -31,28 +32,92 @@ env:
 jobs:
   deploy-staging:
     name: Isolated staging deploy + smoke
-    runs-on: [self-hosted, Linux, staging-runner]
+    runs-on: ubuntu-latest
     environment: test
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup SSH key
+      - name: Validate staging R2 secrets
+        env:
+          STAGING_R2_ACCOUNT_ID: ${{ secrets.STAGING_R2_ACCOUNT_ID }}
+          STAGING_R2_ACCESS_KEY_ID: ${{ secrets.STAGING_R2_ACCESS_KEY_ID }}
+          STAGING_R2_SECRET_ACCESS_KEY: ${{ secrets.STAGING_R2_SECRET_ACCESS_KEY }}
+          STAGING_R2_BUCKET_NAME: ${{ secrets.STAGING_R2_BUCKET_NAME }}
+        run: python3 scripts/staging_render_env.py --check
+
+      # GitHub-hosted runners do not ship with doctl. Install the pinned CLI
+      # used by the temporary firewall allow/revoke steps below.
+      - name: Install doctl
         run: |
+          set -euo pipefail
+          curl -fsSL -m 120 \
+            https://github.com/digitalocean/doctl/releases/download/v2.7.0/doctl-2.7.0-linux-amd64.tar.gz \
+            | tar -xz
+          sudo install -m 0755 doctl /usr/local/bin/doctl
+          doctl version
+
+      - name: Temporarily allow this runner's IP for staging SSH
+        id: ssh_allow
+        env:
+          DO_ACCESS_TOKEN: ${{ secrets.DO_ACCESS_TOKEN }}
+        run: |
+          set -euo pipefail
+          FIREWALL_ID=6865c1b7-2ad4-43ac-9db8-8a640f10a72d
+          RUNNER_IP=$(curl -sS -m 10 https://api.ipify.org)
+          echo "runner_ip=$RUNNER_IP"
+          doctl auth init -t "$DO_ACCESS_TOKEN"
+          doctl compute firewall add-rules "$FIREWALL_ID" \
+            --inbound-rules "protocol:tcp,ports:22,address:${RUNNER_IP}/32,action:allow"
+          echo "ip=${RUNNER_IP}" >> "$GITHUB_OUTPUT"
+
+      - name: Setup SSH key
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+        run: |
+          set -u
           mkdir -p ~/.ssh
           echo "${{ secrets.STAGING_SSH_KEY }}" > ~/.ssh/staging_key
           chmod 600 ~/.ssh/staging_key
-          ssh-keyscan -H "${{ secrets.STAGING_HOST }}" >> ~/.ssh/known_hosts 2>/dev/null
+          # DO firewall rules take a few seconds to propagate. Retry the
+          # handshake instead of failing the deploy on the first attempt.
+          ok=0
+          for i in $(seq 1 20); do
+            # -H hashes the hostname, so check for a non-empty file instead of
+            # grepping for the plaintext host.
+            if ssh-keyscan -T 8 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null \
+              && [ -s ~/.ssh/known_hosts ]; then
+              echo "Host key captured on attempt $i"
+              ok=1
+              break
+            fi
+            sleep 3
+          done
+          [ "$ok" -eq 1 ] || { echo "::error::Cannot reach staging SSH after firewall allow" >&2; exit 1; }
 
       - name: Install staging env + Firebase key on host
         env:
           ENV_FILE: ${{ secrets.ENV_FILE_STAGING }}
           FB_KEY: ${{ secrets.FIREBASE_CREDENTIALS_STAGING }}
+          STAGING_R2_ACCOUNT_ID: ${{ secrets.STAGING_R2_ACCOUNT_ID }}
+          STAGING_R2_ACCESS_KEY_ID: ${{ secrets.STAGING_R2_ACCESS_KEY_ID }}
+          STAGING_R2_SECRET_ACCESS_KEY: ${{ secrets.STAGING_R2_SECRET_ACCESS_KEY }}
+          STAGING_R2_BUCKET_NAME: ${{ secrets.STAGING_R2_BUCKET_NAME }}
         run: |
           ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" \
             'mkdir -p /opt/intelliattend-staging/backend'
-          printf '%s' "$ENV_FILE" | ssh $SSH_OPTS \
+          # Render the secret env on the runner before installing it:
+          #  - guarantee the deployed admin origin is CORS-allowed and
+          #    PUBLIC_APP_URL points at the staging UI;
+          #  - inject the staging-only R2 credentials from dedicated secrets
+          #    and force STORAGE_ADAPTER=r2. Staging never falls back to local
+          #    disk; missing secrets fail this step before anything reaches the
+          #    host.
+          PATCHED_FILE=$(mktemp)
+          python3 scripts/staging_render_env.py --output "$PATCHED_FILE"
+          printf '%s' "$(cat "$PATCHED_FILE")" | ssh $SSH_OPTS \
             "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" \
             'cat > /opt/intelliattend-staging/backend/.env.staging'
+          rm -f "$PATCHED_FILE"
           printf '%s' "$FB_KEY" | ssh $SSH_OPTS \
             "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" \
             'cat > /opt/intelliattend-staging/backend/serviceAccountKey.json'
@@ -69,6 +134,7 @@ jobs:
             --exclude 'serviceAccountKey.json' --exclude '.venv' \
             --exclude 'node_modules' --exclude 'logs' --exclude 'backups' \
             --exclude '__pycache__' --exclude '*.pyc' \
+            --exclude 'backend/updates' --exclude 'backend/static' \
             ./ "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}:${{ env.APP_DIR }}/"
 
       - name: Build, migrate and start staging stack
@@ -76,31 +142,80 @@ jobs:
           ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" bash -s << 'BUILD'
             set -e
             cd /opt/intelliattend-staging
+            # The API runs as uid 1000 (appuser) inside the container; the
+            # bind-mounted updates/static dirs are host-owned, so without
+            # this firmware uploads fail with Permission denied (503).
+            mkdir -p backend/updates backend/static/smartboard
+            chown -R 1000:1000 backend/updates backend/static || true
+            chmod -R u+rwX backend/updates backend/static || true
             export COMPOSE_PROJECT_NAME=intelliattend-staging
             export STAGING_API_PORT=8001
             export STAGING_DB_PORT=5433
-            docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging up -d --build
+            export GIT_SHA=${{ github.sha }}
+            export BUILD_TIME=$(date -u +%FT%TZ)
+            # Build the new image but do NOT start it yet: Alembic must run
+            # before the new backend serves traffic, otherwise code expecting
+            # the new schema can hit the old one during the migration window.
+            docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging build api-staging
             # 0001 is a no-op baseline: a blank database cannot reach head with
             # `alembic upgrade head` alone. Load the structure snapshot first
             # (idempotent via --if-empty), then let Alembic own the schema.
-            docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging run --rm api-staging python scripts/bootstrap_empty_db.py --if-empty
-            docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging run --rm api-staging alembic upgrade head
+            # -T is mandatory: `docker compose run` otherwise forwards stdin and
+            # eats the rest of this heredoc, so the upgrade/ps lines never ran.
+            docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging run -T --rm api-staging python scripts/bootstrap_empty_db.py --if-empty </dev/null
+            # Ground truth before upgrading: a version row can get lost while
+            # the schema it describes stays applied (that is how staging's
+            # school-dev lineage row vanished). Then `alembic upgrade head`
+            # would replay that lineage over its own tables and fail with
+            # DuplicateTable. Restore any lineage row the schema proves is
+            # applied, then let Alembic own the schema.
+            docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging run -T --rm api-staging python scripts/reconcile_migration_state.py </dev/null
+            docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging run -T --rm api-staging alembic upgrade head </dev/null
+            # Gate on ground truth: refuse a deploy that leaves staging behind head.
+            # Use the freshly built image (not the still-running old container)
+            # so the new revision is visible to `alembic current`.
+            CURRENT=$(docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging run -T --rm api-staging alembic current </dev/null 2>&1 | tail -1 | awk '{print $1}')
+            HEAD=$(docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging run -T --rm api-staging alembic heads </dev/null 2>&1 | tail -1 | awk '{print $1}')
+            echo "staging alembic current=$CURRENT head=$HEAD"
+            [ -n "$CURRENT" ] && [ "$CURRENT" = "$HEAD" ] || { echo "Staging DB is not at Alembic head" >&2; exit 1; }
+            # Only now start the stack with the already-migrated schema.
+            docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging up -d --no-build
             docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging ps
           BUILD
 
       - name: Health check staging (:8001 on staging droplet)
         run: |
           ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" bash -s << 'HEALTH'
-            for i in $(seq 1 30); do
-              if curl -sf -m 8 --connect-timeout 4 http://127.0.0.1:8001/api/v1/health >/dev/null 2>&1; then
-                echo "Staging healthy at :8001 (attempt $i)"
-                exit 0
+            for i in $(seq 1 80); do
+              if curl -sf -m 8 --connect-timeout 4 http://127.0.0.1:8001/api/v1/health >/dev/null 2>&1 \
+                 && curl -sf -m 8 --connect-timeout 4 http://127.0.0.1:8001/health/ready >/dev/null 2>&1; then
+                sleep 5
+                if curl -sf -m 8 --connect-timeout 4 http://127.0.0.1:8001/api/v1/health >/dev/null 2>&1 \
+                   && curl -sf -m 8 --connect-timeout 4 http://127.0.0.1:8001/health/ready >/dev/null 2>&1; then
+                  echo "Staging healthy at :8001 (attempt $i, 2 consecutive health + readiness checks)"
+                  exit 0
+                fi
               fi
               sleep 3
             done
             echo "::error::Staging health check failed on the staging droplet."
             exit 1
           HEALTH
+
+      - name: Verify Cloudflare R2 round-trip on staging
+        run: |
+          ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" bash -s << 'R2VERIFY'
+            set -e
+            cd /opt/intelliattend-staging
+            export COMPOSE_PROJECT_NAME=intelliattend-staging
+            export STAGING_API_PORT=8001
+            export STAGING_DB_PORT=5433
+            # Use a one-off container (not exec in the live API container) so
+            # verification does not add memory pressure right before smoke.
+            # Fails if the adapter is local or if R2 credentials/bucket/CORS-
+            # presigned access are broken.
+            docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging run -T --rm api-staging python scripts/verify_r2_storage.py --expect-environment staging
+          R2VERIFY
 
       - name: Smoke suite (contract + auth guards + redis readiness)
         run: |
@@ -110,8 +225,43 @@ jobs:
           ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" bash -s << 'SMOKE'
             set -e
             python3 /tmp/staging_smoke.py http://127.0.0.1:8001
+            # CORS preflight from the deployed admin origin must succeed —
+            # browser writes die silently otherwise (audit P0).
+            curl -s -D - -o /dev/null -m 8 -X OPTIONS \
+              http://127.0.0.1:8001/api/v1/platform/setup/publish \
+              -H 'Origin: https://school-dev.intelliattend-admin.pages.dev' \
+              -H 'Access-Control-Request-Method: POST' \
+              -H 'Access-Control-Request-Headers: authorization,content-type' \
+              | grep -qi 'access-control-allow-origin: https://school-dev.intelliattend-admin.pages.dev' \
+              || { echo "::error::CORS preflight from admin origin failed on staging"; exit 1; }
+            echo "CORS preflight from admin origin: OK"
             rm -f /tmp/staging_smoke.py
           SMOKE
+
+      - name: Dump staging API diagnostics on failure
+        if: failure()
+        run: |
+          ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" bash -s << 'DIAG'
+            cd /opt/intelliattend-staging
+            export COMPOSE_PROJECT_NAME=intelliattend-staging
+            echo "--- api-staging logs (last 200 lines) ---"
+            docker compose -f docker-compose.staging.yml --env-file /opt/intelliattend-staging/backend/.env.staging logs --tail=200 api-staging || true
+            echo "--- api-staging container state (OOMKilled RestartCount ExitCode) ---"
+            docker inspect --format '{{.State.OOMKilled}} {{.RestartCount}} {{.State.ExitCode}}' intelliattend-api-staging || true
+          DIAG
+
+      - name: Revoke temporary runner IP from staging firewall
+        if: always()
+        env:
+          DO_ACCESS_TOKEN: ${{ secrets.DO_ACCESS_TOKEN }}
+          RUNNER_IP: ${{ steps.ssh_allow.outputs.ip }}
+        run: |
+          set -u
+          if [ -z "${RUNNER_IP:-}" ]; then echo "No runner IP recorded; nothing to revoke"; exit 0; fi
+          doctl auth init -t "$DO_ACCESS_TOKEN"
+          doctl compute firewall remove-rules 6865c1b7-2ad4-43ac-9db8-8a640f10a72d \
+            --inbound-rules "protocol:tcp,ports:22,address:${RUNNER_IP}/32,action:allow"
+          echo "Revoked staging SSH access for $RUNNER_IP"
 
       - name: Summary
         if: always()
@@ -125,3 +275,4 @@ jobs:
             echo ""
             echo "Promotion gate: this run must be green before PR school-dev -> school-main."
           } >> "$GITHUB_STEP_SUMMARY"
+

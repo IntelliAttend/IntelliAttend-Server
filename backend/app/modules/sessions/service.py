@@ -1,5 +1,6 @@
 import logging
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from datetime import time as dt_time
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
@@ -7,9 +8,9 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.core.authorization import AuthContext
 from app.core.config import settings
-from app.core.constants import UserRole
 from app.core.database import get_session_factory
 from app.core.tenancy.repository import guard_fetch_or_none, scope_select
+from app.core.time import current_timezone, local_to_utc
 from app.models.attendance_session import AttendanceRecord, AttendanceSession
 from app.models.department import Course, Room, Section
 from app.models.enrollment import TimetableSlot
@@ -20,12 +21,35 @@ from app.models.user import User
 logger = logging.getLogger(__name__)
 
 
-def _as_naive_utc(value: str) -> datetime:
-    """Parse an ISO timestamp (with or without offset) as naive UTC for comparison."""
-    dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-    if dt.tzinfo is not None:
-        dt = dt.astimezone(UTC).replace(tzinfo=None)
-    return dt
+def _as_utc(value: str | datetime) -> datetime:
+    """Parse an ISO timestamp as an aware UTC instant.
+
+    Naive input is interpreted as UTC, never as server-local time.
+    """
+    dt = value if isinstance(value, datetime) else datetime.fromisoformat(
+        str(value).replace("Z", "+00:00")
+    )
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
+
+
+def _date_bounds(
+    date_from: str | None,
+    date_to: str | None,
+    timezone_name: str | None = None,
+) -> tuple[datetime | None, datetime | None]:
+    """Tenant-local calendar day boundaries expressed as aware UTC instants."""
+    zone = timezone_name or current_timezone()
+    start = None
+    end = None
+    if date_from:
+        d0 = date.fromisoformat(date_from)
+        start = local_to_utc(datetime.combine(d0, dt_time.min), zone)
+    if date_to:
+        d1 = date.fromisoformat(date_to) + timedelta(days=1)
+        end = local_to_utc(datetime.combine(d1, dt_time.min), zone)
+    return start, end
 
 
 class SessionService:
@@ -92,22 +116,11 @@ class SessionService:
             if section_ids:
                 stmt = stmt.where(AttendanceSession.section_id.in_(section_ids))
             if date_from or date_to:
-                # The frontend sends IST calendar dates (YYYY-MM-DD). created_at
-                # is stored in UTC. Convert the IST day boundaries to UTC so the
-                # filter matches the session's IST date (the same convention the
-                # frontend uses when it derives a session's date for display).
-                from datetime import UTC, datetime, timedelta
-
-                IST_OFFSET = timedelta(hours=5, minutes=30)
-                if date_from:
-                    d0 = datetime.fromisoformat(date_from).replace(tzinfo=UTC) - IST_OFFSET
+                # Calendar dates are tenant-local; stored timestamps are UTC.
+                d0, d1 = _date_bounds(date_from, date_to)
+                if d0 is not None:
                     stmt = stmt.where(AttendanceSession.created_at >= d0)
-                if date_to:
-                    d1 = (
-                        datetime.fromisoformat(date_to).replace(tzinfo=UTC)
-                        + timedelta(days=1)
-                        - IST_OFFSET
-                    )
+                if d1 is not None:
                     stmt = stmt.where(AttendanceSession.created_at < d1)
 
             result = await session.execute(stmt)
@@ -147,7 +160,7 @@ class SessionService:
             s
             for s in sessions
             if (s["started_at"] or s["created_at"]) is not None
-            and _as_naive_utc(s["started_at"] or s["created_at"]) >= cutoff
+            and _as_utc(s["started_at"] or s["created_at"]) >= cutoff
         ]
 
     @staticmethod
@@ -160,12 +173,13 @@ class SessionService:
           - Other roles: denied
 
         The admin panel's SessionDetail is also used on the faculty dashboard
-        route, so faculty must be scoped to their own sessions here too.
+        route, so anyone without the attendance-override capability is scoped
+        to sessions they own. Role labels are tenant-defined and never used.
         """
-        from app.core.constants import UserRole
+        from app.core.rbac.permissions import Permission
 
         if ctx is not None:
-            if ctx.role == UserRole.FACULTY:
+            if Permission.ATTENDANCE_OVERRIDE.value not in ctx.permissions:
                 owns = None
                 factory = get_session_factory()
                 async with factory() as check_db:
@@ -177,13 +191,6 @@ class SessionService:
                         status_code=403,
                         detail="You can only view attendance for sessions you own",
                     )
-            elif ctx.role not in (
-                UserRole.ADMIN,
-                UserRole.SUPER_ADMIN,
-                UserRole.PRINCIPAL,
-                UserRole.HOD,
-            ):
-                raise HTTPException(status_code=403, detail="Not authorized to view session")
 
         factory = get_session_factory()
         async with factory() as db:
@@ -298,12 +305,15 @@ class SessionService:
     ) -> dict:
         """Edit attendance for a session (upsert present/absent per student).
 
-        Authorization:
-          - Admin / principal / HOD / super_admin: any session.
-          - Faculty: only sessions owned by that faculty (session.faculty_id == ctx.user_id).
+        Authorization (role names are institution-owned — no literal role checks):
+          - anyone holding ``attendance:override`` may edit any session;
+          - everyone else may only edit sessions they own
+            (``session.faculty_id == ctx.user_id``).
 
         An edit implies the attendance is final, so `submitted_at` is set if missing.
         """
+        from app.core.rbac.permissions import Permission
+
         allowed_statuses = {"present", "absent"}
 
         factory = get_session_factory()
@@ -312,20 +322,14 @@ class SessionService:
             if not session:
                 raise HTTPException(status_code=404, detail="Session not found")
 
-            # Authorization
-            if ctx.role == UserRole.FACULTY:
+            # Authorization: capability first, ownership otherwise. Role
+            # labels are tenant-defined, so they are never compared here.
+            if Permission.ATTENDANCE_OVERRIDE.value not in ctx.permissions:
                 if session.faculty_id != ctx.user_id:
                     raise HTTPException(
                         status_code=403,
                         detail="You can only modify attendance for sessions you own",
                     )
-            elif ctx.role not in (
-                UserRole.ADMIN,
-                UserRole.SUPER_ADMIN,
-                UserRole.PRINCIPAL,
-                UserRole.HOD,
-            ):
-                raise HTTPException(status_code=403, detail="Not authorized to modify attendance")
 
             now = datetime.now(UTC)
 

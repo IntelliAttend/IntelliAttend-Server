@@ -279,8 +279,11 @@ class TestExtractConnectedNumber:
 
 
 class TestPinServiceConstants:
-    def test_pin_ttl_and_length_unchanged(self):
-        from app.services.pin_service import PIN_LENGTH, PIN_TTL_HOURS
+    def test_pin_length_and_no_ttl(self):
+        from app.services.pin_service import PIN_LENGTH
 
         assert PIN_LENGTH == 6
-        assert PIN_TTL_HOURS == 72
+        # PINs no longer expire by TTL; they persist until faculty changes them.
+        import app.services.pin_service as pin_service
+
+        assert not hasattr(pin_service, "PIN_TTL_HOURS")

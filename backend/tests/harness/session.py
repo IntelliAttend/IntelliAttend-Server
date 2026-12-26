@@ -56,8 +56,10 @@ class AttendanceSessionFactory:
         session,
         *,
         day_of_week: int = 1,
-        start: time = time(9, 0),
-        end: time = time(9, 50),
+        # The tenant fixture already seeds 09:00; a second slot must occupy a
+        # different time now that the DB enforces section/day/start uniqueness.
+        start: time = time(10, 0),
+        end: time = time(10, 50),
         faculty_id: str | None = None,
     ) -> Any:
         """A timetable slot - the place the session happens."""

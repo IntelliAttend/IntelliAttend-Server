@@ -1,3 +1,5 @@
+import os
+import re
 from typing import List, Optional
 
 from pydantic import field_validator, model_validator
@@ -5,6 +7,22 @@ from pydantic_settings import BaseSettings
 
 #: Environment names that are treated as production.
 PRODUCTION_ENVIRONMENTS = frozenset({"production", "prod"})
+
+#: Environments where object storage must be real Cloudflare R2. Local disk
+#: storage is for development only; staging and production fail closed.
+R2_REQUIRED_ENVIRONMENTS = PRODUCTION_ENVIRONMENTS | {"staging"}
+
+#: Cloudflare R2 bucket naming rule: 3-63 lowercase letters/digits/hyphens,
+#: starting and ending with a letter or digit.
+R2_BUCKET_NAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$")
+
+#: Bucket naming convention: intelliattend-<environment>-<purpose>.
+#: Production keeps its legacy bucket until the explicit cutover; staging must
+#: never point at either name, and production must never point at a staging one.
+STAGING_R2_BUCKET_PREFIX = "intelliattend-staging-"
+PRODUCTION_R2_BUCKET_NAMES = frozenset(
+    {"intelliattend-assets", "intelliattend-production-assets"}
+)
 
 #: Secrets that are long enough to pass a length check and still be worthless.
 WEAK_SECRETS = frozenset(
@@ -65,10 +83,18 @@ class Settings(BaseSettings):
     # Firebase
     GOOGLE_APPLICATION_CREDENTIALS: str | None = "serviceAccountKey.json"
     FIREBASE_PROJECT_ID: str = ""
+    # Local/emulator only. Never set in production: the Auth emulator accepts
+    # unsigned tokens, so this must fail closed before any verification path.
+    FIREBASE_AUTH_EMULATOR_HOST: str = ""
     # Firebase Web API key for Identity Toolkit REST calls (credential self-tests).
     # Not a secret — shipped in every SmartBoard client. Also aliased as
     # FIREBASE_API_KEY in the running container for backward compatibility.
     FIREBASE_WEB_API_KEY: str = ""
+    # Clock-skew tolerance (seconds) when verifying Firebase ID tokens. Local
+    # dev machines can drift a few seconds from Google's clocks, which makes
+    # otherwise valid tokens fail with "Token used too early". Production keeps
+    # the strict default of 0; dev stacks can raise it via env.
+    FIREBASE_CLOCK_SKEW_SECONDS: int = 0
 
     # Logging & Observability
     LOG_LEVEL: str = "INFO"
@@ -81,15 +107,30 @@ class Settings(BaseSettings):
     # Hostname resolution itself is generic (host.py), so changing the base
     # domain never breaks existing registered domains.
     TENANT_BASE_DOMAIN: str = "intelliattend.app"
+    DEFAULT_INSTITUTION_TIMEZONE: str = "Asia/Kolkata"
 
     # Production must set this to true. Super-admin access is god-mode; a
     # second factor is required before the platform console is available.
-    PLATFORM_REQUIRE_MFA: bool = False
+    PLATFORM_REQUIRE_MFA: bool = True
 
     # Hostnames accepted for slug-based tenant resolution. Empty means the
     # configured TENANT_BASE_DOMAIN only. Registered institution_domains rows
     # are always accepted regardless of this list.
     ALLOWED_TENANT_HOST_SUFFIXES: list[str] = []
+
+    # Optional regex for dynamic origin allow-listing (e.g. tenant subdomains).
+    # Static CORS_ORIGINS remains authoritative; this never permits "*".
+    CORS_ORIGIN_REGEX: str | None = None
+
+    # Shared API gateway hosts (cloudflared ingress, no Workers): on these
+    # hosts, X-Forwarded-Host or a DB-validated Origin identifies the tenant.
+    SHARED_API_GATEWAY_HOSTS: list[str] = [
+        "api.intelliattend.app",
+        "api-stage.intelliattend.app",
+        "api-staging.intelliattend.app",
+        "localhost",
+        "127.0.0.1",
+    ]
 
     # OTP & Registration
     OTP_LENGTH: int = 6
@@ -97,7 +138,6 @@ class Settings(BaseSettings):
 
     # Faculty PIN
     FACULTY_PIN_LENGTH: int = 6
-    FACULTY_PIN_TTL_HOURS: int = 72
 
     # Attendance & QR (Handshake Engine)
     QR_SECRET_KEY: str = ""
@@ -106,6 +146,15 @@ class Settings(BaseSettings):
     QR_MAX_NETWORK_DELAY_SECONDS: int = 15
     QR_MAX_OFFLINE_DELAY_SECONDS: int = 3600
     PENDING_SCAN_TTL_HOURS: int = 24
+
+    # Client-supplied epochs: a device clock is metadata, never the authority.
+    # Reject epochs beyond either bound relative to server receipt.
+    TRANSPORT_EPOCH_FUTURE_SKEW_SECONDS: int = 300
+    TRANSPORT_EPOCH_MAX_AGE_SECONDS: int = 86400
+
+    # SmartBoard clock drift beyond this fails closed and demands a re-sync
+    # through POST /board/time.
+    BOARD_CLOCK_DRIFT_THRESHOLD_MS: int = 3000
 
     # Trust Engine
     TRUST_SCORE_ACCEPT: float = 70.0
@@ -135,12 +184,23 @@ class Settings(BaseSettings):
     # Must be a valid IANA timezone name (e.g. "Asia/Kolkata", "America/New_York").
     TIMEZONE: str = "Asia/Kolkata"
 
+    # TimeKernel session-time policy (minutes). One configurable policy replaces
+    # the old scattered 30 / 120 / 360 magic numbers. See core/timekernel/policy.py.
+    SESSION_START_GRACE_MINUTES: int = 30
+    SESSION_END_GRACE_MINUTES: int = 30
+    SESSION_CLOSED_GRACE_MINUTES: int = 120
+    SESSION_OFFLINE_SYNC_GRACE_MINUTES: int = 360
+
     # Administrative
     ADMIN_NOTIFICATION_EMAIL: str = ""
 
     # Email
     EMAIL_ENABLED: bool = False
     OTP_DEBUG_EMAIL: str = ""
+
+    # Employee enrollment: joining date is server-generated (enrollment date),
+    # never entered by an administrator.
+    EMPLOYEE_DJ_AUTO: bool = True
 
     # Version Check
     MINIMUM_REQUIRED_VERSION: str = "1.0.0"
@@ -153,17 +213,37 @@ class Settings(BaseSettings):
     SMTP_PASSWORD: str | None = None
     SMTP_PORT: int = 587
 
-    # R2 Cloud Object Storage
+    # Object storage — provider selected by STORAGE_ADAPTER, never by code
+    STORAGE_ADAPTER: str = "r2"  # r2 | local
+    STORAGE_LOCAL_PATH: str = ""
+    ARTIFACT_TENANT_MAX_BYTES: int = 50 * 1024 * 1024 * 1024  # 50 GB per tenant
+    ARTIFACT_USER_MAX_BYTES: int = 5 * 1024 * 1024 * 1024  # 5 GB per user
+
+    # R2 Cloud Object Storage. Bucket is explicit per environment — no shared
+    # default that could point staging at the production bucket.
     R2_ACCOUNT_ID: str = ""
     R2_ACCESS_KEY_ID: str = ""
     R2_SECRET_ACCESS_KEY: str = ""
-    R2_BUCKET_NAME: str = "intelliattend-assets"
+    R2_BUCKET_NAME: str = ""
 
     # ClamAV
     CLAMAV_ENABLED: bool = False
     CLAMAV_HOST: str = "127.0.0.1"
     CLAMAV_PORT: int = 3310
     CLAMAV_TIMEOUT_SECONDS: int = 30
+
+    # Official question-paper PDF generation (headless Chromium via Playwright)
+    PDF_ENABLED: bool = True
+    # Playwright channel: "chrome" uses an installed Google Chrome; empty uses
+    # Playwright's bundled Chromium (installed with `playwright install chromium`).
+    PDF_BROWSER_CHANNEL: str = "chrome"
+    PDF_BROWSER_EXECUTABLE: str = ""
+    PDF_RENDER_TIMEOUT_SECONDS: int = 90
+    PDF_MAX_PAGES: int = 200
+    # Optional override for the vendored KaTeX/branding asset directory.
+    PDF_ASSETS_DIR: str = ""
+    # Off by default: never fetch arbitrary remote URLs while rendering.
+    PDF_ALLOW_REMOTE_IMAGES: bool = False
 
     # WhatsApp (OpenWA Gateway)
     OPENWA_ENABLED: bool = False
@@ -178,8 +258,17 @@ class Settings(BaseSettings):
     # Faculty SmartBoard PIN delivery over WhatsApp (individual chats).
     # Effective only when OPENWA_ENABLED=True.
     PIN_WHATSAPP_ENABLED: bool = True
+    # Guardian phone OTP over the same WhatsApp gateway (individual chats).
+    GUARDIAN_OTP_WHATSAPP_ENABLED: bool = True
+    # Local/dev only: return the OTP code in the API response so the flow can
+    # be proven on localhost/staging without a real WhatsApp number. Never
+    # enable in production (the code would leak to anyone who can call send).
+    OTP_DEV_ECHO: bool = False
     # Prepended to 10-digit stored phone numbers when building WhatsApp JIDs.
     WHATSAPP_DEFAULT_COUNTRY_CODE: str = "91"
+
+    # Public frontend base URL used when building links sent to guardians (WhatsApp onboarding).
+    PUBLIC_APP_URL: str = "http://localhost:5173"
 
     # WebSocket
     WS_BASE_URL: str = "ws://localhost:8000"
@@ -188,6 +277,12 @@ class Settings(BaseSettings):
     # Public base URL used to build board-facing absolute URLs (e.g. promo posters).
     # Falls back to the request's own base URL when empty.
     PUBLIC_BASE_URL: str = ""
+
+    # Absolute URL of the public ID-card verification page embedded in card QR
+    # codes (e.g. https://panel.example.com/verify). When empty, the platform QR
+    # configuration's `verification_url` is used, and local development falls
+    # back to the Vite dev server.
+    ID_CARD_VERIFY_URL: str = ""
 
     # Board
     BOARD_TOKEN_EXPIRY_HOURS: int = 4
@@ -208,6 +303,7 @@ class Settings(BaseSettings):
 
     # Error Tracking (GlitchTip / Sentry-compatible)
     GLITCHTIP_DSN: str | None = None
+    SENTRY_DSN: str | None = None
 
     # Distributed Tracing (OTLP-compatible backend e.g. Jaeger, SigNoz)
     OTLP_ENDPOINT: str | None = None
@@ -285,6 +381,82 @@ class Settings(BaseSettings):
         return v
 
     @model_validator(mode="after")
+    def validate_r2_configuration(self) -> "Settings":
+        """Object storage is explicit: no implicit bucket, no silent fallback.
+
+        - Credentials are all-or-nothing: a half-configured R2 looks healthy
+          and fails on every upload.
+        - Staging and production must use R2; local disk is development-only.
+        - The R2 adapter always requires credentials and an explicit bucket.
+        """
+        adapter = self.STORAGE_ADAPTER.strip().lower()
+        if adapter not in {"r2", "local"}:
+            raise ValueError("STORAGE_ADAPTER must be 'r2' or 'local'.")
+
+        account, key, secret = (
+            self.R2_ACCOUNT_ID.strip(),
+            self.R2_ACCESS_KEY_ID.strip(),
+            self.R2_SECRET_ACCESS_KEY.strip(),
+        )
+        self.STORAGE_ADAPTER = adapter
+        self.R2_ACCOUNT_ID = account
+        self.R2_ACCESS_KEY_ID = key
+        self.R2_SECRET_ACCESS_KEY = secret
+        self.R2_BUCKET_NAME = self.R2_BUCKET_NAME.strip()
+        present = [bool(value) for value in (account, key, secret)]
+        if any(present) and not all(present):
+            raise ValueError(
+                "R2_ACCOUNT_ID, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY must "
+                "all be set together. Leave all three empty only with "
+                "STORAGE_ADAPTER=local in development."
+            )
+
+        environment = self.ENVIRONMENT.strip().lower()
+        if environment in R2_REQUIRED_ENVIRONMENTS and adapter != "r2":
+            raise ValueError(
+                "STORAGE_ADAPTER must be 'r2' in staging and production; "
+                "local disk storage is not allowed."
+            )
+
+        if adapter == "r2":
+            if not all(present):
+                raise ValueError(
+                    "R2_ACCOUNT_ID, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY "
+                    "must all be set when STORAGE_ADAPTER=r2."
+                )
+            bucket = self.R2_BUCKET_NAME
+            if not bucket:
+                raise ValueError(
+                    "R2_BUCKET_NAME must be set explicitly when STORAGE_ADAPTER=r2."
+                )
+            if not R2_BUCKET_NAME_PATTERN.match(bucket):
+                raise ValueError(
+                    "R2_BUCKET_NAME must be 3-63 lowercase letters, digits or "
+                    "hyphens, and must start and end with a letter or digit."
+                )
+            if (
+                environment == "staging"
+                and bucket in PRODUCTION_R2_BUCKET_NAMES
+            ):
+                raise ValueError(
+                    "Staging must not use a production R2 bucket; use a "
+                    f"bucket named {STAGING_R2_BUCKET_PREFIX}<purpose>."
+                )
+            if (
+                environment in PRODUCTION_ENVIRONMENTS
+                and bucket.startswith(STAGING_R2_BUCKET_PREFIX)
+            ):
+                raise ValueError(
+                    "Production must not use a staging R2 bucket."
+                )
+
+        if self.ARTIFACT_TENANT_MAX_BYTES <= 0 or self.ARTIFACT_USER_MAX_BYTES <= 0:
+            raise ValueError("Artifact byte limits must be positive.")
+        if self.ARTIFACT_USER_MAX_BYTES > self.ARTIFACT_TENANT_MAX_BYTES:
+            raise ValueError("A user limit cannot exceed the tenant limit.")
+        return self
+
+    @model_validator(mode="after")
     def reject_unsafe_production_settings(self) -> "Settings":
         """A production deployment must not be configured like a laptop.
 
@@ -299,6 +471,19 @@ class Settings(BaseSettings):
             raise ValueError(
                 "DEBUG must be False in production. Debug responses leak "
                 "tracebacks, file paths and settings to whoever asks."
+            )
+
+        if self.FIREBASE_AUTH_EMULATOR_HOST.strip() or os.getenv("FIREBASE_AUTH_EMULATOR_HOST"):
+            raise ValueError(
+                "FIREBASE_AUTH_EMULATOR_HOST must not be set in production. "
+                "The Auth emulator accepts unsigned tokens; production must "
+                "verify real Firebase signatures."
+            )
+        if self.OTP_DEV_ECHO:
+            raise ValueError(
+                "OTP_DEV_ECHO must be False in production. It returns the "
+                "guardian WhatsApp OTP in the API response to anyone who "
+                "can call the send endpoint."
             )
 
         if self.WS_BASE_URL and not self.WS_BASE_URL.lower().startswith("wss://"):
@@ -322,3 +507,19 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+
+
+def assert_emulator_allowed() -> None:
+    """Fail closed if the Auth emulator is configured in production.
+
+    Firebase's Auth emulator accepts unsigned (alg=none) tokens. The settings
+    validator catches this at startup, but Firebase initialisation and every
+    verification path must also refuse it in case configuration is changed at
+    runtime or the validator was bypassed.
+    """
+    host = os.getenv("FIREBASE_AUTH_EMULATOR_HOST") or settings.FIREBASE_AUTH_EMULATOR_HOST
+    if host and settings.ENVIRONMENT.strip().lower() in PRODUCTION_ENVIRONMENTS:
+        raise RuntimeError(
+            "FIREBASE_AUTH_EMULATOR_HOST is forbidden in production: the "
+            "emulator accepts unsigned tokens."
+        )

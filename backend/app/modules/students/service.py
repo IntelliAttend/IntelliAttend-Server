@@ -3,7 +3,7 @@ from datetime import UTC
 
 from sqlalchemy import func, select
 
-from app.core.database import get_session_factory
+from app.core.database import bind_session_tenant, get_session_factory
 from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.models.attendance_session import AttendanceSummary
 from app.models.department import Department, Section
@@ -32,10 +32,15 @@ class StudentService:
                     User.name,
                     User.email,
                     User.auth_status,
+                    User.phone,
                     StudentProfile.roll_number,
                     StudentProfile.section_id,
                     StudentProfile.department_id,
                     StudentProfile.year,
+                    StudentProfile.father_name,
+                    StudentProfile.photo_url,
+                    StudentProfile.village,
+                    StudentProfile.category,
                     Department.name.label("department_name"),
                     Section.name.label("section_name"),
                 ), User)
@@ -76,6 +81,11 @@ class StudentService:
                     "section": row.section_name,
                     "year": row.year,
                     "status": row.auth_status or "pending",
+                    "phone": row.phone,
+                    "father_name": row.father_name,
+                    "photo_url": row.photo_url,
+                    "village": row.village,
+                    "category": row.category,
                 }
                 for row in rows
             ]
@@ -97,6 +107,7 @@ class StudentService:
                     StudentProfile.department_id,
                     StudentProfile.year,
                     StudentProfile.enrollment_year,
+                    StudentProfile.updated_at.label("profile_updated_at"),
                     StudentProfile.dob,
                     StudentProfile.gender,
                     StudentProfile.personal_email,
@@ -116,6 +127,9 @@ class StudentService:
                     StudentProfile.diploma_passout_year,
                     StudentProfile.btech_cgpa,
                     StudentProfile.backlogs_count,
+                    StudentProfile.photo_url,
+                    StudentProfile.village,
+                    StudentProfile.category,
                     Department.name.label("department_name"),
                     Section.name.label("section_name"),
                 ), User)
@@ -146,6 +160,45 @@ class StudentService:
             )
             avg_pct = (await session.execute(avg_stmt)).scalar() or 0
 
+            # Read-only admission & committed-fee context (single source of truth:
+            # the admission record created by unified intake).
+            admission_context = None
+            try:
+                from app.models.admission import Admission
+                from app.models.fee import FeeStructure
+
+                adm_stmt = (
+                    scope_select(
+                        select(
+                            Admission.admission_no,
+                            Admission.application_no,
+                            Admission.fee_structure_id,
+                            Admission.fee_selected_at,
+                            Admission.admission_date,
+                            Admission.state,
+                            FeeStructure.name.label("fee_structure_name"),
+                        ),
+                        Admission,
+                    )
+                    .outerjoin(FeeStructure, Admission.fee_structure_id == FeeStructure.id)
+                    .where(Admission.student_id == row.student_id)
+                    .order_by(Admission.enrolled_at.desc())
+                    .limit(1)
+                )
+                arow = (await session.execute(adm_stmt)).first()
+                if arow is not None:
+                    admission_context = {
+                        "admission_no": arow.admission_no,
+                        "application_no": arow.application_no,
+                        "fee_structure_id": arow.fee_structure_id,
+                        "fee_structure_name": arow.fee_structure_name,
+                        "fee_selected_at": arow.fee_selected_at,
+                        "admission_date": arow.admission_date,
+                        "state": arow.state,
+                    }
+            except Exception:
+                logger.exception("could not load admission context for student %s", row.student_id)
+
             return {
                 "id": row.student_id,
                 "name": row.name,
@@ -157,6 +210,7 @@ class StudentService:
                 "section": row.section_name,
                 "year": row.year,
                 "enrollment_year": row.enrollment_year,
+                "updated_at": row.profile_updated_at,
                 "status": row.auth_status or "pending",
                 "is_active": row.is_active,
                 "attendance_percentage": round(float(avg_pct), 1),
@@ -180,6 +234,10 @@ class StudentService:
                 "diploma_passout_year": row.diploma_passout_year,
                 "btech_cgpa": row.btech_cgpa,
                 "backlogs_count": row.backlogs_count,
+                "photo_url": row.photo_url,
+                "village": row.village,
+                "category": row.category,
+                "admission_context": admission_context,
                 "enrollments": [
                     {
                         "course_code": e.course_code,
@@ -241,6 +299,7 @@ class StudentService:
                     id=user_id,
                     email=email,
                     role="student",
+                    institution_id=institution_id or None,
                     firebase_uid=fb_uid,
                     name=data["name"],
                     phone=data.get("phone"),
@@ -286,6 +345,9 @@ class StudentService:
                     diploma_passout_year=data.get("diploma_passout_year"),
                     btech_cgpa=data.get("btech_cgpa"),
                     backlogs_count=data.get("backlogs_count"),
+                    photo_url=data.get("photo_url"),
+                    village=data.get("village"),
+                    category=data.get("category"),
                 )
                 stamp_if_context(sp)
                 session.add(sp)
@@ -298,6 +360,13 @@ class StudentService:
                         logger.exception("could not roll back Firebase user %s", fb_uid)
                 raise
 
+            # Admission → identity card. This session came from the factory
+            # directly (no request TenantContext), so bind it to the student's
+            # tenant before any RLS-protected card write. The student is already
+            # committed: a provisioning failure must never roll back admission.
+            await bind_session_tenant(session, user.institution_id)
+            await StudentService._issue_card_after_admission(session, user)
+
         logger.info("Created student %s (%s)", user_id, roll)
         return {
             "id": user_id, "roll_number": roll, "name": data["name"],
@@ -305,7 +374,65 @@ class StudentService:
         }
 
     @staticmethod
+    async def _issue_card_after_admission(session, user: User) -> None:
+        """Best-effort automatic order + issue through the shared card engine."""
+        try:
+            from sqlalchemy import select
+
+            from app.models.id_card import IdCardTemplate
+            from app.modules.id_cards.config import IdCardConfig
+            from app.modules.id_cards.engine import IdentityCardEngine
+            from app.modules.id_cards.schemas import OrderCreate
+            from app.modules.id_cards.service import get_config
+
+            institution_id = user.institution_id
+            if not institution_id:
+                return
+            config = await get_config(session, institution_id)
+            audience = (
+                "student_floral"
+                if "student_floral" in config.enabled_audiences
+                else config.enabled_audiences[0]
+            )
+            template = (
+                await session.execute(
+                    select(IdCardTemplate)
+                    .where(
+                        IdCardTemplate.institution_id == institution_id,
+                        IdCardTemplate.audience == audience,
+                        IdCardTemplate.enabled.is_(True),
+                    )
+                    .order_by(IdCardTemplate.version.desc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if template is None:
+                logger.info("No %s card template for %s; card not auto-issued", audience, institution_id)
+                return
+
+            order = await IdentityCardEngine.book_order(
+                session,
+                institution_id,
+                OrderCreate(
+                    template_id=template.id,
+                    person_id=user.id,
+                    person_role="student",
+                    source="ADMISSION",
+                    created_by=None,
+                ),
+                config,
+            )
+            await IdentityCardEngine.issue(session, institution_id, order.id, config=config)
+            await session.commit()
+            logger.info("Auto-issued admission card for %s (order %s)", user.id, order.id_code)
+        except Exception as exc:  # admission is already committed — never fail it
+            await session.rollback()
+            logger.warning("Admission card auto-issue skipped for %s: %s", user.id, exc)
+
+    @staticmethod
     async def update_student(student_id: str, data: dict) -> None:
+        data = dict(data)
+        expected = data.pop("expected_updated_at", None)
         factory = get_session_factory()
         async with factory() as session:
             user = guard_fetch_or_none(await session.get(User, student_id))
@@ -320,10 +447,25 @@ class StudentService:
             sp_stmt = scope_select(select(StudentProfile), StudentProfile).where(StudentProfile.user_id == student_id)
             sp = (await session.execute(sp_stmt)).scalar_one_or_none()
 
+            if sp is None:
+                # STUDENT-005: a name-only commit that silently drops every
+                # profile edit is not a successful update.
+                raise ValueError("STUDENT_PROFILE_NOT_FOUND")
+
             if sp:
+                # ADMIN-004: refuse a stale save rather than silently
+                # overwriting a newer version of this profile.
+                if expected is not None and sp.updated_at is not None:
+                    loaded = expected.replace(tzinfo=None) if expected.tzinfo else expected
+                    current = sp.updated_at.replace(tzinfo=None) if sp.updated_at.tzinfo else sp.updated_at
+                    if current != loaded:
+                        raise ValueError("VERSION_CONFLICT")
+
                 # Update base profile
                 if "section_id" in data:
                     sp.section_id = data["section_id"]
+                if "roll_number" in data:
+                    sp.roll_number = data["roll_number"]
                 if "department_id" in data:
                     sp.department_id = data["department_id"]
                 if "year" in data:
@@ -356,6 +498,9 @@ class StudentService:
                     "diploma_passout_year",
                     "btech_cgpa",
                     "backlogs_count",
+                    "photo_url",
+                    "village",
+                    "category",
                 ]:
                     if field in data:
                         setattr(sp, field, data[field])
@@ -367,11 +512,72 @@ class StudentService:
         logger.info("Updated student %s: %s", student_id, data)
 
     @staticmethod
+    async def allot_section(student_ids: list[str], section_id: str) -> int:
+        factory = get_session_factory()
+        async with factory() as session:
+            from sqlalchemy import select, update
+
+            from app.core.tenancy.repository import scope_select
+            from app.models.admission import Admission
+            from app.models.student_profile import StudentProfile
+
+            stmt = update(StudentProfile).where(
+                StudentProfile.user_id.in_(student_ids)
+            ).values(section_id=section_id)
+            result = await session.execute(stmt)
+            # Keep the admission mirror in step with the student profile.
+            await session.execute(
+                update(Admission).where(
+                    Admission.student_id.in_(student_ids),
+                    Admission.state == "student",
+                ).values(section_id=section_id)
+            )
+            await session.commit()
+            return result.rowcount
+
+    @staticmethod
+    async def allot_roll_numbers(assignments: list[dict]) -> int:
+        factory = get_session_factory()
+        async with factory() as session:
+            from app.models.admission import Admission
+            from app.models.student_profile import StudentProfile
+            count = 0
+            for a in assignments:
+                sid = a.get("student_id")
+                roll = a.get("roll_number")
+                if sid and roll:
+                    from sqlalchemy import update
+                    stmt = update(StudentProfile).where(
+                        StudentProfile.user_id == sid
+                    ).values(roll_number=roll)
+                    await session.execute(stmt)
+                    await session.execute(
+                        update(Admission).where(
+                            Admission.student_id == sid,
+                            Admission.state == "student",
+                        ).values(roll_number=roll)
+                    )
+                    count += 1
+            await session.commit()
+            return count
+
+    @staticmethod
     async def delete_student(student_id: str) -> None:
         factory = get_session_factory()
         async with factory() as session:
             user = guard_fetch_or_none(await session.get(User, student_id))
-            if not user or user.role != "student":
+            if not user:
+                raise ValueError("STUDENT_NOT_FOUND")
+            # Tenancy-owned scope: a student is a user with a StudentProfile,
+            # regardless of the label the institution gave their role.
+            owns_profile = (
+                await session.execute(
+                    scope_select(select(StudentProfile.id), StudentProfile).where(
+                        StudentProfile.user_id == student_id
+                    )
+                )
+            ).first()
+            if owns_profile is None:
                 raise ValueError("STUDENT_NOT_FOUND")
 
             # Soft delete by marking inactive and recording deleted_at
@@ -407,8 +613,37 @@ class StudentService:
             user = guard_fetch_or_none(await session.get(User, user_id))
             if not user:
                 raise ValueError("USER_NOT_FOUND")
+            # STUDENT-004: this endpoint is student-scoped by the presence of
+            # a StudentProfile (tenancy-owned), NOT by a hardcoded role string.
+            # Institutions define their own role names, and student/faculty may
+            # be the same person with a custom label.
+            owns_profile = (
+                await session.execute(
+                    scope_select(
+                        select(StudentProfile.id), StudentProfile
+                    ).where(StudentProfile.user_id == user_id)
+                )
+            ).first()
+            if owns_profile is None:
+                raise ValueError("NOT_A_STUDENT")
 
-            user.is_active = not user.is_active
+            # The caller's stale view must agree with the stored state.
+            if current_status:
+                expected_active = current_status.lower() in ("active", "unblocked", "true")
+                if expected_active != bool(user.is_active):
+                    raise ValueError("STALE_STATUS")
+
+            was_active = bool(user.is_active)
+            user.is_active = not was_active
+            if user.is_active:
+                # Reactivation must clear the archive stamp too, otherwise the
+                # student appears in admin lists but vanishes from reports.
+                sp_stmt = scope_select(select(StudentProfile), StudentProfile).where(
+                    StudentProfile.user_id == user_id
+                )
+                sp = (await session.execute(sp_stmt)).scalar_one_or_none()
+                if sp:
+                    sp.deleted_at = None
             await session.commit()
 
             new_label = "blocked" if not user.is_active else "unblocked"

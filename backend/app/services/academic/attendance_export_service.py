@@ -353,6 +353,7 @@ async def generate_attendance_excel(
 
         wb = Workbook()
         first = True
+        used_titles: set[str] = set()
 
         for section_id in section_ids:
             section = guard_fetch_or_none(await session.get(Section, section_id))
@@ -367,12 +368,16 @@ async def generate_attendance_excel(
 
             attendance_map = await _get_attendance_map(session, section_id, start_dt, end_dt)
 
+            # API-012: sanitise and de-duplicate tenant-owned section names.
+            from app.core.excel_titles import safe_sheet_name
+
+            title = safe_sheet_name(section.name, used_titles)
             if first:
                 ws = wb.active
-                ws.title = section.name[:31]  # Excel sheet name max31 chars
+                ws.title = title
                 first = False
             else:
-                ws = wb.create_sheet(title=section.name[:31])
+                ws = wb.create_sheet(title=title)
 
             _build_sheet(ws, section.name, students, working_days, attendance_map)
 

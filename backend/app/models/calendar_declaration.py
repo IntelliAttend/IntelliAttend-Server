@@ -69,6 +69,9 @@ class CalendarDeclaration(Base):
     payload: Mapped[dict] = mapped_column(
         JSONB().with_variant(JSON, "sqlite"), nullable=False, default=dict
     )
+    timetable_version_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("timetable_versions.id", ondelete="SET NULL"), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
     )
