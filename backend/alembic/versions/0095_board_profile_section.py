@@ -13,21 +13,24 @@ from alembic import op
 
 revision: str = "0095_board_profile_section"
 down_revision: str | None = "0094_timetable_entry_overrides"
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    op.add_column(
-        "board_profiles",
-        sa.Column(
-            "section_id",
-            sa.String(50),
-            sa.ForeignKey("sections.id", ondelete="SET NULL"),
-            nullable=True,
-        ),
+    # Prod lineage already has this column/FK; stay idempotent so the 0091 -> head
+    # rehearsal and production cutover cannot fail on DuplicateColumn.
+    op.execute(
+        sa.text(
+            "ALTER TABLE board_profiles ADD COLUMN IF NOT EXISTS section_id VARCHAR(50) "
+            "REFERENCES sections(id) ON DELETE SET NULL"
+        )
     )
-    op.create_index("ix_board_profiles_section", "board_profiles", ["section_id"])
+    op.execute(
+        sa.text(
+            "CREATE INDEX IF NOT EXISTS ix_board_profiles_section ON board_profiles (section_id)"
+        )
+    )
 
 
 def downgrade() -> None:
