@@ -199,6 +199,7 @@ from app.models.notification_master import NotificationMaster
 from app.models.notification_metric import NotificationMetric
 from app.models.notification_preference import NotificationPreference
 from app.models.office_use import StudentOfficeFlag, StudentOfficeUse
+from app.models.org_cost_allocation import OrgCostAllocation
 from app.models.organization import Organization
 from app.models.organization_domain import OrganizationDomain
 from app.models.organization_member import OrganizationMember
@@ -380,6 +381,7 @@ __all__ = [
     "TenantOnboardingRecord",
     "TenantSetupDraft",
     "ScopeNode",
+    "OrgCostAllocation",
     "Organization",
     "OrganizationDomain",
     "OrganizationMember",

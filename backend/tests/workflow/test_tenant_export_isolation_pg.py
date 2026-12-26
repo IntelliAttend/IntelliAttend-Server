@@ -76,15 +76,22 @@ async def _prepare(engine, role: str) -> None:
             )
             await conn.execute(
                 text(
-                    "INSERT INTO institutions (id, name, code, slug, legal_name, "
+                    "INSERT INTO organizations (id, name, slug, status) "
+                    "VALUES (:org_id, 'Export Group', :org_slug, 'active') ON CONFLICT (id) DO NOTHING"
+                ),
+                {"org_id": f"org_{tenant}", "org_slug": f"org-{slug}"},
+            )
+            await conn.execute(
+                text(
+                    "INSERT INTO institutions (id, organization_id, name, code, slug, legal_name, "
                     "display_name, institution_type, timezone, isolation_mode, status, "
                     "country, fiscal_year_start_month, progression_rule, created_at, "
-                    "updated_at) VALUES (:t, 'Export Test', :code, :slug, 'Export Test', "
+                    "updated_at) VALUES (:t, :org_id, 'Export Test', :code, :slug, 'Export Test', "
                     "'Export Test', 'college', 'UTC', 'pool', 'active', 'IN', 7, "
                     "'annual_grade', now(), now()) ON CONFLICT (id) DO UPDATE "
                     "SET status='active'"
                 ),
-                {"t": tenant, "code": code, "slug": slug},
+                {"t": tenant, "org_id": f"org_{tenant}", "code": code, "slug": slug},
             )
             await conn.execute(
                 text(

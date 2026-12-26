@@ -27,8 +27,8 @@ def test_migration_is_the_single_head_after_0097() -> None:
     # (stale category CHECK cleanup) extend this chain, so the single head sits
     # after 0098, not at it.
     # Our four forward-only hardening revisions sit on top of 0102.
-    # Phase 1 adds qa0115_org_shell on top of qa0114_backfill_user_roles.
-    assert script.get_current_head() == "qa0115_org_shell"
+    # Phase 2 adds qa0116_org_cost_allocations on top of qa0115_org_shell.
+    assert script.get_current_head() == "qa0116_org_cost_allocations"
     revision = script.get_revision("0098_exam_paper_candidates")
     assert revision is not None
     assert revision.down_revision == "0097_exam_section_metadata"

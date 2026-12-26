@@ -122,7 +122,7 @@ def test_migration_is_single_head_and_defensive():
     from alembic.script import ScriptDirectory
 
     script = ScriptDirectory.from_config(Config(str(BACKEND / "alembic.ini")))
-    assert script.get_current_head() == "qa0115_org_shell"
+    assert script.get_current_head() == "qa0116_org_cost_allocations"
     mod, source = _load_migration()
     assert mod.down_revision == "qa0114_backfill_user_roles"
     for name in (

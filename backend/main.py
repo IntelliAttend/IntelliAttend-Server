@@ -739,6 +739,7 @@ from app.modules.leaves.student_router import router as student_leaves_router
 from app.modules.me.router import router as me_router
 from app.modules.media_push.router import router as v2_media_push_router
 from app.modules.messaging.router import router as messaging_router
+from app.modules.org.router import router as org_router
 from app.modules.platform.router import router as platform_router
 from app.modules.principal.router import router as principal_router
 from app.modules.progression.router import router as progression_router
@@ -1354,6 +1355,7 @@ app.include_router(
 )
 
 # Platform (super-admin ops) — /api/v1/platform/* (class: PLATFORM, audited)
+app.include_router(org_router, tags=["Organization Overview"])
 app.include_router(platform_router, tags=["Platform"])
 app.include_router(support_router, tags=["Support Sessions"])
 # ID Card platform governance: no tenant module gate, no tenant data access.

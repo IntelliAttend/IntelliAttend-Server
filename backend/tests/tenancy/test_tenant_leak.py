@@ -108,13 +108,18 @@ def _seed(conn) -> None:
         # Raw SQL does not apply the ORM defaults, so every NOT NULL column
         # on institutions must be supplied explicitly.
         conn.execute(
-            "INSERT INTO institutions (id, name, code, slug, legal_name, "
+            "INSERT INTO organizations (id, name, slug, status) "
+            "VALUES (%s, %s, %s, 'active') ON CONFLICT (id) DO NOTHING",
+            (f"org_{tenant}", "Leak Group", f"org-{slug}"),
+        )
+        conn.execute(
+            "INSERT INTO institutions (id, organization_id, name, code, slug, legal_name, "
             "display_name, institution_type, timezone, isolation_mode, status, "
             "country, fiscal_year_start_month, progression_rule, created_at, updated_at) "
-            "VALUES (%s, 'Leak Test', %s, %s, 'Leak Test', 'Leak Test', 'college', "
+            "VALUES (%s, %s, 'Leak Test', %s, %s, 'Leak Test', 'Leak Test', 'college', "
             "'UTC', 'pool', 'active', 'IN', 7, 'annual_grade', now(), now()) "
             "ON CONFLICT (id) DO NOTHING",
-            (tenant, short, slug),
+            (tenant, f"org_{tenant}", short, slug),
         )
         conn.execute(
             "INSERT INTO departments (id, institution_id, name, code, created_at) VALUES "

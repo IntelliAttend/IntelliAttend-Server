@@ -97,10 +97,14 @@ async def test_triggers_reject_immutable_mutations_but_allow_lifecycle():
         async with conn.transaction():
             await conn.execute("SET LOCAL session_replication_role = replica")
             await conn.execute(
-                "INSERT INTO institutions (id, name, status, created_at, updated_at, slug, "
+                "INSERT INTO organizations (id, name, slug, status) "
+                "VALUES ('org_fin_inst','Fixture','fin-group','active') ON CONFLICT (id) DO NOTHING"
+            )
+            await conn.execute(
+                "INSERT INTO institutions (id, organization_id, name, status, created_at, updated_at, slug, "
                 "timezone, isolation_mode, legal_name, display_name, institution_type, country, "
                 "fiscal_year_start_month, progression_rule, entitlement_version) "
-                "VALUES ('fin-inst','Fixture','active',now(),now(),'fin-inst','UTC','pool',"
+                "VALUES ('fin-inst','org_fin_inst','Fixture','active',now(),now(),'fin-inst','UTC','pool',"
                 "'','','college','IN',7,'annual_grade',1) ON CONFLICT (id) DO NOTHING"
             )
             await conn.execute(

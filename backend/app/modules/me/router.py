@@ -21,6 +21,7 @@ from app.core.tenancy.capabilities import (
     resolve_capabilities,
     resolve_structure,
 )
+from app.core.tenancy.org_session import authorize_me
 from app.core.tenancy.repository import scope_select
 from app.modules.platform.schemas import UpdateProfileRequest
 
@@ -505,12 +506,57 @@ async def _load_institution(session: Any, institution_id: str) -> Any:
 
 
 @router.get("/api/v1/me/context")
-async def my_context(ctx: AuthContext = Depends(authorize())):
+async def my_context(
+    auth: tuple[str, Any] = Depends(authorize_me()),
+):
     """The single UI source of truth: identity, plan, modules, rights, dashboards.
 
     The AdminPanel builds its sidebar, dashboard cards and action gates from
     this response. It must never hard-code a module/role decision.
     """
+    kind, principal = auth
+    if kind == "org":
+        org_name, org_slug = principal.organization_id, principal.organization_id
+        try:
+            from app.core.tenancy.context import system_context
+            from app.models.organization import Organization
+
+            with system_context("me-org"):
+                async with get_session_factory() as s:
+                    org = await s.get(Organization, principal.organization_id)
+                    if org is not None:
+                        org_name, org_slug = org.name, org.slug
+        except Exception:
+            pass
+        return {
+            "tenant_id": None,
+            "organization": {
+                "id": principal.organization_id,
+                "name": org_name,
+                "slug": org_slug,
+                "org_role": principal.org_role,
+            },
+            "active_institution_id": None,
+            "active_unit_type": None,
+            "accessible_institutions": [],
+            "role": principal.org_role,
+            "persona": None,
+            "plan": "organization",
+            "modules": [],
+            "module_access": {},
+            "surfaces": [],
+            "capabilities": [],
+            "capability_denied": [],
+            "persona_presence": {},
+            "authority_template": None,
+            "role_definition": None,
+            "role_axis": "org",
+            "permissions": [],
+            "template": "organization",
+            "dashboards": [],
+            "navigation": [],
+        }
+    ctx: AuthContext = principal
     if ctx.role == "super_admin" and not ctx.institution_id:
         return {
             "tenant_id": None,

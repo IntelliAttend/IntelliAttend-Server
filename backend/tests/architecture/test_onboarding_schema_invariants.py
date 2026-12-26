@@ -134,10 +134,14 @@ async def test_postgres_rejects_update_and_delete_on_both_tables():
         await conn.execute("BEGIN")
         await conn.execute("SET LOCAL session_replication_role = replica")
         await conn.execute(
-            "INSERT INTO institutions (id, name, status, created_at, updated_at, slug, "
+            "INSERT INTO organizations (id, name, slug, status) "
+            "VALUES ('org_onb_probe','Fixture','onb-probe-group','active') ON CONFLICT (id) DO NOTHING"
+        )
+        await conn.execute(
+            "INSERT INTO institutions (id, organization_id, name, status, created_at, updated_at, slug, "
             "timezone, isolation_mode, legal_name, display_name, institution_type, country, "
             "fiscal_year_start_month, progression_rule, entitlement_version) "
-            "VALUES ('onb-probe-inst','Fixture','active',now(),now(),'onb-probe-inst',"
+            "VALUES ('onb-probe-inst','org_onb_probe','Fixture','active',now(),now(),'onb-probe-inst',"
             "'UTC','pool','','','college','IN',7,'annual_grade',1) "
             "ON CONFLICT (id) DO NOTHING"
         )
@@ -190,10 +194,14 @@ async def test_postgres_constraints_reject_bad_rows():
     try:
         await conn.execute("BEGIN")
         await conn.execute(
-            "INSERT INTO institutions (id, name, status, created_at, updated_at, slug, "
+            "INSERT INTO organizations (id, name, slug, status) "
+            "VALUES ('org_onb_ck','Fixture','onb-ck-group','active') ON CONFLICT (id) DO NOTHING"
+        )
+        await conn.execute(
+            "INSERT INTO institutions (id, organization_id, name, status, created_at, updated_at, slug, "
             "timezone, isolation_mode, legal_name, display_name, institution_type, country, "
             "fiscal_year_start_month, progression_rule, entitlement_version) "
-            "VALUES ('onb-ck-inst','Fixture','active',now(),now(),'onb-ck-inst',"
+            "VALUES ('onb-ck-inst','org_onb_ck','Fixture','active',now(),now(),'onb-ck-inst',"
             "'UTC','pool','','','college','IN',7,'annual_grade',1) "
             "ON CONFLICT (id) DO NOTHING"
         )
@@ -262,13 +270,18 @@ async def test_postgres_force_rls_tenant_isolation_and_platform_write():
         await owner.execute("BEGIN")
         for tenant in ("onb-rls-a", "onb-rls-b"):
             await owner.execute(
-                "INSERT INTO institutions (id, name, status, created_at, updated_at, slug, "
+                "INSERT INTO organizations (id, name, slug, status) "
+                "VALUES ($1,'Fixture',$2,'active') ON CONFLICT (id) DO NOTHING",
+                f"org_{tenant}", f"org-{tenant}",
+            )
+            await owner.execute(
+                "INSERT INTO institutions (id, organization_id, name, status, created_at, updated_at, slug, "
                 "timezone, isolation_mode, legal_name, display_name, institution_type, country, "
                 "fiscal_year_start_month, progression_rule, entitlement_version) "
-                "VALUES ($1,'Fixture','active',now(),now(),$1,"
+                "VALUES ($1,$2,'Fixture','active',now(),now(),$1,"
                 "'UTC','pool','','','college','IN',7,'annual_grade',1) "
                 "ON CONFLICT (id) DO NOTHING",
-                tenant,
+                tenant, f"org_{tenant}",
             )
             await owner.execute(
                 "INSERT INTO tenant_onboarding_records "
@@ -287,10 +300,14 @@ async def test_postgres_force_rls_tenant_isolation_and_platform_write():
         # A tenant with a record but no handover, so the platform INSERT path
         # can prove it may write without violating UNIQUE(institution_id).
         await owner.execute(
-            "INSERT INTO institutions (id, name, status, created_at, updated_at, slug, "
+            "INSERT INTO organizations (id, name, slug, status) "
+            "VALUES ('org_onb_rls_platform','Fixture','org-onb-rls-platform','active') ON CONFLICT (id) DO NOTHING"
+        )
+        await owner.execute(
+            "INSERT INTO institutions (id, organization_id, name, status, created_at, updated_at, slug, "
             "timezone, isolation_mode, legal_name, display_name, institution_type, country, "
             "fiscal_year_start_month, progression_rule, entitlement_version) "
-            "VALUES ('onb-rls-platform','Fixture','active',now(),now(),'onb-rls-platform',"
+            "VALUES ('onb-rls-platform','org_onb_rls_platform','Fixture','active',now(),now(),'onb-rls-platform',"
             "'UTC','pool','','','college','IN',7,'annual_grade',1) "
             "ON CONFLICT (id) DO NOTHING"
         )
