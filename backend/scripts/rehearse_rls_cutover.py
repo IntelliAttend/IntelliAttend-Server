@@ -523,7 +523,7 @@ def step_probe(conn) -> Step:
                 "INSERT INTO institutions (id, organization_id, name, code, slug, legal_name, "
                 "display_name, institution_type, timezone, isolation_mode, status, "
                 "country, fiscal_year_start_month, progression_rule, created_at, updated_at) "
-                "VALUES (%s, 'RLS Rehearsal', %s, %s, 'RLS Rehearsal', 'RLS Rehearsal', "
+                "VALUES (%s, %s, 'RLS Rehearsal', %s, %s, 'RLS Rehearsal', 'RLS Rehearsal', "
                 "'college', 'UTC', 'pool', 'active', 'IN', 7, 'annual_grade', now(), now()) "
                 "ON CONFLICT (id) DO NOTHING",
                 (tenant, PROBE_ORG_ID, short, f"reh-rls-rehearse-{index}"),
@@ -633,7 +633,7 @@ def step_platform_bypass(conn) -> Step:
                 "INSERT INTO institutions (id, organization_id, name, code, slug, legal_name, "
                 "display_name, institution_type, timezone, isolation_mode, status, "
                 "country, fiscal_year_start_month, progression_rule, created_at, updated_at) "
-                "VALUES (%s, 'RLS Rehearsal', %s, %s, 'RLS Rehearsal', 'RLS Rehearsal', "
+                "VALUES (%s, %s, 'RLS Rehearsal', %s, %s, 'RLS Rehearsal', 'RLS Rehearsal', "
                 "'college', 'UTC', 'pool', 'active', 'IN', 7, 'annual_grade', now(), now()) "
                 "ON CONFLICT (id) DO NOTHING",
                 (tenant, PROBE_ORG_ID, short, f"reh-rls-rehearse-{index}"),
