@@ -391,3 +391,59 @@ def test_phase2_migration_head_and_no_rls_changes():
     src = path.read_text(encoding="utf-8")
     assert "DROP POLICY" not in src and "CREATE POLICY" not in src
     assert "SET LOCAL TRANSACTION READ ONLY" not in src
+
+
+async def test_approved_and_paid_refunds_reduce_direct_revenue_and_net_surplus(db_factory):
+    from datetime import datetime, timezone
+
+    from app.models.fee import FeeReceipt, FeeRefund
+
+    await _seed(db_factory)
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    async with db_factory() as s:
+        s.add_all([
+            FeeReceipt(id="r-gross", institution_id=INST_CBSE, student_id="u-cbse",
+                       number="RG", amount=Decimal("1500.00"), received_at=now),
+            FeeRefund(id="ref-approved", institution_id=INST_CBSE, student_id="u-cbse",
+                      receipt_id="r-gross", amount=Decimal("200.00"),
+                      status="approved", requested_at=now, updated_at=now, created_at=now),
+            FeeRefund(id="ref-paid", institution_id=INST_CBSE, student_id="u-cbse",
+                      receipt_id="r-gross", amount=Decimal("100.00"),
+                      status="paid", requested_at=now, paid_at=now, updated_at=now, created_at=now),
+            FeeRefund(id="ref-pending", institution_id=INST_CBSE, student_id="u-cbse",
+                      receipt_id="r-gross", amount=Decimal("500.00"),
+                      status="requested", requested_at=now, updated_at=now, created_at=now),
+            FeeRefund(id="ref-rejected", institution_id=INST_CBSE, student_id="u-cbse",
+                      receipt_id="r-gross", amount=Decimal("400.00"),
+                      status="rejected", requested_at=now, updated_at=now, created_at=now),
+        ])
+        await s.commit()
+
+    client, patches = _org_client(db_factory, "uid-chair", "chair@shantiniketan.edu")
+    try:
+        h = _h()
+        summary = client.get("/api/v1/org/overview/summary", headers=h)
+        assert summary.status_code == 200, summary.text
+        assert summary.json()["totals"]["gross_revenue"] == 3000.0  # 1000 + 500 + 1500
+        assert summary.json()["totals"]["refunds_total"] == 300.0
+        assert summary.json()["totals"]["direct_revenue"] == 2700.0
+
+        finance = client.get("/api/v1/org/overview/finance", headers=h)
+        assert finance.status_code == 200, finance.text
+        fd = finance.json()
+        assert fd["org_totals"]["gross_revenue"] == 3000.0
+        assert fd["org_totals"]["refunds_total"] == 300.0
+        assert fd["org_totals"]["direct_revenue"] == 2700.0
+        assert fd["org_totals"]["direct_expense"] == 400.0
+        assert fd["org_totals"]["net_surplus"] == 2300.0
+        assert sum(u["net_surplus"] for u in fd["units"]) == pytest.approx(2300.0)
+        assert fd["org_totals"]["net_surplus"] == pytest.approx(
+            fd["org_totals"]["direct_revenue"] - fd["org_totals"]["direct_expense"]
+        )
+        cbse = next(u for u in fd["units"] if u["id"] == INST_CBSE)
+        assert cbse["refunds_total"] == 300.0
+        assert cbse["gross_revenue"] == 2500.0
+        assert cbse["direct_revenue"] == 2200.0
+    finally:
+        for p in reversed(patches):
+            p.stop()

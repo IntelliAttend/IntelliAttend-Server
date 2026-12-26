@@ -28,6 +28,7 @@ from app.modules.org.schemas import CostAllocationCreate, CostAllocationUpdate
 from app.modules.org.service import _money
 
 router = APIRouter(prefix="/api/v1/org", tags=["Organization Overview"])
+ZERO = Decimal("0")
 
 
 def _parse_institution_ids(institution_ids: list[str] | None) -> list[str] | None:
@@ -465,34 +466,74 @@ async def overview_settlements(
     to_date: date | None = None,
     ctx: OrgAuthContext = Depends(authorize_org(ALL_ORG_ROLES)),
 ):
-    from app.models.fee import FeeReceipt
+    from sqlalchemy import case
+
+    from app.models.fee import FeeReceipt, FeeRefund
     from app.models.fee_settlement import FeeReceiptAllocation, OrgSettlementTransfer
 
     start, end = _default_range(from_date, to_date)
+    start_dt = datetime.combine(start, time.min).replace(tzinfo=None)
+    end_dt = datetime.combine(end, time.max).replace(tzinfo=None)
+    refund_ts = case(
+        (FeeRefund.paid_at.is_not(None), FeeRefund.paid_at),
+        else_=FeeRefund.updated_at,
+    )
     async with org_read_session(ctx, endpoint="/api/v1/org/overview/settlements") as (session, _v, verified_ids):
-        collected = (
+        allocation_rows = (
             await session.execute(
                 select(
+                    FeeReceiptAllocation.receipt_id,
                     FeeReceiptAllocation.collecting_institution_id,
                     FeeReceiptAllocation.beneficiary_institution_id,
                     FeeReceiptAllocation.service_domain,
-                    func.sum(FeeReceiptAllocation.amount),
+                    FeeReceiptAllocation.amount,
                 )
                 .join(FeeReceipt, FeeReceipt.id == FeeReceiptAllocation.receipt_id)
                 .where(
                     FeeReceiptAllocation.organization_id == ctx.organization_id,
                     FeeReceiptAllocation.collecting_institution_id != FeeReceiptAllocation.beneficiary_institution_id,
                     FeeReceipt.cancelled_at.is_(None),
-                    FeeReceipt.received_at >= datetime.combine(start, time.min).replace(tzinfo=None),
-                    FeeReceipt.received_at <= datetime.combine(end, time.max).replace(tzinfo=None),
-                )
-                .group_by(
-                    FeeReceiptAllocation.collecting_institution_id,
-                    FeeReceiptAllocation.beneficiary_institution_id,
-                    FeeReceiptAllocation.service_domain,
+                    FeeReceipt.received_at >= start_dt,
+                    FeeReceipt.received_at <= end_dt,
                 )
             )
         ).all()
+        refund_by_receipt = {
+            str(rid): _money(amt)
+            for rid, amt in (
+                await session.execute(
+                    select(FeeRefund.receipt_id, func.sum(FeeRefund.amount))
+                    .where(
+                        FeeRefund.institution_id.in_(verified_ids),
+                        FeeRefund.receipt_id.is_not(None),
+                        FeeRefund.status.in_(("approved", "paid")),
+                        refund_ts >= start_dt,
+                        refund_ts <= end_dt,
+                    )
+                    .group_by(FeeRefund.receipt_id)
+                )
+            ).all()
+        }
+        # Proportional refund deduction across a receipt's allocations so a
+        # refunded inter-unit fee never leaves phantom payable balances.
+        by_receipt: dict[str, list[tuple[str, str, str, Decimal]]] = {}
+        for rid, c, b, d, amt in allocation_rows:
+            if str(c) in verified_ids and str(b) in verified_ids:
+                by_receipt.setdefault(str(rid), []).append((str(c), str(b), str(d), _money(amt)))
+        adjusted: dict[tuple[str, str, str], Decimal] = {}
+        deducted: dict[tuple[str, str, str], Decimal] = {}
+        for rid, allocs in by_receipt.items():
+            refund = refund_by_receipt.get(rid, ZERO)
+            total_alloc = sum((a[3] for a in allocs), ZERO)
+            remaining = min(refund, total_alloc)
+            for idx, (c, b, d, amt) in enumerate(allocs):
+                cut = (remaining if idx == len(allocs) - 1 else (refund * amt / total_alloc).quantize(Decimal("0.01"))) if total_alloc > 0 else ZERO
+                cut = min(cut, amt, remaining)
+                remaining -= cut
+                key = (c, b, d)
+                adjusted[key] = adjusted.get(key, ZERO) + (amt - cut)
+                deducted[key] = deducted.get(key, ZERO) + cut
+        collected = [(c, b, d, amt) for (c, b, d), amt in adjusted.items()]
         settled = (
             await session.execute(
                 select(
@@ -524,15 +565,18 @@ async def overview_settlements(
     }
     col_map = {(str(c), str(b), str(d)): _money(a) for c, b, d, a in collected}
     set_map = {(str(f), str(t), str(d)): _money(a) for f, t, d, a in settled}
+    keys |= set(deducted)
     rows = []
     for c, b, d in sorted(keys):
         amount_collected = col_map.get((c, b, d), Decimal("0"))
         amount_settled = set_map.get((c, b, d), Decimal("0"))
+        amount_refunded = deducted.get((c, b, d), Decimal("0"))
         rows.append({
             "collecting_institution_id": c,
             "beneficiary_institution_id": b,
             "service_domain": d,
             "collected_on_behalf": float(amount_collected),
+            "refunds_deducted": float(amount_refunded),
             "settled_amount": float(amount_settled),
             "net_payable_balance": float(amount_collected - amount_settled),
         })
@@ -542,6 +586,7 @@ async def overview_settlements(
         "rows": rows,
         "totals": {
             "collected_on_behalf": float(sum((Decimal(str(r["collected_on_behalf"])) for r in rows), Decimal("0"))),
+            "refunds_deducted": float(sum((Decimal(str(r["refunds_deducted"])) for r in rows), Decimal("0"))),
             "settled_amount": float(sum((Decimal(str(r["settled_amount"])) for r in rows), Decimal("0"))),
             "net_payable_balance": float(sum((Decimal(str(r["net_payable_balance"])) for r in rows), Decimal("0"))),
         },

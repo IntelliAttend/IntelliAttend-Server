@@ -560,3 +560,44 @@ def test_phase3_migration_head_no_existing_rls_policy_modified():
     src = (backend / "alembic" / "versions" / "qa0119_org_shared_services.py").read_text(encoding="utf-8")
     assert "DROP POLICY IF EXISTS tenant_isolation ON transport_passengers" in src
     assert "ALTER TABLE fee_receipts" not in src
+
+
+async def test_refunded_receipt_clears_phantom_inter_unit_payable(db_factory):
+    from decimal import Decimal as D
+
+    from app.models.fee import FeeReceipt, FeeRefund
+    from app.models.fee_settlement import FeeReceiptAllocation
+
+    await _seed(db_factory)
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    async with db_factory() as s:
+        s.add_all([
+            FeeReceipt(id="r-mix", institution_id=INST_STATE, student_id="u-state",
+                       number="RMIX", amount=D("1200.00"), received_at=now),
+            FeeReceiptAllocation(id="fra-mix", organization_id=ORG_A, receipt_id="r-mix",
+                                 collecting_institution_id=INST_STATE,
+                                 beneficiary_institution_id=INST_CENTRAL,
+                                 student_id="u-state", student_institution_id=INST_STATE,
+                                 service_domain="hostel", amount=D("1200.00")),
+            FeeRefund(id="ref-mix", institution_id=INST_STATE, student_id="u-state",
+                      receipt_id="r-mix", amount=D("400.00"), status="approved",
+                      requested_at=now, updated_at=now, created_at=now),
+            FeeRefund(id="ref-mix-pending", institution_id=INST_STATE, student_id="u-state",
+                      receipt_id="r-mix", amount=D("500.00"), status="requested",
+                      requested_at=now, updated_at=now, created_at=now),
+        ])
+        await s.commit()
+
+    client, patches = _org_client(db_factory, "uid-chair", "chair@shantiniketan.edu")
+    try:
+        r = client.get("/api/v1/org/overview/settlements", headers=_h())
+        assert r.status_code == 200, r.text
+        row = next(x for x in r.json()["rows"]
+                   if x["collecting_institution_id"] == INST_STATE
+                   and x["beneficiary_institution_id"] == INST_CENTRAL)
+        assert row["refunds_deducted"] == 400.0
+        assert row["collected_on_behalf"] == 800.0
+        assert row["net_payable_balance"] == 800.0
+    finally:
+        for p in reversed(patches):
+            p.stop()

@@ -9,9 +9,12 @@ Exact formulas (all filtered by verified institution_id IN (...) and date window
                     and (started_at OR created_at) in window
   attendance        attendance_records (status='present') / all attendance_records
                     for sessions in window
-  direct_revenue    SUM(fee_receipts.amount) WHERE cancelled_at IS NULL
+  gross_revenue     SUM(fee_receipts.amount) WHERE cancelled_at IS NULL
                     and received_at in window (income vouchers NOT added: they are
                     the fee-to-ledger bridge and would double-count)
+  refunds_total     SUM(fee_refunds.amount) WHERE status IN ('approved','paid')
+                    and COALESCE(paid_at, updated_at) in window
+  direct_revenue    gross_revenue - refunds_total (net revenue)
   direct_expense    SUM(voucher_lines.debit) JOIN vouchers, accounts, account_heads
                     WHERE account_heads.category='EXPENSE', vouchers.status IN
                     ('POSTED','APPROVED'), cancelled_at IS NULL, voucher_date in window
@@ -32,7 +35,7 @@ from app.models.admission import Admission
 from app.models.attendance_session import AttendanceRecord, AttendanceSession
 from app.models.employee import Employee
 from app.models.enrollment import Enrollment
-from app.models.fee import FeeReceipt
+from app.models.fee import FeeReceipt, FeeRefund
 from app.models.student_profile import StudentProfile
 from app.models.user import User
 
@@ -67,6 +70,8 @@ async def _metrics(
             "sessions_held": 0,
             "attendance_records_total": 0,
             "attendance_present": 0,
+            "gross_revenue": ZERO,
+            "refunds_total": ZERO,
             "direct_revenue": ZERO,
             "direct_expense": ZERO,
             "admissions_total": 0,
@@ -168,7 +173,29 @@ async def _metrics(
         )
     ).all():
         if inst_id in out:
-            out[inst_id]["direct_revenue"] = _money(total)
+            out[inst_id]["gross_revenue"] = _money(total)
+
+    refund_ts = case(
+        (FeeRefund.paid_at.is_not(None), FeeRefund.paid_at),
+        else_=FeeRefund.updated_at,
+    )
+    for inst_id, total in (
+        await session.execute(
+            select(FeeRefund.institution_id, func.sum(FeeRefund.amount))
+            .where(
+                FeeRefund.institution_id.in_(ids),
+                FeeRefund.status.in_(("approved", "paid")),
+                refund_ts >= start,
+                refund_ts <= end,
+            )
+            .group_by(FeeRefund.institution_id)
+        )
+    ).all():
+        if inst_id in out:
+            out[inst_id]["refunds_total"] = _money(total)
+
+    for row in out.values():
+        row["direct_revenue"] = row["gross_revenue"] - row["refunds_total"]
 
     for inst_id, total in (
         await session.execute(
@@ -224,7 +251,13 @@ def _unit_row(inst: Any, m: dict[str, Any]) -> dict[str, Any]:
         "slug": inst.slug,
         "unit_type": getattr(inst, "unit_type", "academic"),
         "institution_type": inst.institution_type,
-        **{**m, "direct_revenue": _out(m["direct_revenue"]), "direct_expense": _out(m["direct_expense"])},
+        **{
+            **m,
+            "gross_revenue": _out(m["gross_revenue"]),
+            "refunds_total": _out(m["refunds_total"]),
+            "direct_revenue": _out(m["direct_revenue"]),
+            "direct_expense": _out(m["direct_expense"]),
+        },
         "attendance_percent": round((present / total) * 100, 2) if total else None,
     }
 
@@ -236,7 +269,7 @@ def _totals(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "admissions_enrolled",
     )
     total = {k: sum(int(r[k]) for r in rows) for k in keys}
-    for k in ("direct_revenue", "direct_expense"):
+    for k in ("gross_revenue", "refunds_total", "direct_revenue", "direct_expense"):
         total[k] = float(sum((_money(r[k]) for r in rows), ZERO))
     att_total = total["attendance_records_total"]
     total["attendance_percent"] = round((total["attendance_present"] / att_total) * 100, 2) if att_total else None
@@ -410,6 +443,8 @@ async def finance(
         units.append({
             "id": inst.id, "name": inst.name, "code": inst.code,
             "unit_type": getattr(inst, "unit_type", "academic"),
+            "gross_revenue": _out(m["gross_revenue"]),
+            "refunds_total": _out(m["refunds_total"]),
             "direct_revenue": _out(m["direct_revenue"]),
             "direct_expense": _out(m["direct_expense"]),
             "allocated_overhead_in": _out(alloc_in[inst.id]),
@@ -425,6 +460,8 @@ async def finance(
     total_unallocated = sum(unallocated.values(), ZERO)
     total_net = sum((Decimal(str(u["net_surplus"])) for u in units), ZERO)
     org_totals = {
+        "gross_revenue": float(sum((Decimal(str(u["gross_revenue"])) for u in units), ZERO)),
+        "refunds_total": float(sum((Decimal(str(u["refunds_total"])) for u in units), ZERO)),
         "direct_revenue": float(sum((Decimal(str(u["direct_revenue"])) for u in units), ZERO)),
         "direct_expense": float(sum((Decimal(str(u["direct_expense"])) for u in units), ZERO)),
         "allocated_overhead_in": float(sum((Decimal(str(u["allocated_overhead_in"])) for u in units), ZERO)),
@@ -440,7 +477,10 @@ async def finance(
         "unallocated_central_expense_by_source": {k: float(v) for k, v in unallocated.items()},
         "org_totals": org_totals,
         "formula": (
-            "direct_revenue=SUM(fee_receipts.amount WHERE cancelled_at IS NULL); "
+            "gross_revenue=SUM(fee_receipts.amount WHERE cancelled_at IS NULL); "
+            "refunds_total=SUM(fee_refunds.amount WHERE status IN ('approved','paid') "
+            "AND COALESCE(paid_at,updated_at) in window); "
+            "direct_revenue=gross_revenue-refunds_total; "
             "direct_expense=SUM(voucher_lines.debit WHERE account_heads.category='EXPENSE' "
             "AND vouchers.status IN ('POSTED','APPROVED') AND cancelled_at IS NULL); "
             "unit net=direct_revenue-direct_expense+allocated_overhead_out-allocated_overhead_in; "
