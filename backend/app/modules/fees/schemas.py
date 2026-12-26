@@ -87,6 +87,9 @@ class FeeCollectRequest(BaseModel):
     academic_year: str | None = Field(None, max_length=7, description="YYYY-YY")
     campus_id: str | None = Field(None, max_length=50)
     remarks: str | None = Field(None, max_length=1000)
+    student_institution_id: str | None = Field(None, max_length=64)
+    beneficiary_institution_id: str | None = Field(None, max_length=64)
+    service_domain: str | None = Field(None, max_length=32)
 
 
 class FeeAdjustRequest(BaseModel):

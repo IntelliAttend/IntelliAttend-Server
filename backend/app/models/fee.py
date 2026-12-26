@@ -36,6 +36,7 @@ from uuid import uuid4
 from sqlalchemy import (
     JSON,
     Boolean,
+    CheckConstraint,
     Date,
     DateTime,
     ForeignKey,
@@ -109,6 +110,10 @@ class FeeHead(Base):
         default="once",
         comment="once | term | month | year - how often this head recurs.",
     )
+    beneficiary_institution_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
+    service_domain: Mapped[str | None] = mapped_column(String(32), nullable=True)
     is_mandatory: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=text("true")
     )
@@ -128,6 +133,11 @@ class FeeHead(Base):
 
     __table_args__ = (
         UniqueConstraint("institution_id", "code", name="uq_fee_heads_tenant_code"),
+        CheckConstraint(
+            "service_domain IS NULL OR service_domain IN "
+            "('tuition', 'hostel', 'transport', 'kitchen', 'stores', 'other')",
+            name="ck_fee_heads_service_domain",
+        ),
     )
 
 

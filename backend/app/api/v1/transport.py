@@ -8,7 +8,7 @@ M1 source). Streaming/WS fan-out lands in M2 — Postgres is the truth.
 import logging
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, Header, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from sqlalchemy import select
 
 from app.core.authorization import AuthContext, authorize
@@ -138,3 +138,116 @@ async def device_track(
     return await TransportService.track(
         device, trip_id=trip_id, limit=min(limit, 2000)
     )
+
+
+# ── Phase 3: shared-service bus passenger assignments ─────────────────
+
+
+@admin_router.get("/passengers")
+async def admin_transport_passengers(
+    bus_device_id: int | None = None,
+    ctx: AuthContext = Depends(authorize()),
+):
+    """Unified bus manifest: provider's bus with each student's true wing."""
+    from app.core.tenancy.shared_services import list_shared_students
+    from app.models.transport import TransportPassenger
+
+    if not ctx.institution_id:
+        raise HTTPException(status_code=403, detail={"error_code": "TENANT_REQUIRED"})
+    factory = get_session_factory()
+    async with factory() as session:
+        stmt = scope_select(select(TransportPassenger), TransportPassenger).where(
+            TransportPassenger.status == "active"
+        )
+        if bus_device_id is not None:
+            stmt = stmt.where(TransportPassenger.bus_device_id == bus_device_id)
+        rows = (await session.execute(stmt)).scalars().all()
+    directory = {
+        s["id"]: s
+        for s in await list_shared_students(ctx.institution_id, "transport")
+    }
+    return [
+        {
+            "id": r.id,
+            "bus_device_id": r.bus_device_id,
+            "student_id": r.student_id,
+            "student_institution_id": r.student_institution_id,
+            "student_name": directory.get(r.student_id, {}).get("full_name"),
+            "admission_no": directory.get(r.student_id, {}).get("admission_no"),
+            "parent_contact": directory.get(r.student_id, {}).get("parent_contact"),
+            "stop_name": r.stop_name,
+            "pickup_point": r.pickup_point,
+            "card_uid": r.card_uid,
+        }
+        for r in rows
+    ]
+
+
+@admin_router.post("/passengers", status_code=201)
+async def admin_create_transport_passenger(
+    body: dict,
+    ctx: AuthContext = Depends(authorize()),
+):
+    from uuid import uuid4
+
+    from app.core.tenancy.shared_services import resolve_shared_student
+    from app.models.transport import BusDevice, TransportPassenger
+
+    if not ctx.institution_id:
+        raise HTTPException(status_code=403, detail={"error_code": "TENANT_REQUIRED"})
+    student_id = str(body.get("student_id") or "")
+    bus_device_id = body.get("bus_device_id")
+    if not student_id or bus_device_id is None:
+        raise HTTPException(status_code=422, detail={"error_code": "FIELDS_REQUIRED"})
+    projection = await resolve_shared_student(
+        ctx.institution_id, "transport", student_id, body.get("student_institution_id")
+    )
+    factory = get_session_factory()
+    async with factory() as session:
+        device = (
+            await session.execute(
+                scope_select(select(BusDevice), BusDevice).where(BusDevice.id == int(bus_device_id))
+            )
+        ).scalar_one_or_none()
+        if device is None:
+            raise HTTPException(status_code=404, detail={"error_code": "BUS_DEVICE_NOT_FOUND"})
+        row = TransportPassenger(
+            id=f"tp_{uuid4().hex[:40]}",
+            institution_id=ctx.institution_id,
+            student_id=student_id,
+            student_institution_id=str(projection["institution_id"]),
+            bus_device_id=int(bus_device_id),
+            stop_name=body.get("stop_name"),
+            pickup_point=body.get("pickup_point"),
+            card_uid=body.get("card_uid"),
+            status="active",
+        )
+        session.add(row)
+        await session.commit()
+        await session.refresh(row)
+        return {"id": row.id, "student_id": student_id,
+                "student_institution_id": str(projection["institution_id"]),
+                "bus_device_id": int(bus_device_id)}
+
+
+@admin_router.delete("/passengers/{passenger_id}")
+async def admin_deactivate_transport_passenger(
+    passenger_id: str,
+    ctx: AuthContext = Depends(authorize()),
+):
+    from app.models.transport import TransportPassenger
+
+    factory = get_session_factory()
+    async with factory() as session:
+        row = (
+            await session.execute(
+                scope_select(select(TransportPassenger), TransportPassenger).where(
+                    TransportPassenger.id == passenger_id
+                )
+            )
+        ).scalar_one_or_none()
+        if row is None:
+            raise HTTPException(status_code=404, detail={"error_code": "PASSENGER_NOT_FOUND"})
+        row.status = "inactive"
+        await session.commit()
+        return {"status": "ok", "id": row.id}

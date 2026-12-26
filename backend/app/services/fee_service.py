@@ -858,6 +858,9 @@ class FeeService:
         remarks: str | None = None,
         academic_year: str | None = None,
         campus_id: str | None = None,
+        student_institution_id: str | None = None,
+        beneficiary_institution_id: str | None = None,
+        service_domain: str | None = None,
         session: AsyncSession | None = None,
     ) -> dict[str, Any]:
         """Take a payment and issue a receipt.
@@ -881,6 +884,9 @@ class FeeService:
                 remarks=remarks,
                 academic_year=academic_year,
                 campus_id=campus_id,
+                student_institution_id=student_institution_id,
+                beneficiary_institution_id=beneficiary_institution_id,
+                service_domain=service_domain,
             )
         factory = get_session_factory()
         async with factory() as own:
@@ -898,6 +904,9 @@ class FeeService:
                 remarks=remarks,
                 academic_year=academic_year,
                 campus_id=campus_id,
+                student_institution_id=student_institution_id,
+                beneficiary_institution_id=beneficiary_institution_id,
+                service_domain=service_domain,
             )
             await own.commit()
             return out
@@ -918,6 +927,9 @@ class FeeService:
         remarks: str | None,
         academic_year: str | None,
         campus_id: str | None,
+        student_institution_id: str | None = None,
+        beneficiary_institution_id: str | None = None,
+        service_domain: str | None = None,
     ) -> dict[str, Any]:
         if amount <= 0:
             raise FeeError("A receipt amount must be positive")
@@ -928,8 +940,19 @@ class FeeService:
         # API-004: existence checks before a receipt is issued. A bogus head
         # or a student who does not exist cannot receive money.
         student = guard_fetch_or_none(await session.get(User, student_id))
-        if student is not None and not student.is_active:
+        resolving_domain = service_domain or "hostel"
+        if student is None and student_institution_id is not None:
+            # Mode B: central provider collecting directly from an authorized consumer student.
+            from app.core.tenancy.shared_services import resolve_shared_student
+
+            collecting_inst = FeeService._tenant_id(session)
+            projection = await resolve_shared_student(
+                collecting_inst, resolving_domain, student_id, student_institution_id
+            )
+            student_institution_id = str(projection["institution_id"])
+        elif student is not None and not student.is_active:
             raise FeeError("STUDENT_INACTIVE")
+        head = None
         if head_id is not None:
             head = guard_fetch_or_none(await session.get(FeeHead, head_id))
             if head is None:
@@ -1020,6 +1043,39 @@ class FeeService:
         stamp_instance(receipt)
         session.add(receipt)
         await session.flush()
+
+        # Additive insert-only inter-unit allocation; fee_receipts is NEVER mutated.
+        from app.models.fee_settlement import FeeReceiptAllocation
+        from app.models.institution import Institution
+
+        head_beneficiary = getattr(head, "beneficiary_institution_id", None)
+        head_domain = getattr(head, "service_domain", None)
+        if head_beneficiary or beneficiary_institution_id or head_domain or service_domain or student_institution_id:
+            collecting_inst = str(receipt.institution_id or FeeService._tenant_id(session))
+            beneficiary_inst = str(head_beneficiary or beneficiary_institution_id or collecting_inst)
+            domain = str(head_domain or service_domain or "tuition")
+            org_row = (
+                await session.execute(
+                    select(Institution.organization_id).where(Institution.id == collecting_inst)
+                )
+            ).scalar_one_or_none()
+            if org_row:
+                from uuid import uuid4
+
+                session.add(
+                    FeeReceiptAllocation(
+                        id=f"fra_{uuid4().hex[:40]}",
+                        organization_id=str(org_row),
+                        receipt_id=receipt.id,
+                        collecting_institution_id=collecting_inst,
+                        beneficiary_institution_id=beneficiary_inst,
+                        student_id=student_id,
+                        student_institution_id=student_institution_id or collecting_inst,
+                        service_domain=domain,
+                        amount=receipt.amount,
+                    )
+                )
+                await session.flush()
 
         await Outbox.publish(
             session,

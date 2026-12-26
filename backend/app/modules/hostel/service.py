@@ -153,6 +153,7 @@ def _allocation_dict(row: HostelAllocation) -> dict:
         "hostel_id": row.hostel_id,
         "seat_id": row.seat_id,
         "student_id": row.student_id,
+        "student_institution_id": getattr(row, "student_institution_id", None),
         "allocated_from": row.allocated_from,
         "allocated_to": row.allocated_to,
         "status": row.status,
@@ -888,7 +889,12 @@ class HostelService:
         seat_id: str,
         student_id: str,
         remarks: str | None = None,
+        student_institution_id: str | None = None,
     ) -> dict:
+        from fastapi import HTTPException as _HTTPException
+
+        from app.core.tenancy.shared_services import resolve_shared_student
+
         factory = get_session_factory()
         async with factory() as session:
             seat = await _get_scoped(
@@ -896,17 +902,18 @@ class HostelService:
             )
             if seat.status != "AVAILABLE":
                 raise ValueError("SEAT_NOT_AVAILABLE")
-            student = (
-                await session.execute(
-                    select(User).where(
-                        User.id == student_id,
-                        User.institution_id == tenant_id,
-                        User.is_active.is_(True),
-                    )
+            try:
+                student = await resolve_shared_student(
+                    tenant_id, "hostel", student_id, student_institution_id,
+                    session_factory=get_session_factory,
                 )
-            ).scalar_one_or_none()
-            if student is None:
-                raise ValueError("STUDENT_NOT_FOUND")
+                student_origin = str(student["institution_id"])
+            except _HTTPException as exc:
+                if exc.status_code == 404:
+                    raise ValueError("STUDENT_NOT_FOUND") from None
+                raise
+            except ValueError:
+                raise ValueError("STUDENT_NOT_FOUND") from None
             existing = (
                 await session.execute(
                     select(HostelAllocation.id).where(
@@ -925,6 +932,7 @@ class HostelService:
                 hostel_id=seat.hostel_id,
                 seat_id=seat.id,
                 student_id=student_id,
+                student_institution_id=student_origin,
                 allocated_from=_now(),
                 status="ACTIVE",
                 allocated_by=actor_id,

@@ -199,7 +199,9 @@ from app.models.notification_master import NotificationMaster
 from app.models.notification_metric import NotificationMetric
 from app.models.notification_preference import NotificationPreference
 from app.models.office_use import StudentOfficeFlag, StudentOfficeUse
+from app.models.fee_settlement import FeeReceiptAllocation, OrgSettlementTransfer
 from app.models.org_cost_allocation import OrgCostAllocation
+from app.models.org_shared_service import OrgSharedService
 from app.models.organization import Organization
 from app.models.organization_domain import OrganizationDomain
 from app.models.organization_member import OrganizationMember
@@ -267,7 +269,7 @@ from app.models.tenant_handover import TenantHandover
 from app.models.tenant_onboarding_record import TenantOnboardingRecord
 from app.models.tenant_setup_draft import TenantSetupDraft
 from app.models.timetable_version import TimetableEntry, TimetableEntryOverride, TimetableVersion
-from app.models.transport import BusBoarding, BusDevice, BusPosition, BusTrip
+from app.models.transport import BusBoarding, BusDevice, BusPosition, BusTrip, TransportPassenger
 from app.models.user import User
 from app.models.user_campus import UserCampus
 from app.models.user_role_assignment import UserRoleAssignment
@@ -382,6 +384,9 @@ __all__ = [
     "TenantSetupDraft",
     "ScopeNode",
     "OrgCostAllocation",
+    "OrgSharedService",
+    "FeeReceiptAllocation",
+    "OrgSettlementTransfer",
     "Organization",
     "OrganizationDomain",
     "OrganizationMember",

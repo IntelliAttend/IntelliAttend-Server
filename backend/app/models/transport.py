@@ -18,9 +18,9 @@ means "unknown" and is stored as NULL — the server stamps received_at
 itself instead of trusting unsynced devices.
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
-from sqlalchemy import BigInteger, Double, ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import BigInteger, Date, Double, ForeignKey, Index, Integer, String, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, UTCDateTime
@@ -189,4 +189,54 @@ class BusPosition(Base):
         UTCDateTime(timezone=True),
         nullable=False,
         default=lambda: datetime.now(UTC),
+    )
+
+
+class TransportPassenger(Base):
+    """A student assigned to a shared bus by its owning (provider) institution.
+
+    `institution_id` is the bus owner / RLS discriminator; `student_institution_id`
+    records the student's true home wing for notifications and settlement.
+    """
+
+    __tablename__ = "transport_passengers"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    student_id: Mapped[str] = mapped_column(
+        String(128), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    student_institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    bus_device_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("bus_devices.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    stop_name: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    pickup_point: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    card_uid: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
+    effective_from: Mapped[date | None] = mapped_column(
+        Date(), nullable=True
+    )
+    effective_to: Mapped[date | None] = mapped_column(
+        Date(), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        UTCDateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        UTCDateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
+    )
+
+    __table_args__ = (
+        Index(
+            "uq_transport_passengers_active_student",
+            "institution_id", "student_id",
+            unique=True,
+            postgresql_where=text("status = 'active'"),
+            sqlite_where=text("status = 'active'"),
+        ),
     )

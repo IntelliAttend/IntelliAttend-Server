@@ -226,6 +226,9 @@ class HostelAllocation(Base):
     student_id: Mapped[str] = mapped_column(
         String(128), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
     )
+    student_institution_id: Mapped[str | None] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
     allocated_from: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
     allocated_to: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="ACTIVE")

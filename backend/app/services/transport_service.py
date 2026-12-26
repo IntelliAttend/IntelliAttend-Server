@@ -232,8 +232,18 @@ class TransportService:
             except Exception:
                 identity = None
             if identity and identity.get("institution_id"):
-                if str(identity["institution_id"]) != str(device.institution_id):
-                    raise HTTPException(status_code=403, detail="CARD_WRONG_TENANT")
+                card_institution = str(identity["institution_id"])
+                if card_institution != str(device.institution_id):
+                    from app.core.tenancy.shared_services import is_authorized_shared_consumer
+
+                    try:
+                        authorized = await is_authorized_shared_consumer(
+                            str(device.institution_id), card_institution, "transport"
+                        )
+                    except Exception:
+                        authorized = False
+                    if not authorized:
+                        raise HTTPException(status_code=403, detail="CARD_WRONG_TENANT")
                 if not identity.get("active"):
                     raise HTTPException(
                         status_code=403,

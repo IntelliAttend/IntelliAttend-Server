@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Any
 from uuid import uuid4
@@ -25,6 +25,7 @@ from app.models.org_cost_allocation import OrgCostAllocation
 from app.models.platform_audit import PlatformAuditEvent
 from app.modules.org import service
 from app.modules.org.schemas import CostAllocationCreate, CostAllocationUpdate
+from app.modules.org.service import _money
 
 router = APIRouter(prefix="/api/v1/org", tags=["Organization Overview"])
 
@@ -309,3 +310,285 @@ async def delete_cost_allocation(
             _audit(session, ctx, "ORG_COST_ALLOCATION_DEACTIVATED", {"rule_id": row.id})
             await session.commit()
             return {"status": "ok", "id": row.id}
+
+
+# ── Phase 3: Shared Services & Inter-Unit Settlements ─────────────────
+
+
+def _serialize_shared_service(r: Any) -> dict[str, Any]:
+    return {
+        "id": r.id,
+        "organization_id": r.organization_id,
+        "service_domain": r.service_domain,
+        "provider_institution_id": r.provider_institution_id,
+        "consumer_institution_id": r.consumer_institution_id,
+        "status": r.status,
+        "billing_mode": r.billing_mode,
+    }
+
+
+@router.get("/shared-services")
+async def list_shared_services(ctx: OrgAuthContext = Depends(authorize_org(ALL_ORG_ROLES))):
+    from app.models.org_shared_service import OrgSharedService
+
+    async with org_read_session(ctx, endpoint="/api/v1/org/shared-services") as (session, _v, _ids):
+        rows = (
+            await session.execute(
+                select(OrgSharedService)
+                .where(  # audit-exempt: org-scoped shared services filtered by organization_id
+                    OrgSharedService.organization_id == ctx.organization_id
+                )
+                .order_by(OrgSharedService.service_domain, OrgSharedService.provider_institution_id)
+            )
+        ).scalars().all()
+        return [_serialize_shared_service(r) for r in rows]
+
+
+@router.post("/shared-services", status_code=status.HTTP_201_CREATED)
+async def create_shared_service(
+    body: dict,
+    ctx: OrgAuthContext = Depends(authorize_org(WRITE_ORG_ROLES)),
+):
+    from app.core.database import get_session_factory
+    from app.models.org_shared_service import OrgSharedService
+
+    provider = str(body.get("provider_institution_id") or "")
+    consumer = str(body.get("consumer_institution_id") or "")
+    domain = str(body.get("service_domain") or "")
+    billing = str(body.get("billing_mode") or "wing_collected")
+    if domain not in ("transport", "hostel", "kitchen", "stores"):
+        raise HTTPException(status_code=422, detail={"error_code": "INVALID_SERVICE_DOMAIN"})
+    if billing not in ("wing_collected", "provider_direct"):
+        raise HTTPException(status_code=422, detail={"error_code": "INVALID_BILLING_MODE"})
+    if provider == consumer or not provider or not consumer:
+        raise HTTPException(status_code=422, detail={"error_code": "INVALID_SHARED_SERVICE_PAIR"})
+
+    with system_context("org-shared-service-write"):
+        factory = get_session_factory()
+        async with factory() as session:
+            verified = await _verified_org_institutions(session, ctx.organization_id)
+            if provider not in verified or consumer not in verified:
+                raise HTTPException(status_code=403, detail={"error_code": "TENANT_MISMATCH"})
+            row = OrgSharedService(
+                id=f"oss_{uuid4().hex[:40]}",
+                organization_id=ctx.organization_id,
+                service_domain=domain,
+                provider_institution_id=provider,
+                consumer_institution_id=consumer,
+                status="active",
+                billing_mode=billing,
+                created_by=ctx.uid,
+            )
+            session.add(row)
+            _audit(session, ctx, "ORG_SHARED_SERVICE_CREATED", {"link_id": row.id, "service_domain": domain})
+            try:
+                await session.commit()
+            except IntegrityError:
+                await session.rollback()
+                raise HTTPException(status_code=409, detail={"error_code": "DUPLICATE_SHARED_SERVICE"})
+            await session.refresh(row)
+            return _serialize_shared_service(row)
+
+
+@router.patch("/shared-services/{link_id}")
+async def patch_shared_service(
+    link_id: str,
+    body: dict,
+    ctx: OrgAuthContext = Depends(authorize_org(WRITE_ORG_ROLES)),
+):
+    from app.core.database import get_session_factory
+    from app.models.org_shared_service import OrgSharedService
+
+    with system_context("org-shared-service-write"):
+        factory = get_session_factory()
+        async with factory() as session:
+            row = await session.get(  # audit-exempt: org-scoped shared service checked against ctx.organization_id
+                OrgSharedService, link_id
+            )
+            if row is None or row.organization_id != ctx.organization_id:
+                raise HTTPException(status_code=404, detail={"error_code": "SHARED_SERVICE_NOT_FOUND"})
+            if "status" in body:
+                if body["status"] not in ("active", "suspended", "revoked"):
+                    raise HTTPException(status_code=422, detail={"error_code": "INVALID_STATUS"})
+                row.status = body["status"]
+            if "billing_mode" in body:
+                if body["billing_mode"] not in ("wing_collected", "provider_direct"):
+                    raise HTTPException(status_code=422, detail={"error_code": "INVALID_BILLING_MODE"})
+                row.billing_mode = body["billing_mode"]
+            _audit(session, ctx, "ORG_SHARED_SERVICE_UPDATED", {"link_id": row.id})
+            await session.commit()
+            return _serialize_shared_service(row)
+
+
+@router.delete("/shared-services/{link_id}")
+async def delete_shared_service(
+    link_id: str,
+    ctx: OrgAuthContext = Depends(authorize_org(WRITE_ORG_ROLES)),
+):
+    from app.core.database import get_session_factory
+    from app.models.org_shared_service import OrgSharedService
+
+    with system_context("org-shared-service-write"):
+        factory = get_session_factory()
+        async with factory() as session:
+            row = await session.get(  # audit-exempt: org-scoped shared service checked against ctx.organization_id
+                OrgSharedService, link_id
+            )
+            if row is None or row.organization_id != ctx.organization_id:
+                raise HTTPException(status_code=404, detail={"error_code": "SHARED_SERVICE_NOT_FOUND"})
+            row.status = "revoked"
+            _audit(session, ctx, "ORG_SHARED_SERVICE_REVOKED", {"link_id": row.id})
+            await session.commit()
+            return {"status": "ok", "id": row.id}
+
+
+@router.get("/shared-services/{service_domain}/students")
+async def shared_service_students(
+    service_domain: str,
+    provider_institution_id: str = Query(...),
+    ctx: OrgAuthContext = Depends(authorize_org(ALL_ORG_ROLES)),
+):
+    """Read-only student directory across provider + authorized consumer wings."""
+    from app.core.tenancy.shared_services import list_shared_students
+
+    async with org_read_session(
+        ctx, [provider_institution_id], endpoint="/api/v1/org/shared-services/students"
+    ) as (_session, _verified, _ids):
+        students = await list_shared_students(provider_institution_id, service_domain)
+        return {"provider_institution_id": provider_institution_id,
+                "service_domain": service_domain, "students": students}
+
+
+@router.get("/overview/settlements")
+async def overview_settlements(
+    from_date: date | None = None,
+    to_date: date | None = None,
+    ctx: OrgAuthContext = Depends(authorize_org(ALL_ORG_ROLES)),
+):
+    from app.models.fee import FeeReceipt
+    from app.models.fee_settlement import FeeReceiptAllocation, OrgSettlementTransfer
+
+    start, end = _default_range(from_date, to_date)
+    async with org_read_session(ctx, endpoint="/api/v1/org/overview/settlements") as (session, _v, verified_ids):
+        collected = (
+            await session.execute(
+                select(
+                    FeeReceiptAllocation.collecting_institution_id,
+                    FeeReceiptAllocation.beneficiary_institution_id,
+                    FeeReceiptAllocation.service_domain,
+                    func.sum(FeeReceiptAllocation.amount),
+                )
+                .join(FeeReceipt, FeeReceipt.id == FeeReceiptAllocation.receipt_id)
+                .where(
+                    FeeReceiptAllocation.organization_id == ctx.organization_id,
+                    FeeReceiptAllocation.collecting_institution_id != FeeReceiptAllocation.beneficiary_institution_id,
+                    FeeReceipt.cancelled_at.is_(None),
+                    FeeReceipt.received_at >= datetime.combine(start, time.min).replace(tzinfo=None),
+                    FeeReceipt.received_at <= datetime.combine(end, time.max).replace(tzinfo=None),
+                )
+                .group_by(
+                    FeeReceiptAllocation.collecting_institution_id,
+                    FeeReceiptAllocation.beneficiary_institution_id,
+                    FeeReceiptAllocation.service_domain,
+                )
+            )
+        ).all()
+        settled = (
+            await session.execute(
+                select(
+                    OrgSettlementTransfer.from_institution_id,
+                    OrgSettlementTransfer.to_institution_id,
+                    OrgSettlementTransfer.service_domain,
+                    func.sum(OrgSettlementTransfer.amount),
+                )
+                .where(
+                    OrgSettlementTransfer.organization_id == ctx.organization_id,
+                    OrgSettlementTransfer.transfer_date >= start,
+                    OrgSettlementTransfer.transfer_date <= end,
+                )
+                .group_by(
+                    OrgSettlementTransfer.from_institution_id,
+                    OrgSettlementTransfer.to_institution_id,
+                    OrgSettlementTransfer.service_domain,
+                )
+            )
+        ).all()
+    keys = {
+        (str(c), str(b), str(d))
+        for c, b, d, _amt in collected
+        if c in verified_ids and b in verified_ids
+    } | {
+        (str(f), str(t), str(d))
+        for f, t, d, _amt in settled
+        if f in verified_ids and t in verified_ids
+    }
+    col_map = {(str(c), str(b), str(d)): _money(a) for c, b, d, a in collected}
+    set_map = {(str(f), str(t), str(d)): _money(a) for f, t, d, a in settled}
+    rows = []
+    for c, b, d in sorted(keys):
+        amount_collected = col_map.get((c, b, d), Decimal("0"))
+        amount_settled = set_map.get((c, b, d), Decimal("0"))
+        rows.append({
+            "collecting_institution_id": c,
+            "beneficiary_institution_id": b,
+            "service_domain": d,
+            "collected_on_behalf": float(amount_collected),
+            "settled_amount": float(amount_settled),
+            "net_payable_balance": float(amount_collected - amount_settled),
+        })
+    return {
+        "organization": {"id": ctx.organization_id},
+        "date_range": {"from_date": start.isoformat(), "to_date": end.isoformat()},
+        "rows": rows,
+        "totals": {
+            "collected_on_behalf": float(sum((Decimal(str(r["collected_on_behalf"])) for r in rows), Decimal("0"))),
+            "settled_amount": float(sum((Decimal(str(r["settled_amount"])) for r in rows), Decimal("0"))),
+            "net_payable_balance": float(sum((Decimal(str(r["net_payable_balance"])) for r in rows), Decimal("0"))),
+        },
+    }
+
+
+@router.post("/settlement-transfers", status_code=status.HTTP_201_CREATED)
+async def create_settlement_transfer(
+    body: dict,
+    ctx: OrgAuthContext = Depends(authorize_org(WRITE_ORG_ROLES)),
+):
+    from app.core.database import get_session_factory
+    from app.models.fee_settlement import OrgSettlementTransfer
+
+    from_id = str(body.get("from_institution_id") or "")
+    to_id = str(body.get("to_institution_id") or "")
+    domain = str(body.get("service_domain") or "")
+    amount = Decimal(str(body.get("amount") or "0"))
+    if domain not in ("tuition", "hostel", "transport", "kitchen", "stores", "other"):
+        raise HTTPException(status_code=422, detail={"error_code": "INVALID_SERVICE_DOMAIN"})
+    if amount <= 0:
+        raise HTTPException(status_code=422, detail={"error_code": "INVALID_AMOUNT"})
+    if from_id == to_id or not from_id or not to_id:
+        raise HTTPException(status_code=422, detail={"error_code": "INVALID_TRANSFER_PAIR"})
+    transfer_date = date.fromisoformat(str(body.get("transfer_date") or utc_now().date().isoformat()))
+    with system_context("org-settlement-write"):
+        factory = get_session_factory()
+        async with factory() as session:
+            verified = await _verified_org_institutions(session, ctx.organization_id)
+            if from_id not in verified or to_id not in verified:
+                raise HTTPException(status_code=403, detail={"error_code": "TENANT_MISMATCH"})
+            row = OrgSettlementTransfer(
+                id=f"ost_{uuid4().hex[:40]}",
+                organization_id=ctx.organization_id,
+                from_institution_id=from_id,
+                to_institution_id=to_id,
+                service_domain=domain,
+                amount=amount,
+                transfer_date=transfer_date,
+                reference_no=body.get("reference_no"),
+                notes=body.get("notes"),
+                recorded_by=ctx.uid,
+            )
+            session.add(row)
+            _audit(session, ctx, "ORG_SETTLEMENT_TRANSFER_RECORDED", {"transfer_id": row.id})
+            await session.commit()
+            await session.refresh(row)
+            return {"id": row.id, "from_institution_id": from_id, "to_institution_id": to_id,
+                    "service_domain": domain, "amount": float(amount),
+                    "transfer_date": transfer_date.isoformat()}

@@ -430,7 +430,7 @@ async def finance(
         "allocated_overhead_in": float(sum((Decimal(str(u["allocated_overhead_in"])) for u in units), ZERO)),
         "allocated_overhead_out": float(sum((Decimal(str(u["allocated_overhead_out"])) for u in units), ZERO)),
         "unallocated_central_expense": _out(total_unallocated),
-        "net_surplus": _out(total_net - total_unallocated),
+        "net_surplus": _out(total_net),
     }
     return {
         "organization": {"id": org_ctx.organization_id},
@@ -444,6 +444,8 @@ async def finance(
             "direct_expense=SUM(voucher_lines.debit WHERE account_heads.category='EXPENSE' "
             "AND vouchers.status IN ('POSTED','APPROVED') AND cancelled_at IS NULL); "
             "unit net=direct_revenue-direct_expense+allocated_overhead_out-allocated_overhead_in; "
-            "org net=SUM(unit nets)-unallocated_central_expense"
+            "org net=SUM(unit nets)=org direct_revenue-org direct_expense; "
+            "unallocated_central_expense=SUM(source_expense-allocated_overhead_out) "
+            "is a reconciliation KPI, NOT subtracted from org net"
         ),
     }

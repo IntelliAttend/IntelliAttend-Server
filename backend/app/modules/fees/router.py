@@ -244,6 +244,9 @@ async def collect(
                     academic_year=body.academic_year,
                     remarks=body.remarks,
                     campus_id=body.campus_id,
+                    student_institution_id=body.student_institution_id,
+                    beneficiary_institution_id=body.beneficiary_institution_id,
+                    service_domain=body.service_domain,
                 )
                 await complete_idempotency(
                     session, record, status_code=200, response_body=result

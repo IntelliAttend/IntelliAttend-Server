@@ -204,6 +204,9 @@ class HostelMember(Base):
     user_id: Mapped[str | None] = mapped_column(
         String(128), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    student_institution_id: Mapped[str | None] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
     full_name: Mapped[str] = mapped_column(String(150), nullable=False)
     member_code: Mapped[str] = mapped_column(String(60), nullable=False)
     member_type: Mapped[str] = mapped_column(String(30), nullable=False, default="STUDENT")

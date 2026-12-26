@@ -306,8 +306,11 @@ async def test_finance_pnl_allocation_methods_and_reconciliation(db_factory):
         assert by_id[INST_PRIMARY]["allocated_overhead_in"] == 400.0
         assert by_id[INST_CENTRAL]["allocated_overhead_out"] == 700.0
         assert data["org_totals"]["unallocated_central_expense"] == 0.0
-        assert sum(u["net_surplus"] for u in data["units"]) - data["org_totals"]["unallocated_central_expense"] == pytest.approx(
+        assert sum(u["net_surplus"] for u in data["units"]) == pytest.approx(
             data["org_totals"]["net_surplus"]
+        )
+        assert data["org_totals"]["net_surplus"] == pytest.approx(
+            data["org_totals"]["direct_revenue"] - data["org_totals"]["direct_expense"]
         )
 
         # headcount_proportional with a zero-student target: no ZeroDivisionError
@@ -323,7 +326,7 @@ async def test_finance_pnl_allocation_methods_and_reconciliation(db_factory):
             await s.commit()
         r = client.get("/api/v1/org/overview/finance", headers=_h())
         assert r.status_code == 200
-        assert sum(u["net_surplus"] for u in r.json()["units"]) - r.json()["org_totals"]["unallocated_central_expense"] == pytest.approx(
+        assert sum(u["net_surplus"] for u in r.json()["units"]) == pytest.approx(
             r.json()["org_totals"]["net_surplus"]
         )
     finally:
@@ -379,7 +382,7 @@ def test_phase2_migration_head_and_no_rls_changes():
     from alembic.script import ScriptDirectory
 
     script = ScriptDirectory.from_config(Config(str(Path(__file__).resolve().parents[2] / "alembic.ini")))
-    assert script.get_current_head() == "qa0116_org_cost_allocations"
+    assert script.get_current_head() == "qa0117_org_shared_services"
     path = Path(__file__).resolve().parents[2] / "alembic" / "versions" / "qa0116_org_cost_allocations.py"
     spec = importlib.util.spec_from_file_location("qa0116_org_cost_allocations", path)
     mod = importlib.util.module_from_spec(spec)

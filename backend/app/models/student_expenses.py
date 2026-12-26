@@ -285,6 +285,9 @@ class MessAttendance(Base):
         String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=False, index=True
     )
     student_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    student_institution_id: Mapped[str | None] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
     admission_no: Mapped[str | None] = mapped_column(String(40), nullable=True)
     student_name: Mapped[str] = mapped_column(String(150), nullable=False)
     hostel_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("hostels.id", ondelete="SET NULL"), nullable=True, index=True)
