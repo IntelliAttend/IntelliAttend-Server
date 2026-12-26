@@ -10,6 +10,7 @@ JSON it is copied into the new column. Downgrade leaves the column in place
 """
 
 import sqlalchemy as sa
+
 from alembic import op
 
 revision = "0064_audit_reason_column"
@@ -64,10 +65,10 @@ def upgrade() -> None:
         # replaying history over an already-guarded schema (e.g. staging,
         # which reached 0117 along the school-dev lineage before this
         # migration ever ran) the backfill UPDATE would trip that trigger.
-        # A dump restore has the same problem and solves it the same way:
-        # disable trigger enforcement for this session's transaction while
-        # the backfill writes. Requires superuser or rds_superuser.
-        op.execute("SET LOCAL session_replication_role = replica")
+        # A dump restore has the same problem. Disable user triggers per table
+        # (owner-level, no superuser needed) for this transaction's backfill.
+        for table in present_tables:
+            op.execute(f"ALTER TABLE {table} DISABLE TRIGGER USER")
         for table in present_tables:
             op.execute(
                 sa.text(
@@ -75,7 +76,8 @@ def upgrade() -> None:
                     "WHERE detail->>'reason' IS NOT NULL"
                 )
             )
-        op.execute("SET LOCAL session_replication_role = DEFAULT")
+        for table in present_tables:
+            op.execute(f"ALTER TABLE {table} ENABLE TRIGGER USER")
 
 
 def downgrade() -> None:
