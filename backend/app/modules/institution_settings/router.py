@@ -121,6 +121,12 @@ async def update_institution_identity(
         if inst is None:
             raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
         new_type = body.institution_type or inst.institution_type
+        # G-06: institution type is a legal identity fact once the tenant is live.
+        if inst.status == "active" and body.institution_type and str(body.institution_type) != str(inst.institution_type):
+            raise HTTPException(
+                status_code=409,
+                detail={"error_code": "INSTITUTION_TYPE_LOCKED", "message": "institution_type cannot be changed after activation"},
+            )
         new_archetype = body.archetype or TYPE_TO_ARCHETYPE.get(str(new_type), "")
         if not new_archetype:
             raise HTTPException(status_code=400, detail={"error_code": "UNKNOWN_INSTITUTION_TYPE"})
@@ -138,13 +144,24 @@ async def update_institution_identity(
         if rule not in ("annual_grade", "credit_based"):
             raise HTTPException(status_code=400, detail={"error_code": "INVALID_PROGRESSION_RULE"})
         inst.progression_rule = rule
-        for key, value in (
+        from app.core.settings import InvalidSettingValueError
+
+        settings_to_write: list[tuple[str, object]] = [
             ("tenant_archetype", new_archetype),
             ("progression_rule", rule),
             ("institution_bands", bands),
-            ("institution_subtype", subtype or ""),
-        ):
-            await set_setting(key, value, session=session, actor_id=ctx.user_id)
+        ]
+        # Only write institution_subtype when a non-empty value was resolved.
+        if subtype and str(subtype).strip():
+            settings_to_write.append(("institution_subtype", str(subtype).strip()))
+        try:
+            for key, value in settings_to_write:
+                await set_setting(key, value, session=session, actor_id=ctx.user_id)
+        except InvalidSettingValueError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail={"error_code": "INVALID_SETTING", "message": str(exc)},
+            ) from exc
         await session.commit()
         return {
             "institution_type": str(new_type),

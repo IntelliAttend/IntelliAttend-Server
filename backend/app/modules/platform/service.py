@@ -330,6 +330,7 @@ async def catalog(session: Any) -> list[dict[str, Any]]:
 async def create_institution(
     session: Any, *, name: str, slug: str, timezone: str, plan: str | None = None,
     modules: list[str] | None = None,
+    organization_id: str | None = None, unit_type: str = "academic",
     actor_id: str, actor_email: str | None, reason: str | None = None,
 ) -> dict[str, Any]:
     """Onboard one tenant: identity + default domain + explicitly granted modules.
@@ -365,10 +366,48 @@ async def create_institution(
         granted = ["admin_console"]
         plan_code = None
     now = datetime.now(UTC)
+    if organization_id is None:
+        # Standalone institutions still belong to a 1:1 Organization.
+        from app.models.organization import Organization
+
+        organization_id = f"org_{uuid.uuid4().hex[:40]}"
+        session.add(
+            Organization(
+                id=organization_id,
+                name=name,
+                slug=f"org-{slug}"[:100],
+                status="active",
+                created_at=now,
+                updated_at=now,
+            )
+        )
     inst = Institution(
-        id=slug, slug=slug, name=name, timezone=timezone, status="provisioning"
+        id=slug, slug=slug, name=name, timezone=timezone, status="provisioning",
+        organization_id=organization_id, unit_type=unit_type,
     )
     session.add(inst)
+    # Every new unit starts with an active Indian FY so Accounts/Fees voucher
+    # numbering works on a fresh production DB without manual master seeding.
+    from datetime import date
+
+    from app.models.accounts import FinancialYear
+
+    today = now.date()
+    fy_start = date(today.year if today.month >= 4 else today.year - 1, 4, 1)
+    fy_end = date(fy_start.year + 1, 3, 31)
+    fy_code = f"FY{fy_start.year % 100:02d}-{fy_end.year % 100:02d}"
+    session.add(
+        FinancialYear(
+            id=f"fy_{uuid.uuid4().hex[:24]}",
+            institution_id=slug,
+            code=fy_code,
+            name=f"Financial Year {fy_code}",
+            starts_on=fy_start,
+            ends_on=fy_end,
+            is_active=True,
+            created_at=now,
+        )
+    )
     session.add(
         InstitutionDomain(
             id=f"dom_{uuid.uuid4().hex[:24]}",

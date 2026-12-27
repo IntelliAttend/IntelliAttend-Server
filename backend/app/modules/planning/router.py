@@ -45,8 +45,13 @@ def _tenant(ctx: AuthContext) -> str:
 
 
 def _require_admin(ctx: AuthContext) -> None:
-    if (getattr(ctx, "role", "") or "").lower() != "admin":
-        raise HTTPException(status_code=403, detail="Only an administrator may edit planning grids")
+    # Permission-based, not legacy role-name based: institution_admin and
+    # org_admin with CONFIG_UPDATE can manage planning grids (G-05/G-07).
+    from app.core.rbac.permissions import Permission
+    from app.core.rbac.policies import has_permission
+
+    if not ctx.institution_id or not has_permission(ctx.role, Permission.CONFIG_UPDATE):
+        raise HTTPException(status_code=403, detail="CONFIG_UPDATE permission required to edit planning grids")
 
 
 def _bad(exc: ValueError) -> HTTPException:
