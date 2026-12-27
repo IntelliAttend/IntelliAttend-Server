@@ -113,9 +113,9 @@ async def test_g18_fresh_unit_has_active_financial_year_and_series():
 
 def test_g02_academic_readiness_steps_non_blocking():
     by_key = {s.key: s for s in ONBOARDING_STEPS}
-    for key in ("structure", "time", "timetable", "smoke"):
+    for key in ("structure", "time", "timetable", "smoke", "archetype", "people"):
         assert by_key[key].mandatory is False
-    for key in ("identity", "archetype", "modules", "people"):
+    for key in ("identity", "modules", "statutory_pending"):
         assert by_key[key].mandatory is True
 
 

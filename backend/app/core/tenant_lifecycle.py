@@ -300,6 +300,7 @@ ONBOARDING_STEPS: Final[tuple[Step, ...]] = (
     Step(
         key="archetype",
         label="An archetype preset has been chosen",
+        mandatory=False,  # non-blocking onboarding progress (G-02)
         remedy="Choose k12_school, engineering_college, university or coaching_center.",
     ),
     Step(
@@ -322,6 +323,7 @@ ONBOARDING_STEPS: Final[tuple[Step, ...]] = (
     Step(
         key="people",
         label="At least one staff account exists",
+        mandatory=False,  # non-blocking onboarding progress (G-02)
         remedy="Import or create the tenant's first administrator.",
     ),
     Step(
