@@ -414,15 +414,11 @@ async def create_institution(
     # financial_years has FORCE RLS with no platform bypass (G-19): bind the
     # GUC to the new tenant for this transaction so the FY insert is permitted.
     if getattr(session.bind, "dialect", None) and session.bind.dialect.name == "postgresql":
-        with session.no_autoflush:
-            await session.execute(
-                sa.text("SELECT set_config('app.current_institution_id', :tid, true)"), {"tid": slug}
-            )
+        from app.core.tenant_session import bind_tenant_for_seed, unbind_tenant_for_seed
+
+        await bind_tenant_for_seed(session, slug)
         await session.flush()
-        with session.no_autoflush:
-            await session.execute(
-                sa.text("SELECT set_config('app.current_institution_id', '', true)")
-            )
+        await unbind_tenant_for_seed(session)
     session.add(
         InstitutionDomain(
             id=f"dom_{uuid.uuid4().hex[:24]}",

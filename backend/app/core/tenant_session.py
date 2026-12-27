@@ -135,6 +135,26 @@ def set_tenant_on_begin(session, transaction, connection) -> None:
         raise
 
 
+async def bind_tenant_for_seed(session, institution_id: str) -> None:
+    """Bind the tenant GUC for a provisioning insert in an already-open transaction.
+
+    Used when creating a brand-new tenant (G-19): tables with FORCE RLS and no
+    platform bypass, such as financial_years, must be seeded with the new
+    institution's own GUC. Always paired with ``unbind_tenant_for_seed`` after
+    the seed flush.
+    """
+    with session.no_autoflush:
+        await session.execute(
+            text(f"SELECT set_config('{TENANT_VAR}', :inst, true)"), {"inst": institution_id}
+        )
+
+
+async def unbind_tenant_for_seed(session) -> None:
+    """Clear the provisioning GUC so later statements in the session fail closed."""
+    with session.no_autoflush:
+        await session.execute(text(f"SELECT set_config('{TENANT_VAR}', '', true)"))
+
+
 def enforce_platform_audit(session) -> None:
     """Block a platform-context commit without an audit row in the transaction.
 
