@@ -267,9 +267,8 @@ async def publish_onboarding(
     )
 
 
-_HANDOVER_MODULES: tuple[str, ...] = (
-    "admin_console", "admissions", "attendance_core", "fees", "examinations",
-)
+# Handover never grants paid modules; Super Admin explicitly controls switches.
+_HANDOVER_MODULES: tuple[str, ...] = ("admin_console",)
 
 
 async def handover_onboarding(

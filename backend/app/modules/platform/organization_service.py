@@ -268,7 +268,8 @@ async def create_institution_under_organization(
     name: str,
     slug: str,
     timezone: str,
-    plan: str,
+    plan: str | None,
+    modules: list[str] | None,
     unit_type: str,
     institution_type: str,
     actor_id: str,
@@ -287,7 +288,7 @@ async def create_institution_under_organization(
     from app.modules.platform import service as platform_service
 
     result = await platform_service.create_institution(
-        session, name=name, slug=slug, timezone=timezone, plan=plan,
+        session, name=name, slug=slug, timezone=timezone, plan=plan, modules=modules,
         actor_id=actor_id, actor_email=actor_email,
     )
     inst = await session.get(Institution, slug)

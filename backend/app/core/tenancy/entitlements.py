@@ -98,7 +98,8 @@ CATALOG: dict[Module, ModuleSpec] = {
     ),
     Module.ADMIN_CONSOLE: ModuleSpec(
         Module.ADMIN_CONSOLE,
-        frozenset({Module.ATTENDANCE_CORE}),
+        # Setup shell must work on a zero-optional-by-default tenant.
+        frozenset(),
         ("Admin",),
         ModuleStatus.SHIPPING,
         "Operator surface for the academic graph: timetable, sessions, people, reports.",

@@ -249,7 +249,8 @@ async def create_institution(body: CreateInstitutionRequest, ctx: AuthContext = 
     factory = get_session_factory()
     async with factory() as session:
         return await service.create_institution(
-            session, name=body.name, slug=body.slug, timezone=body.timezone, plan=body.plan,
+            session, name=body.name, slug=body.slug, timezone=body.timezone,
+            plan=body.plan, modules=body.modules,
             actor_id=actor_id, actor_email=actor_email,
         )
 
@@ -1397,7 +1398,8 @@ class CreateOrgInstitutionBody(BaseModel):
     name: str
     slug: str
     timezone: str = settings.DEFAULT_INSTITUTION_TIMEZONE
-    plan: str = "campus_core"
+    plan: str | None = None
+    modules: list[str] | None = None
     unit_type: str = "academic"
     institution_type: str = "k12"
 
@@ -1461,8 +1463,9 @@ async def create_org_institution(
     async with factory() as session:
         return await org_service.create_institution_under_organization(
             session, organization_id=organization_id, name=body.name, slug=body.slug,
-            timezone=body.timezone, plan=body.plan, unit_type=body.unit_type,
-            institution_type=body.institution_type, actor_id=ctx.user_id, actor_email=ctx.email,
+            timezone=body.timezone, plan=body.plan, modules=body.modules,
+            unit_type=body.unit_type, institution_type=body.institution_type,
+            actor_id=ctx.user_id, actor_email=ctx.email,
         )
 
 
