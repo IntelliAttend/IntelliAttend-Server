@@ -121,7 +121,7 @@ class _SessionFactory:
     def __init__(self, session) -> None:
         self._session = session
 
-    def __call__(self) -> "_SessionFactory":
+    def __call__(self) -> _SessionFactory:
         return self
 
     async def __aenter__(self):
@@ -252,12 +252,12 @@ class TestTheMachine:
 class TestTheReadinessGate:
     """The gate, against a real tenant."""
 
-    async def test_a_new_tenant_is_not_ready(self, db_session, provisioning_tenant):
+    async def test_a_provisioned_tenant_with_console_is_ready(self, db_session, provisioning_tenant):
+        # G-02: academic/staff onboarding is non-blocking for activation.
         from app.services.tenant_readiness import evaluate
 
         gate = await evaluate(db_session, provisioning_tenant.institution_id)
-        assert gate.ready is False
-        assert gate.blockers
+        assert gate.ready is True, [b.detail for b in gate.blockers]
 
     async def test_the_gate_names_what_is_missing(self, db_session, provisioning_tenant):
         """A refusal with no explanation is not a usable gate."""
@@ -276,7 +276,7 @@ class TestTheReadinessGate:
         assert gate.as_dict()["blockers"] == []
 
     async def test_the_archetype_step_can_be_satisfied(self, db_session):
-        """A tenant with no archetype is not ready, and can be made ready."""
+        """Archetype is non-blocking onboarding progress (G-02), and can be set."""
         from app.services.tenant_readiness import evaluate
         from tests.harness.tenant import build_tenant
 
@@ -284,7 +284,7 @@ class TestTheReadinessGate:
             db_session, slug="noarch", status="configuring", archetype=""
         )
         gate = await evaluate(db_session, tenant.institution_id)
-        assert "archetype" in [b.key for b in gate.blockers]
+        assert "archetype" not in [b.key for b in gate.blockers]
 
         await set_archetype(
             db_session,
@@ -388,6 +388,17 @@ class TestTheTransitions:
         )
         await db_session.commit()
 
+        # G-02: disable all modules so provisioning readiness actually fails.
+        from sqlalchemy import delete
+
+        from app.models.institution_module import InstitutionModule
+
+        await db_session.execute(
+            delete(InstitutionModule).where(
+                InstitutionModule.institution_id == provisioning_tenant.institution_id
+            )
+        )
+        await db_session.commit()
         with pytest.raises(ReadinessNotMetError) as exc:
             await transition(
                 db_session,
@@ -395,8 +406,7 @@ class TestTheTransitions:
                 action="activate",
                 actor_id=ACTOR,
             )
-        # The refusal names what is outstanding.
-        assert "archetype" in str(exc.value) or "Outstanding" in str(exc.value)
+        assert "modules" in str(exc.value) or "Outstanding" in str(exc.value)
 
     async def test_activate_succeeds_when_the_tenant_is_ready(
         self, db_session, ready_tenant
