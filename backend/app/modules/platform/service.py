@@ -18,6 +18,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import sqlalchemy as sa
 from fastapi import HTTPException
 from sqlalchemy import func, select
 
@@ -408,6 +409,18 @@ async def create_institution(
             created_at=now,
         )
     )
+    # financial_years has FORCE RLS with no platform bypass (G-19): bind the
+    # GUC to the new tenant for this transaction so the FY insert is permitted.
+    if getattr(session.bind, "dialect", None) and session.bind.dialect.name == "postgresql":
+        with session.no_autoflush:
+            await session.execute(
+                sa.text("SELECT set_config('app.current_institution_id', :tid, true)"), {"tid": slug}
+            )
+        await session.flush()
+        with session.no_autoflush:
+            await session.execute(
+                sa.text("SELECT set_config('app.current_institution_id', '', true)")
+            )
     session.add(
         InstitutionDomain(
             id=f"dom_{uuid.uuid4().hex[:24]}",
