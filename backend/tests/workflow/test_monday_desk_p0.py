@@ -223,6 +223,7 @@ def _fresh_global_engine():
 @pytest.fixture
 async def desk_engine():
     from app.models.idempotency import IdempotencyKey  # noqa: F401 - register table
+    from app.models.institution_setting import InstitutionSetting  # noqa: F401 - register table
 
     eng = create_async_engine(
         "sqlite+aiosqlite:///:memory:",
