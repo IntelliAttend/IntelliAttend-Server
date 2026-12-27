@@ -98,7 +98,6 @@ CATALOG: dict[Module, ModuleSpec] = {
     ),
     Module.ADMIN_CONSOLE: ModuleSpec(
         Module.ADMIN_CONSOLE,
-        # Setup shell must work on a zero-optional-by-default tenant.
         frozenset(),
         ("Admin",),
         ModuleStatus.SHIPPING,
