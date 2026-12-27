@@ -420,6 +420,10 @@ ROLE_PERMISSIONS: dict[str, list[Permission]] = {
         Permission.DEPARTMENT_VIEW,
         Permission.ACADEMIC_VIEW,
         Permission.STUDENT_VIEW,
+        # Institution defaults read (GET /institution/settings): the wizard
+        # and shell terminology/admission-type/quota dropdowns are fed from
+        # it. Read-only — CONFIG_UPDATE stays denied.
+        Permission.CONFIG_VIEW,
     ],
 }
 

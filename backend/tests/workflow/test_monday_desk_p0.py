@@ -175,6 +175,9 @@ def test_f3_accountant_role_is_least_privilege():
         Permission.REPORT_VIEW.value,
         Permission.DEPARTMENT_VIEW.value,
         Permission.ACADEMIC_VIEW.value,
+        # Read-only institution settings: feeds wizard/shell dropdowns
+        # (GET /institution/settings). CONFIG_UPDATE stays denied below.
+        Permission.CONFIG_VIEW.value,
     } <= grants
     assert not (grants & {
         Permission.CONFIG_UPDATE.value,
@@ -377,6 +380,10 @@ def test_f3_accountant_desk_http_200s_and_403s(accountant_client):
     assert r.status_code == 200, r.text
 
     r = client.get("/api/v1/fees/reports/collection-daily")
+    assert r.status_code == 200, r.text
+
+    # Institution defaults read feeds the wizard/shell dropdowns; writes 403.
+    r = client.get("/api/v1/institution/settings")
     assert r.status_code == 200, r.text
 
     assert client.get("/api/v2/admin/sections").status_code == 200
