@@ -265,6 +265,11 @@ NAVIGATION = (
     {"group": "Infrastructure", "label": "Push Notifications", "route": "/dashboard/infrastructure/notifications", "icon": "bell", "module": "admin_console", "capability": None, "axes": ["infra"], "perms": ["notification:send"], "any_of_perms": []},
     {"group": "Infrastructure", "label": "Resources", "route": "/dashboard/infrastructure/resources", "icon": "file-up", "module": "admin_console", "capability": None, "axes": ["infra"], "perms": [], "any_of_perms": []},
     {"group": "Infrastructure", "label": "Storage", "route": "/dashboard/infrastructure/storage", "icon": "database", "module": "admin_console", "capability": None, "axes": ["infra"], "perms": [], "any_of_perms": []},
+<<<<<<< HEAD
+=======
+    {"group": "Schedule", "label": "Authority Docs", "route": "/dashboard/infrastructure/authority-documents", "icon": "calendar-clock", "module": "admin_console", "capability": None, "axes": ["infra"], "perms": [], "any_of_perms": []},
+    {"group": "Schedule", "label": "Schedules", "route": "/dashboard/infrastructure/scheduled-actions", "icon": "clock", "module": "admin_console", "capability": None, "axes": ["infra"], "perms": [], "any_of_perms": []},
+>>>>>>> ba250532 (feat(p0): zero-optional provisioning, module gating, and governance fixes)
     {"group": "Security", "label": "Security", "route": "/dashboard/infrastructure/security", "icon": "fingerprint", "module": "admin_console", "capability": None, "axes": ["infra"], "perms": ["audit:view"], "any_of_perms": []},
     {"group": "ID Cards", "label": "ID Cards", "route": "/dashboard/academic/id-cards", "icon": "credit-card", "module": "id_cards", "capability": "idcard.view", "axes": ["academic"], "perms": [], "any_of_perms": []},
     {"group": "ID Cards", "label": "RFID Credentials", "route": "/dashboard/academic/rfid", "icon": "radio", "module": "rfid_access", "capability": "rfid.inventory", "axes": ["academic"], "perms": [], "any_of_perms": []},
@@ -439,6 +444,7 @@ NAVIGATION = (
 )
 
 
+<<<<<<< HEAD
 # Fail closed: every non-universal navigation entry must declare an explicit
 # permission/capability gate matching its underlying feature.
 _UNIVERSAL_NAV_ROUTES = frozenset({
@@ -486,6 +492,13 @@ NAVIGATION = tuple(
     }
     for entry in NAVIGATION
 )
+=======
+# Single source of truth for route -> module, so the AdminPanel can render a
+# real "Module not enabled" screen for a disabled module's URL.
+ROUTE_MODULES: dict[str, str] = {
+    n["route"]: n["module"] for n in NAVIGATION if n.get("module")
+}
+>>>>>>> ba250532 (feat(p0): zero-optional provisioning, module gating, and governance fixes)
 
 
 def _nav_permitted(n: dict, *, modules: set[str], permissions: set[str],
@@ -628,6 +641,7 @@ async def my_context(
             "template": "organization",
             "dashboards": [],
             "navigation": [],
+            "route_modules": dict(ROUTE_MODULES),
         }
     ctx: AuthContext = principal
     if ctx.role == "super_admin" and not ctx.institution_id:
@@ -644,6 +658,7 @@ async def my_context(
             "role_axis": None,
             "dashboards": [],
             "navigation": list(NAVIGATION),
+            "route_modules": dict(ROUTE_MODULES),
             "organization": None,
             "active_institution_id": None,
             "active_unit_type": None,
@@ -903,6 +918,7 @@ async def my_context(
         "first_login_completed": getattr(ctx, "first_login_completed", True),
         "must_change_password": getattr(ctx, "must_change_password", False),
         "accessible_institutions": accessible_institutions,
+        "route_modules": dict(ROUTE_MODULES),
     }
 
 

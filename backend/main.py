@@ -1342,7 +1342,12 @@ app.include_router(
 # by design, rate-limited in the handlers, tenant resolved by slug).
 app.include_router(admissions_public_router)
 app.include_router(
+<<<<<<< HEAD
     employees_router, dependencies=[Depends(_gated_route(_Module.EMPLOYEES))]
+=======
+    employees_router,
+    dependencies=[Depends(_gated_route(_Module.EMPLOYEES))],
+>>>>>>> ba250532 (feat(p0): zero-optional provisioning, module gating, and governance fixes)
 )
 app.include_router(fees_router, dependencies=[*_G_FEES, Depends(_gated_no_impersonation())])
 app.include_router(exit_router, dependencies=_G_LIFECYCLE)

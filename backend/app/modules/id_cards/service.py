@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.tenancy.entitlements import Module
+from app.core.tenancy.errors import ModuleNotEnabledError
 from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.models.institution_module import InstitutionModule
 from app.modules.id_cards.config import IdCardConfig
@@ -52,14 +53,8 @@ async def set_config(
             )
         )
     ).scalar_one_or_none()
-    if row is None:
-        row = InstitutionModule(
-            institution_id=institution_id,
-            module_code=Module.ID_CARDS.value,
-            enabled=True,
-            config={},
-        )
-        session.add(row)
+    if row is None or not row.enabled:
+        raise ModuleNotEnabledError(Module.ID_CARDS.value)
     row.config = validated.model_dump(mode="json")
 
     from app.models.idcard_platform import IdcardInstitutionSettings

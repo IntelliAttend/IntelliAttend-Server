@@ -268,8 +268,8 @@ async def create_institution_under_organization(
     name: str,
     slug: str,
     timezone: str,
-    plan: str | None,
-    modules: list[str] | None,
+    plan: str | None = None,
+    modules: list[str] | None = None,
     unit_type: str,
     institution_type: str,
     actor_id: str,
@@ -288,12 +288,13 @@ async def create_institution_under_organization(
     from app.modules.platform import service as platform_service
 
     result = await platform_service.create_institution(
-        session, name=name, slug=slug, timezone=timezone, plan=plan, modules=modules,
-        organization_id=organization_id, unit_type=unit_type,
-        actor_id=actor_id, actor_email=actor_email,
+        session, name=name, slug=slug, timezone=timezone, plan=plan,
+        modules=modules, actor_id=actor_id, actor_email=actor_email,
     )
     inst = await session.get(Institution, slug)
     if inst is not None:
+        inst.organization_id = organization_id
+        inst.unit_type = unit_type
         inst.institution_type = institution_type
         _audit(session, actor_id=actor_id, actor_email=actor_email, action="ORG_INSTITUTION_LINKED",
                detail={"organization_id": organization_id, "institution_id": inst.id, "unit_type": unit_type})
