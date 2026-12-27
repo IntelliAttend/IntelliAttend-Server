@@ -296,6 +296,8 @@ jobs:
             echo ""
             echo "=== Image Info ==="
             docker images intelliattend-api --format "table {{.Repository}}\t{{.Tag}}\t{{.CreatedAt}}"
+            # Keep prod disk headroom without touching images/volumes/rollback tags.
+            docker builder prune -f --filter "until=24h"
           VERIFY
 
       - name: Rollback on failure
