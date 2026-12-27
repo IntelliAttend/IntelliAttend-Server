@@ -2180,6 +2180,11 @@ class AdmissionService:
                 raise AdmissionError("INVALID_GUARDIAN_EMAIL") from exc
         return department_id
 
+    @staticmethod
+    def resolve_enrolment_roll(roll_number: str | None, admission_no: str | None) -> str:
+        """Blank roll numbers fall back to the unique admission number (F1)."""
+        return (roll_number or "").strip().upper() or (admission_no or "")
+
     async def _enrol_in(
         session: AsyncSession,
         *,
@@ -2282,7 +2287,10 @@ class AdmissionService:
             admission_no = await AdmissionService._allocate_admission_no(
                 session, scope=scope, fiscal_key=fiscal, prefix=prefix
             )
-            roll = roll_number.strip().upper()
+            # F1: roll_number is NOT NULL and unique per tenant. When the clerk
+            # leaves it blank, fall back to the freshly allocated unique
+            # admission_no instead of storing "" (which collides on student #2).
+            roll = AdmissionService.resolve_enrolment_roll(roll_number, admission_no)
 
         # The student account is derived from the tenant, never from a
         # hard-coded domain. Two schools can both have a "26-001".
@@ -2392,12 +2400,9 @@ class AdmissionService:
 
         await session.flush()
 
-        # One event, many subscribers. Nothing else is called by hand.
-        #
-        # Dispatched inline rather than left pending: the office clerk needs
-        # the onboarding checklist the moment the student is enrolled. A
-        # failing subscriber does not roll back the enrolment - the error is
-        # recorded on the event and a later dispatch retries it.
+        # One event, many subscribers. Inline delivery keeps the fee agreement
+        # and onboarding checklist immediate; a failing subscriber does not
+        # roll back the enrolment and is retried by OutboxDispatcher.
         await Outbox.publish_and_dispatch(
             session,
             event_type="admission.committed",
@@ -2435,11 +2440,18 @@ class AdmissionService:
             session, admission, "enrol",
         )
         # Best-effort: send secure guardian onboarding link (parent completes remaining details).
+        # Bounded so an unreachable WhatsApp gateway can never stall enrolment.
+        import asyncio
+
         try:
             from app.services.admission_onboarding import send_onboarding_link
-            out["guardian_onboarding_link"] = await send_onboarding_link(
-                session, admission_id=admission.id, actor_id=actor_id
+            out["guardian_onboarding_link"] = await asyncio.wait_for(
+                send_onboarding_link(session, admission_id=admission.id, actor_id=actor_id),
+                timeout=3,
             )
+        except TimeoutError:
+            logger.warning("admission onboarding link timed out for %s", admission.id)
+            out["guardian_onboarding_link"] = {"sent": False, "error": "timeout"}
         except Exception as exc:  # noqa: BLE001 - must never fail enrolment
             logger.warning("admission onboarding link send failed for %s: %s", admission.id, exc)
             out["guardian_onboarding_link"] = {"sent": False, "error": str(exc)[:200]}
