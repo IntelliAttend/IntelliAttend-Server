@@ -358,14 +358,8 @@ ROLE_PERMISSIONS: dict[str, list[Permission]] = {
         Permission.PERIMETER_MANUAL_EXIT,
         Permission.USER_VIEW,
     ],
-    # ── Institution Admin: physical infrastructure ──────────────
-    UserRole.INSTITUTION_ADMIN: [
-        Permission.ROOM_PROVISION,
-        Permission.ROOM_LOCK,
-        Permission.ROOM_VIEW,
-        Permission.SMARTBOARD_VIEW,
-        Permission.SMARTBOARD_MANAGE,
-    ],
+    # ── Institution Admin: full institutional setup (see below) ─────
+    UserRole.INSTITUTION_ADMIN: [],
     # ── Student Expenses Portal admin (portal-only persona) ─────────
     "student_expenses_admin": [
         Permission.STUDENT_EXPENSES_VIEW,
@@ -378,6 +372,10 @@ ROLE_PERMISSIONS: dict[str, list[Permission]] = {
     ],
 
 }
+
+# Institution Admin owns the full institutional setup surface, matching ADMIN,
+# without platform-only super_admin permissions.
+ROLE_PERMISSIONS[UserRole.INSTITUTION_ADMIN] = list(ROLE_PERMISSIONS[UserRole.ADMIN])
 
 
 def has_permission(role: str, permission: Permission) -> bool:

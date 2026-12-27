@@ -1205,7 +1205,7 @@ app.include_router(
     dependencies=_G_BOARD + _G_BOARD_CLIENT,
 )
 app.include_router(board_context_router, tags=["SmartBoard Context"], dependencies=_G_BOARD)
-app.include_router(board_security_router, tags=["Board Security"])
+app.include_router(board_security_router, tags=["Board Security"], dependencies=_G_BOARD)
 app.include_router(
     board_update_router, prefix="/api/v1/board", tags=["Board Updates"], dependencies=_G_BOARD
 )
@@ -1320,7 +1320,10 @@ app.include_router(
 # Public admissions portal: intentionally NO auth/module gates (unauthenticated
 # by design, rate-limited in the handlers, tenant resolved by slug).
 app.include_router(admissions_public_router)
-app.include_router(employees_router)
+app.include_router(
+    employees_router,
+    dependencies=[Depends(_gated_route(_Module.EMPLOYEES))],
+)
 app.include_router(fees_router, dependencies=[*_G_FEES, Depends(_gated_no_impersonation())])
 app.include_router(exit_router, dependencies=_G_CORE)
 app.include_router(exams_router, dependencies=_G_EXAMS)
@@ -1677,4 +1680,8 @@ app.include_router(access_router, tags=["Contextual Access"], dependencies=_G_AD
 app.include_router(planning_grids_router, tags=["Admin: Planning Grids"], dependencies=_G_ADMIN)
 app.include_router(stores_router, tags=["Stores"], dependencies=_G_STORES)
 app.include_router(student_expenses_router, tags=["Student Expenses"], dependencies=_G_STUDENT_EXPENSES)
-app.include_router(student_expenses_portal_users_router, tags=["Student Expenses Portal Users"])
+app.include_router(
+    student_expenses_portal_users_router,
+    tags=["Student Expenses Portal Users"],
+    dependencies=_G_STUDENT_EXPENSES,
+)

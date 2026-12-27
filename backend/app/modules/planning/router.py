@@ -45,8 +45,9 @@ def _tenant(ctx: AuthContext) -> str:
 
 
 def _require_admin(ctx: AuthContext) -> None:
-    if (getattr(ctx, "role", "") or "").lower() != "admin":
+    if Permission.CONFIG_UPDATE.value not in set(ctx.permissions or []):
         raise HTTPException(status_code=403, detail="Only an administrator may edit planning grids")
+    _tenant(ctx)
 
 
 def _bad(exc: ValueError) -> HTTPException:

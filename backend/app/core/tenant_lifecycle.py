@@ -187,6 +187,13 @@ TRANSITIONS: Final[dict[tuple[str, str], Transition]] = {
         "validating",
         "Run the readiness gate",
     ),
+    ("configuring", "activate"): _t(
+        "configuring",
+        "activate",
+        "active",
+        "Go live once platform readiness is met",
+        requires_readiness=True,
+    ),
     ("configuring", "cancel"): _t(
         "configuring",
         "cancel",
@@ -304,33 +311,46 @@ ONBOARDING_STEPS: Final[tuple[Step, ...]] = (
     ),
     Step(
         key="modules",
-        label="At least one module is enabled and its dependencies are satisfied",
-        remedy="Activate a plan, or enable a module and its `requires` chain.",
+        label="The platform console (admin_console) is enabled",
+        remedy="Enable admin_console for this institution.",
     ),
+    Step(
+        key="admin_assigned",
+        label="An institution admin or an organization owner is assigned",
+        remedy="Assign an institution admin or an active organization owner.",
+    ),
+    # Academic operations are onboarding progress, not go-live blockers:
+    # a Super Admin may activate a tenant before the school builds its
+    # structure, calendar, people or timetable.
     Step(
         key="structure",
         label="A section exists under a program under a department",
         remedy="Create the department, the program and at least one section.",
+        mandatory=False,
     ),
     Step(
         key="time",
         label="An academic term exists",
         remedy="Create the tenant's first academic term.",
+        mandatory=False,
     ),
     Step(
         key="people",
         label="At least one staff account exists",
         remedy="Import or create the tenant's first administrator.",
+        mandatory=False,
     ),
     Step(
         key="timetable",
         label="At least one timetable slot exists",
         remedy="Build or import the timetable, then publish version 1.",
+        mandatory=False,
     ),
     Step(
         key="smoke",
         label="A faculty, a student and (if bought) a board each resolve",
         remedy="Create the missing profile and publish the timetable.",
+        mandatory=False,
     ),
     Step(
         key="statutory_pending",

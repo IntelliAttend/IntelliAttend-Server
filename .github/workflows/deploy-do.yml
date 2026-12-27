@@ -336,6 +336,9 @@ jobs:
             # Remove rollback images older than 7 days
             docker image prune --force --filter "until=168h" --filter "reference=intelliattend-api:rollback-*" 2>/dev/null || true
 
+            # Reclaim stale build cache without touching images or volumes
+            docker builder prune -f --filter "until=24h" 2>/dev/null || true
+
             # Remove database backups older than 7 days (stored outside the deploy tree)
             find /root/db-backups -maxdepth 1 -name "pre_deploy_*.sql.gz" -mtime +7 -delete 2>/dev/null || true
 

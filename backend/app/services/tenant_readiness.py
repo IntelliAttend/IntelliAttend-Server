@@ -11,14 +11,19 @@ before the school ever signs in.
 Each step is a question the database can answer, so readiness is a
 computation, not an opinion:
 
-    identity     name, slug, timezone and a primary domain
-    archetype    a preset was chosen
-    modules      something is enabled and its `requires` are satisfied
-    structure    a section under a program under a department
-    time         an academic term exists
-    people       a staff account exists
-    timetable    a timetable slot exists
-    smoke        a faculty, a student and (if bought) a board each resolve
+    identity         name, slug, timezone and a primary domain
+    archetype        a preset was chosen
+    modules          admin_console is enabled
+    admin_assigned   an institution admin or organization owner exists
+    structure        a section under a program under a department (progress)
+    time             an academic term exists (progress)
+    people           a staff account exists (progress)
+    timetable        a timetable slot exists (progress)
+    smoke            a faculty, a student and (if bought) a board each resolve (progress)
+    statutory_pending  no unresolved pending statutory codes
+
+Only the mandatory steps block Super Admin activation; the academic steps
+are reported as non-blocking onboarding progress.
 
 The last one is the interesting one. It is the "synthetic first day" from
 INSTITUTION_MODEL.md §10: if a faculty member cannot resolve their
@@ -135,7 +140,12 @@ async def _check_archetype(session: AsyncSession, institution_id: str) -> tuple[
 
 
 async def _check_modules(session: AsyncSession, institution_id: str) -> tuple[bool, str]:
-    from app.core.tenancy.entitlements import CATALOG, effective_modules, parse_module
+    """Platform readiness: the console module itself is enabled.
+
+    Dependencies of optional modules are enforced when they are activated;
+    go-live only requires admin_console, which is seeded on provisioning.
+    """
+    from app.core.tenancy.entitlements import Module, is_expired
     from app.models.institution_module import InstitutionModule
 
     rows = (
@@ -147,31 +157,46 @@ async def _check_modules(session: AsyncSession, institution_id: str) -> tuple[bo
             ).where(InstitutionModule.institution_id == institution_id)
         )
     ).all()
-    if not rows:
-        return False, "no modules are enabled"
-
-    enabled = effective_modules(
-        [(code, bool(on), exp) for code, on, exp in rows], now=_now()
+    active = sorted(
+        code
+        for code, on, exp in rows
+        if on and not is_expired(exp, now=_now())
     )
-    if not enabled:
-        return False, "every enabled module is expired or disabled"
+    if Module.ADMIN_CONSOLE.value not in active:
+        return False, "admin_console is not enabled"
+    return True, ", ".join(active)
 
-    # A module whose `requires` are not met is pruned at read time. That is
-    # correct behaviour, but it means the tenant bought something it cannot
-    # use - which is a configuration error the operator must see before
-    # go-live, not after.
-    unsatisfied: list[str] = []
-    for code in enabled:
-        try:
-            spec = CATALOG[parse_module(code)]
-        except (KeyError, ValueError):
-            continue
-        for dependency in spec.requires:
-            if dependency not in enabled:
-                unsatisfied.append(f"{code} needs {dependency.value}")
-    if unsatisfied:
-        return False, "; ".join(sorted(unsatisfied))
-    return True, ", ".join(sorted(m.value for m in enabled))
+
+async def _check_admin_assigned(session: AsyncSession, institution_id: str) -> tuple[bool, str]:
+    """An institution admin or an active organization owner exists."""
+    from app.models.institution import Institution
+    from app.models.organization_member import OrganizationMember
+    from app.models.user import User
+
+    admins = await session.scalar(
+        select(func.count(User.id)).where(
+            User.institution_id == institution_id,
+            User.is_active.is_(True),
+            User.role == "admin",
+        )
+    )
+    if admins:
+        return True, f"{admins} institution admin(s)"
+
+    org_id = await session.scalar(
+        select(Institution.organization_id).where(Institution.id == institution_id)
+    )
+    if org_id:
+        owners = await session.scalar(
+            select(func.count(OrganizationMember.id)).where(
+                OrganizationMember.organization_id == org_id,
+                OrganizationMember.org_role == "org_owner",
+                OrganizationMember.status == "active",
+            )
+        )
+        if owners:
+            return True, f"{owners} active organization owner(s)"
+    return False, "no institution admin or active organization owner"
 
 
 async def _check_structure(session: AsyncSession, institution_id: str) -> tuple[bool, str]:
@@ -360,6 +385,7 @@ CHECKS = {
     "identity": _check_identity,
     "archetype": _check_archetype,
     "modules": _check_modules,
+    "admin_assigned": _check_admin_assigned,
     "structure": _check_structure,
     "time": _check_time,
     "people": _check_people,

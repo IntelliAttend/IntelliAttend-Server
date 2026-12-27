@@ -279,7 +279,7 @@ async def resolve_tenant_context(
             "Token tenant does not match the user record — refusing access."
         )
     if claim_tenant is None:
-        logger.warning(
+        logger.debug(
             "No tenant_id custom claim for user=%s (claims issuance pending); "
             "binding to user-row institution_id=%s",
             getattr(user, "id", None),

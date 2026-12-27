@@ -174,7 +174,7 @@ async def test_handover_is_one_time_and_replay_never_returns_password(db_session
             InstitutionModule.institution_id == inst.id, InstitutionModule.enabled.is_(True)
         )
     )).scalars().all()
-    assert "fees" in modules
+    assert modules == [], "handover must never silently activate modules"
 
     replay = await handover_onboarding(
         db_session, institution_id=inst.id, operator_name="Primary Admin",

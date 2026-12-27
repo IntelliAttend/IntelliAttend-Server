@@ -120,6 +120,15 @@ async def update_institution_identity(
         inst = await session.get(Institution, ctx.institution_id)
         if inst is None:
             raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
+        if (
+            str(inst.status) == "active"
+            and body.institution_type
+            and str(body.institution_type) != str(inst.institution_type)
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail={"error_code": "INSTITUTION_TYPE_LOCKED"},
+            )
         new_type = body.institution_type or inst.institution_type
         new_archetype = body.archetype or TYPE_TO_ARCHETYPE.get(str(new_type), "")
         if not new_archetype:

@@ -328,12 +328,16 @@ async def catalog(session: Any) -> list[dict[str, Any]]:
 
 @platform_level
 async def create_institution(
-    session: Any, *, name: str, slug: str, timezone: str, plan: str,
+    session: Any, *, name: str, slug: str, timezone: str, plan: str | None = None,
+    modules: list[str] | None = None,
     actor_id: str, actor_email: str | None, reason: str | None = None,
 ) -> dict[str, Any]:
-    """Onboard one tenant: identity + default domain + seed modules from a plan.
+    """Onboard one tenant: identity + default domain + explicitly chosen modules.
 
-    The tenant is created in `provisioning`, **not** `active`.
+    The tenant is created in `provisioning`, **not** `active`, with only the
+    platform console (`admin_console`) enabled by default. Optional modules
+    are never auto-enabled: a Super Admin must select a plan or an explicit
+    `modules` list.
 
     A tenant that is `active` before it has a department, a term, a
     timetable or a single person is a tenant the school can sign in to and
@@ -344,8 +348,25 @@ async def create_institution(
     """
     if await session.get(Institution, slug) is not None:
         raise HTTPException(status_code=409, detail={"error_code": "SLUG_TAKEN"})
-    plan_enum = parse_plan(plan)
-    activation = activate_plan(plan_enum)
+    plan_enum: Plan | None = None
+    if modules:
+        wanted = {parse_module(code) for code in modules}
+        changed = True
+        while changed:
+            changed = False
+            for code in list(wanted):
+                if CATALOG[code].requires - wanted:
+                    wanted.update(CATALOG[code].requires)
+                    changed = True
+        validate_activation(wanted)
+        granted = frozenset(wanted)
+        if plan:
+            plan_enum = parse_plan(plan)
+    elif plan:
+        plan_enum = parse_plan(plan)
+        granted = activate_plan(plan_enum).granted
+    else:
+        granted = frozenset({Module.ADMIN_CONSOLE})
     now = datetime.now(UTC)
     inst = Institution(
         id=slug, slug=slug, name=name, timezone=timezone, status="provisioning"
@@ -362,13 +383,14 @@ async def create_institution(
             created_at=now,
         )
     )
-    for code in activation.granted:
+    for code in granted:
         session.add(
             InstitutionModule(
                 institution_id=slug,
                 module_code=code.value,
                 enabled=True,
-                plan_code=plan_enum.value,
+                access_mode="active",
+                plan_code=plan_enum.value if plan_enum else None,
                 activated_at=now,
             )
         )
@@ -389,8 +411,8 @@ async def create_institution(
         reason=reason,
         detail={
             "name": name,
-            "plan": plan_enum.value,
-            "granted": sorted(c.value for c in activation.granted),
+            "plan": plan_enum.value if plan_enum else None,
+            "granted": sorted(c.value for c in granted),
             "roles": role_count,
             "lifecycle_state": "provisioning",
             "reason": reason,

@@ -524,7 +524,7 @@ class TestTheTransitions:
         assert report["live"] is False
         actions = {a["action"] for a in report["legal_actions"]}
         assert "begin_validation" in actions
-        assert "activate" not in actions  # not legal from `configuring`
+        assert "activate" in actions  # Super Admin may activate once platform readiness passes
 
     async def test_the_status_report_carries_the_readiness_verdict(
         self, db_session, ready_tenant

@@ -265,14 +265,8 @@ NAVIGATION = (
     {"group": "Infrastructure", "label": "Push Notifications", "route": "/dashboard/infrastructure/notifications", "icon": "bell", "module": "admin_console", "capability": None, "axes": ["infra"], "perms": ["notification:send"], "any_of_perms": []},
     {"group": "Infrastructure", "label": "Resources", "route": "/dashboard/infrastructure/resources", "icon": "file-up", "module": "admin_console", "capability": None, "axes": ["infra"], "perms": [], "any_of_perms": []},
     {"group": "Infrastructure", "label": "Storage", "route": "/dashboard/infrastructure/storage", "icon": "database", "module": "admin_console", "capability": None, "axes": ["infra"], "perms": [], "any_of_perms": []},
-    {"group": "Schedule", "label": "Timetable", "route": "/dashboard/infrastructure/timetable", "icon": "calendar", "module": "admin_console", "capability": None, "axes": ["infra"], "perms": [], "any_of_perms": []},
-    {"group": "Schedule", "label": "Calendar", "route": "/dashboard/infrastructure/calendar", "icon": "calendar-days", "module": "admin_console", "capability": None, "axes": ["infra"], "perms": [], "any_of_perms": []},
-    {"group": "Schedule", "label": "Exam Sessions", "route": "/dashboard/infrastructure/exam-sessions", "icon": "calendar-clock", "module": "admin_console", "capability": None, "axes": ["infra"], "perms": [], "any_of_perms": []},
-    {"group": "Schedule", "label": "Exam Series", "route": "/dashboard/infrastructure/exam-series", "icon": "calendar-clock", "module": "admin_console", "capability": None, "axes": ["infra"], "perms": [], "any_of_perms": []},
     {"group": "Schedule", "label": "Authority Docs", "route": "/dashboard/infrastructure/authority-documents", "icon": "calendar-clock", "module": "admin_console", "capability": None, "axes": ["infra"], "perms": [], "any_of_perms": []},
     {"group": "Schedule", "label": "Schedules", "route": "/dashboard/infrastructure/scheduled-actions", "icon": "clock", "module": "admin_console", "capability": None, "axes": ["infra"], "perms": [], "any_of_perms": []},
-    {"group": "Schedule", "label": "Slots", "route": "/dashboard/infrastructure/slot-definitions", "icon": "clock", "module": "admin_console", "capability": None, "axes": ["infra"], "perms": [], "any_of_perms": []},
-    {"group": "Schedule", "label": "Planning Grids", "route": "/dashboard/infrastructure/planning-grids", "icon": "layers", "module": "admin_console", "capability": None, "axes": ["infra"], "perms": [], "any_of_perms": []},
     {"group": "Security", "label": "Security", "route": "/dashboard/infrastructure/security", "icon": "fingerprint", "module": "admin_console", "capability": None, "axes": ["infra"], "perms": ["audit:view"], "any_of_perms": []},
     {"group": "ID Cards", "label": "ID Cards", "route": "/dashboard/academic/id-cards", "icon": "credit-card", "module": "id_cards", "capability": "idcard.view", "axes": ["academic"], "perms": [], "any_of_perms": []},
     {"group": "ID Cards", "label": "RFID Credentials", "route": "/dashboard/academic/rfid", "icon": "radio", "module": "rfid_access", "capability": "rfid.inventory", "axes": ["academic"], "perms": [], "any_of_perms": []},
@@ -437,11 +431,18 @@ NAVIGATION = (
 )
 
 
+# Single source of truth for route -> module, so the AdminPanel can render a
+# real "Module not enabled" screen for a disabled module's URL.
+ROUTE_MODULES: dict[str, str] = {
+    n["route"]: n["module"] for n in NAVIGATION if n.get("module")
+}
+
+
 def _nav_permitted(n: dict, *, modules: set[str], permissions: set[str],
                    capability_denied: set[str], axis: str) -> bool:
     """Single filter for NAVIGATION, shared by tenant and platform responses."""
     module = n.get("module")
-    if module and modules and module not in modules:
+    if module and module not in modules:
         return False
     capability = n.get("capability")
     if capability and capability in capability_denied:
@@ -556,6 +557,7 @@ async def my_context(
             "template": "organization",
             "dashboards": [],
             "navigation": [],
+            "route_modules": dict(ROUTE_MODULES),
         }
     ctx: AuthContext = principal
     if ctx.role == "super_admin" and not ctx.institution_id:
@@ -572,6 +574,7 @@ async def my_context(
             "role_axis": None,
             "dashboards": [],
             "navigation": list(NAVIGATION),
+            "route_modules": dict(ROUTE_MODULES),
             "organization": None,
             "active_institution_id": None,
             "active_unit_type": None,
@@ -807,6 +810,7 @@ async def my_context(
         "active_institution_id": active_institution_id,
         "active_unit_type": active_unit_type,
         "accessible_institutions": accessible_institutions,
+        "route_modules": dict(ROUTE_MODULES),
     }
 
 
