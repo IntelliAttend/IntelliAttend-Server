@@ -1095,6 +1095,9 @@ _progression_subscribers.register()
 # Gate: a tenant without the module gets 403 MODULE_NOT_ENABLED (D7). The menu
 # hides, and the API now refuses. Module -> routers wiring (I6).
 from app.core.tenancy.context import (
+    gated_any_route as _gated_any_route,
+)
+from app.core.tenancy.context import (
     gated_capability as _gated_capability,
 )
 from app.core.tenancy.context import (
@@ -1118,6 +1121,15 @@ from app.core.tenancy.entitlements import Module as _Module
 _G_CORE = [
     Depends(_gated_route(_Module.ATTENDANCE_CORE)),
     Depends(_gated_scoped_capability("attendance.view")),
+]
+# Shared by the admissions/fees desk and the attendance spine: neither module
+# requires attendance_core any more, so their workflow/documents/exit/progression
+# screens must stay reachable on a desk-only tenant.
+_G_LIFECYCLE = [
+    Depends(_gated_any_route(
+        _Module.ATTENDANCE_CORE, _Module.ADMISSIONS,
+        _Module.FEES, _Module.EXAMINATIONS,
+    ))
 ]
 _G_ADMIN = [
     Depends(_gated_route(_Module.ADMIN_CONSOLE)),
@@ -1312,7 +1324,7 @@ from app.core.tenancy.break_glass import gated_no_impersonation as _gated_no_imp
 # fee/admission routers. Without it, a support session could mutate money via
 # the alternate path.
 app.include_router(
-    workflow_api.router, dependencies=[*_G_CORE, Depends(_gated_no_impersonation())]
+    workflow_api.router, dependencies=[*_G_LIFECYCLE, Depends(_gated_no_impersonation())]
 )
 app.include_router(
     admissions_router, dependencies=[*_G_ADMISSIONS, Depends(_gated_no_impersonation())]
@@ -1324,13 +1336,13 @@ app.include_router(
     employees_router, dependencies=[Depends(_gated_route(_Module.EMPLOYEES))]
 )
 app.include_router(fees_router, dependencies=[*_G_FEES, Depends(_gated_no_impersonation())])
-app.include_router(exit_router, dependencies=_G_CORE)
+app.include_router(exit_router, dependencies=_G_LIFECYCLE)
 app.include_router(exams_router, dependencies=_G_EXAMS)
 app.include_router(exam_management_templates_router, dependencies=_G_EXAM_MANAGEMENT)
 app.include_router(exam_management_examinations_router, dependencies=_G_EXAM_MANAGEMENT)
 app.include_router(exam_management_papers_router, dependencies=_G_EXAM_MANAGEMENT)
 app.include_router(exam_management_setup_router, dependencies=_G_EXAM_MANAGEMENT)
-app.include_router(progression_router, dependencies=_G_CORE)
+app.include_router(progression_router, dependencies=_G_LIFECYCLE)
 app.include_router(reporting_router, dependencies=_G_ADMIN)
 app.include_router(discipline_router, dependencies=_G_ADMIN)
 app.include_router(academics_router, dependencies=_G_ADMIN)
@@ -1338,7 +1350,7 @@ app.include_router(messaging_router, dependencies=_G_NOTIFY)
 app.include_router(withdrawal_router, dependencies=_G_ADMIN)
 app.include_router(integrations_router, dependencies=_G_ADMIN)
 app.include_router(public_api_router)
-app.include_router(workflow_api.documents_router, dependencies=_G_CORE)
+app.include_router(workflow_api.documents_router, dependencies=_G_LIFECYCLE)
 app.include_router(
     v2_smartboards_router, prefix="/api", tags=["V2 Admin: SmartBoards"], dependencies=_G_BOARD
 )

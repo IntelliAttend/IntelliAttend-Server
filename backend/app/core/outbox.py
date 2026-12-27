@@ -79,6 +79,7 @@ Registering a handler::
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import UTC, datetime
 from typing import Any, Awaitable, Callable
@@ -91,6 +92,11 @@ from app.core.tenancy.repository import scope_select, stamp_instance
 from app.models.domain_event import DomainEventRecord
 
 logger = logging.getLogger(__name__)
+
+# An inline handler that hangs (e.g. a slow external call) must not hold the
+# caller's HTTP transaction open for minutes; the event is marked failed and
+# retried by OutboxDispatcher instead.
+HANDLER_TIMEOUT_SECONDS = 15.0
 
 # event_type -> list of handlers
 _HANDLERS: dict[str, list[Callable[[AsyncSession, DomainEventRecord], Awaitable[Any]]]] = {}
@@ -226,12 +232,21 @@ class Outbox:
             event_failure: str | None = None
             for handler in handlers:
                 try:
-                    await handler(session, event)
+                    # Savepoint keeps the caller's transaction usable when a
+                    # cancelled handler had already issued SQL on this session.
+                    async with session.begin_nested():
+                        await asyncio.wait_for(
+                            handler(session, event), timeout=HANDLER_TIMEOUT_SECONDS
+                        )
                 except Exception as exc:  # one bad handler must not stop the rest
                     logger.exception(
                         "outbox handler failed: %s for %s", event.event_type, event.id
                     )
-                    event_failure = f"{type(exc).__name__}: {exc}"
+                    event_failure = (
+                        f"TimeoutError: handler exceeded {HANDLER_TIMEOUT_SECONDS}s"
+                        if isinstance(exc, TimeoutError)
+                        else f"{type(exc).__name__}: {exc}"
+                    )
                     errors.append(
                         {
                             "event_id": event.id,

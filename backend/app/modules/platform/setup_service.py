@@ -8,6 +8,7 @@ same resolvers the tenant will use after publish.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from datetime import UTC, datetime
@@ -503,8 +504,11 @@ async def provision_operator(
             raise HTTPException(status_code=409, detail={"error_code": "EMAIL_EXISTS"})
 
         temp_password = BoardAdminService._generate_temp_password()
+        # Firebase Admin SDK is synchronous; offload it so a slow IdP call
+        # cannot block the event loop while provisioning an operator (F2).
         try:
-            fb_user = firebase_auth.create_user(
+            fb_user = await asyncio.to_thread(
+                firebase_auth.create_user,
                 email=address, password=temp_password, display_name=name,
             )
         except firebase_auth.EmailAlreadyExistsError as exc:
@@ -514,18 +518,30 @@ async def provision_operator(
                 status_code=502, detail={"error_code": "FIREBASE_CREATION_FAILED", "message": str(exc)}
             ) from exc
 
-        if not BoardAdminService._verify_firebase_credentials(address, temp_password):
+        if not await asyncio.to_thread(
+            BoardAdminService._verify_firebase_credentials, address, temp_password
+        ):
             try:
-                firebase_auth.delete_user(fb_user.uid)
+                await asyncio.to_thread(firebase_auth.delete_user, fb_user.uid)
             except Exception:
                 pass
             raise HTTPException(status_code=502, detail={"error_code": "CREDENTIAL_VERIFICATION_FAILED"})
 
+        # users.role has a DB check constraint limited to legacy roles, while
+        # user_roles.role_key carries the real (possibly custom) role. A custom
+        # role with use_static_floor=False does not inherit the legacy floor.
+        from app.core.constants import UserRole
+        from app.core.rbac.system_roles import seed_institution_roles
+
+        primary_role = str(responsibilities[0].get("role") or responsibilities[0].get("persona") or "admin")
+        legacy_role = primary_role if primary_role in UserRole.ALL_ROLES else UserRole.ADMIN
+        if primary_role not in UserRole.ALL_ROLES:
+            await seed_institution_roles(session, institution_id)
+
         user_id = _new_id("usr")
-        primary = responsibilities[0]
         session.add(User(
             id=user_id, institution_id=institution_id, email=address, name=name,
-            role=str(primary.get("role") or primary.get("persona") or "admin"),
+            role=legacy_role,
             firebase_uid=fb_user.uid, auth_status="active", is_active=True,
         ))
         for item in responsibilities:

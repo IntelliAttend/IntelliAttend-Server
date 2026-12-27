@@ -808,7 +808,21 @@ async def provision_operator(body: ProvisionOperatorRequest, ctx: AuthContext = 
             )
         ).scalar_one_or_none()
         if locked is None:
-            raise HTTPException(status_code=403, detail={"error_code": "HANDOVER_GATE_BLOCKED"})
+            # F3: already-active units need no onboarding handover snapshot;
+            # Super Admin can provision operational users (e.g. accountant)
+            # directly from Platform Console. Pre-live units still require it.
+            from app.models.institution import Institution
+
+            inst = await session.get(Institution, body.institution_id)
+            if inst is None or inst.status != "active":
+                raise HTTPException(status_code=403, detail={"error_code": "HANDOVER_GATE_BLOCKED"})
+        for item in body.responsibilities:
+            role = str(item.get("role") or item.get("persona") or "")
+            if role not in {"admin", "accountant"}:
+                raise HTTPException(
+                    status_code=400,
+                    detail={"error_code": "INVALID_OPERATOR_ROLE", "role": role},
+                )
         return await _setup.provision_operator(
             session, institution_id=body.institution_id, name=body.name,
             email=body.email, responsibilities=body.responsibilities,
