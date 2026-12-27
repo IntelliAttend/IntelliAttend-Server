@@ -638,3 +638,27 @@ async def test_f3_provision_operator_deletes_firebase_user_on_db_failure(monkeyp
             select(User).where(User.email == "qa-orphan@intelliattend.local")
         ) is None
     await engine.dispose()
+
+
+def test_cors_preflight_allows_idempotency_key(accountant_client):
+    """Browser idempotency-key mutations must pass CORS preflight.
+
+    Real-Chrome staging run: OPTIONS /api/v1/admissions/commit returned
+    400 because Idempotency-Key was missing from allow_headers, so the
+    browser blocked the commit entirely.
+    """
+    from app.core.config import settings
+
+    origins = [o for o in (settings.CORS_ORIGINS or []) if o.startswith("http")]
+    origin = origins[0] if origins else "https://school-dev.intelliattend.app"
+    r = accountant_client.options(
+        "/api/v1/admissions/commit",
+        headers={
+            "Origin": origin,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "authorization,content-type,idempotency-key,x-institution-id",
+        },
+    )
+    assert r.status_code == 200, r.text
+    assert r.headers.get("access-control-allow-origin") == origin
+    assert "idempotency-key" in r.headers.get("access-control-allow-headers", "").lower()

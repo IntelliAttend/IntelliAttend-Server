@@ -636,6 +636,10 @@ app.add_middleware(
         "X-Impersonation-Session",
         "X-IA-Session",
         "X-Institution-ID",
+        # Browser mutations (admissions commit/enrol, fee collect, refunds)
+        # send Idempotency-Key; without it here the CORS preflight fails
+        # with 400 and the browser never sends the real request.
+        "Idempotency-Key",
     ],
     allow_origin_regex=settings.CORS_ORIGIN_REGEX or None,
     max_age=86400,
