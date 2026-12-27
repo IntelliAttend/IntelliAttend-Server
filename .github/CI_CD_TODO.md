@@ -29,7 +29,7 @@
 | `DO_HOST` | `68.183.83.100` | DigitalOcean droplet IP |
 | `DO_SSH_KEY` | *(your private SSH key)* | For deployment access |
 | `JWT_SECRET` | *(generate with `openssl rand -hex 32`)* | Production JWT secret |
-| `SENTRY_DSN` | `https://12b81f1c820d33ef2e043b4bfaf4f06d@o4511745898905600.ingest.de.sentry.io/4511745958608976` | Sentry error tracking |
+| `SENTRY_DSN` | `<REDACTED_DSN>` | Sentry error tracking |
 
 ### SSH Key Setup
 ```bash

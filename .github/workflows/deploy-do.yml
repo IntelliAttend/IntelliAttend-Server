@@ -213,7 +213,8 @@ jobs:
           WS_BASE_URL=wss://api.intelliattend.app
           METRICS_AUTH_TOKEN=${{ secrets.METRICS_AUTH_TOKEN }}
           METRICS_ALLOWED_IPS=172.17.0.1
-          GLITCHTIP_DSN=
+          GLITCHTIP_DSN=${{ secrets.GLITCHTIP_DSN }}
+          SENTRY_DSN=${{ secrets.SENTRY_DSN }}
           R2_ACCOUNT_ID=${{ secrets.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID=${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY=${{ secrets.R2_SECRET_ACCESS_KEY }}
