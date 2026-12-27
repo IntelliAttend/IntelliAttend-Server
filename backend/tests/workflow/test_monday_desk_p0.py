@@ -320,6 +320,7 @@ def accountant_client(desk_engine, _seed_accountant_desk, monkeypatch):
         "app.modules.sections.service",
         "app.modules.students.service",
         "app.modules.settings.service",
+        "app.modules.institution_settings.router",
     ):
         monkeypatch.setattr(
             importlib.import_module(module_name),
