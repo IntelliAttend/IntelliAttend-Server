@@ -72,7 +72,7 @@ def _html(value: object) -> str:
 @router.post("/firms")
 async def create_firm(
     body: FeeFirmCreate,
-    ctx: AuthContext = Depends(require_any_permission(Permission.FEE_MANAGE, Permission.WORKFLOW_ADMIN)),
+    ctx: AuthContext = Depends(require_any_permission(Permission.FEE_MANAGE)),
 ):
     try:
         return await FeeService.create_firm(code=body.code, name=body.name, description=body.description)
@@ -83,7 +83,7 @@ async def create_firm(
 @router.post("/heads")
 async def create_head(
     body: FeeHeadCreate,
-    ctx: AuthContext = Depends(require_any_permission(Permission.FEE_MANAGE, Permission.WORKFLOW_ADMIN)),
+    ctx: AuthContext = Depends(require_any_permission(Permission.FEE_MANAGE)),
 ):
     try:
         return await FeeService.create_head(
@@ -101,7 +101,7 @@ async def create_head(
 async def update_firm(
     code: str,
     body: FeeFirmUpdate,
-    ctx: AuthContext = Depends(require_any_permission(Permission.FEE_MANAGE, Permission.WORKFLOW_ADMIN)),
+    ctx: AuthContext = Depends(require_any_permission(Permission.FEE_MANAGE)),
 ):
     try:
         return await FeeService.update_firm(
@@ -114,7 +114,7 @@ async def update_firm(
 @router.post("/firms/{code}/deactivate")
 async def deactivate_firm(
     code: str,
-    ctx: AuthContext = Depends(require_any_permission(Permission.FEE_MANAGE, Permission.WORKFLOW_ADMIN)),
+    ctx: AuthContext = Depends(require_any_permission(Permission.FEE_MANAGE)),
 ):
     try:
         return await FeeService.deactivate_firm(code=code)
@@ -125,7 +125,7 @@ async def deactivate_firm(
 @router.post("/heads/{code}/deactivate")
 async def deactivate_head(
     code: str,
-    ctx: AuthContext = Depends(require_any_permission(Permission.FEE_MANAGE, Permission.WORKFLOW_ADMIN)),
+    ctx: AuthContext = Depends(require_any_permission(Permission.FEE_MANAGE)),
 ):
     try:
         return await FeeService.deactivate_head(code=code)
@@ -156,7 +156,7 @@ async def list_structures(
 @router.post("/structures")
 async def create_structure(
     body: FeeStructureCreate,
-    ctx: AuthContext = Depends(require_any_permission(Permission.FEE_MANAGE, Permission.WORKFLOW_ADMIN)),
+    ctx: AuthContext = Depends(require_any_permission(Permission.FEE_MANAGE)),
 ):
     try:
         return await FeeService.create_structure(
@@ -176,7 +176,7 @@ async def create_structure(
 async def revise_structure(
     structure_id: str,
     body: FeeStructureReviseRequest,
-    ctx: AuthContext = Depends(require_any_permission(Permission.FEE_MANAGE, Permission.WORKFLOW_ADMIN)),
+    ctx: AuthContext = Depends(require_any_permission(Permission.FEE_MANAGE)),
 ):
     """Close the current version and open a new one (C4)."""
     try:
@@ -193,7 +193,7 @@ async def revise_structure(
 @router.post("/agreements")
 async def apply_structure(
     body: FeeApplyRequest,
-    ctx: AuthContext = Depends(require_any_permission(Permission.FEE_MANAGE, Permission.WORKFLOW_ADMIN)),
+    ctx: AuthContext = Depends(require_any_permission(Permission.FEE_MANAGE)),
 ):
     try:
         return await FeeService.apply_structure(
@@ -211,7 +211,7 @@ async def apply_structure(
 async def collect(
     body: FeeCollectRequest,
     idempotency_key: str = Header(..., alias="Idempotency-Key"),
-    ctx: AuthContext = Depends(require_any_permission(Permission.FEE_COLLECT, Permission.WORKFLOW_ADMIN)),
+    ctx: AuthContext = Depends(require_any_permission(Permission.FEE_COLLECT)),
 ):
     if not ctx.institution_id:
         raise HTTPException(status_code=403, detail={"error_code": "TENANT_MISMATCH"})
@@ -269,7 +269,7 @@ async def collect(
 async def cancel_receipt(
     receipt_id: str,
     body: FeeReceiptCancelRequest,
-    ctx: AuthContext = Depends(require_any_permission(Permission.FEE_MANAGE, Permission.WORKFLOW_ADMIN)),
+    ctx: AuthContext = Depends(require_any_permission(Permission.FEE_MANAGE)),
 ):
     try:
         return await FeeService.cancel_receipt(
@@ -282,7 +282,7 @@ async def cancel_receipt(
 @router.post("/adjustments")
 async def adjust(
     body: FeeAdjustRequest,
-    ctx: AuthContext = Depends(require_any_permission(Permission.FEE_MANAGE, Permission.WORKFLOW_ADMIN)),
+    ctx: AuthContext = Depends(require_any_permission(Permission.FEE_MANAGE)),
 ):
     try:
         return await FeeService.adjust(
@@ -302,7 +302,7 @@ async def adjust(
 @router.post("/adjustments/{adjustment_id}/approve")
 async def approve_adjustment(
     adjustment_id: str,
-    ctx: AuthContext = Depends(require_any_permission(Permission.FEE_MANAGE, Permission.WORKFLOW_ADMIN)),
+    ctx: AuthContext = Depends(require_any_permission(Permission.FEE_MANAGE)),
 ):
     try:
         return await FeeService.approve_adjustment(adjustment_id, actor_id=ctx.user_id)
@@ -318,7 +318,7 @@ class AdjustmentRejectRequest(BaseModel):
 async def reject_adjustment(
     adjustment_id: str,
     body: AdjustmentRejectRequest,
-    ctx: AuthContext = Depends(require_any_permission(Permission.FEE_MANAGE, Permission.WORKFLOW_ADMIN)),
+    ctx: AuthContext = Depends(require_any_permission(Permission.FEE_MANAGE)),
 ):
     try:
         return await FeeService.reject_adjustment(adjustment_id, actor_id=ctx.user_id, reason=body.reason)
@@ -330,7 +330,7 @@ async def reject_adjustment(
 async def request_refund(
     body: FeeRefundRequest,
     idempotency_key: str = Header(..., alias="Idempotency-Key"),
-    ctx: AuthContext = Depends(require_any_permission(Permission.REFUND_SUBMIT, Permission.WORKFLOW_ADMIN)),
+    ctx: AuthContext = Depends(require_any_permission(Permission.REFUND_SUBMIT)),
 ):
     if not ctx.institution_id:
         raise HTTPException(status_code=403, detail={"error_code": "TENANT_MISMATCH"})
@@ -397,7 +397,7 @@ async def request_refund(
 @router.post("/refunds/{refund_id}/approve")
 async def approve_refund(
     refund_id: str,
-    ctx: AuthContext = Depends(require_any_permission(Permission.REFUND_APPROVE, Permission.WORKFLOW_ADMIN)),
+    ctx: AuthContext = Depends(require_any_permission(Permission.REFUND_APPROVE)),
 ):
     try:
         return await FeeService.approve_refund(
@@ -413,7 +413,7 @@ async def approve_refund(
 async def pay_refund(
     refund_id: str,
     body: FeeRefundPayRequest,
-    ctx: AuthContext = Depends(require_any_permission(Permission.REFUND_PAY, Permission.WORKFLOW_ADMIN)),
+    ctx: AuthContext = Depends(require_any_permission(Permission.REFUND_PAY)),
 ):
     try:
         return await FeeService.mark_refund_paid(
@@ -428,7 +428,7 @@ async def pay_refund(
 @router.post("/rollover")
 async def roll_over_fees(
     body: FeeRolloverRequest,
-    ctx: AuthContext = Depends(require_any_permission(Permission.FEE_MANAGE, Permission.WORKFLOW_ADMIN)),
+    ctx: AuthContext = Depends(require_any_permission(Permission.FEE_MANAGE)),
 ):
     """Move a cohort onto the next academic year's fee, audited."""
     factory = get_session_factory()
@@ -525,7 +525,7 @@ async def print_receipt(
 @router.post("/receipts/{receipt_id}/reactivate")
 async def reactivate_receipt(
     receipt_id: str,
-    ctx: AuthContext = Depends(require_any_permission(Permission.FEE_MANAGE, Permission.WORKFLOW_ADMIN)),
+    ctx: AuthContext = Depends(require_any_permission(Permission.FEE_MANAGE)),
 ):
     try:
         return await FeeService.reactivate_receipt(receipt_id, actor_id=ctx.user_id)
@@ -751,7 +751,7 @@ class ApplyGroupRequest(BaseModel):
 @router.post("/structures/apply-group")
 async def apply_structure_group(
     body: ApplyGroupRequest,
-    ctx: AuthContext = Depends(require_any_permission(Permission.FEE_MANAGE, Permission.WORKFLOW_ADMIN)),
+    ctx: AuthContext = Depends(require_any_permission(Permission.FEE_MANAGE)),
 ):
     factory = get_session_factory()
     async with factory() as session:
@@ -769,7 +769,7 @@ async def apply_structure_group(
 @router.post("/online/collect")
 async def online_collect_stub(
     body: FeeCollectRequest,
-    ctx: AuthContext = Depends(require_any_permission(Permission.FEE_COLLECT, Permission.WORKFLOW_ADMIN)),
+    ctx: AuthContext = Depends(require_any_permission(Permission.FEE_COLLECT)),
 ):
     try:
         return await FeeService.collect(
@@ -792,7 +792,7 @@ async def online_pending(
 @router.post("/online/{reference}/settle")
 async def online_settle_stub(
     reference: str,
-    ctx: AuthContext = Depends(require_any_permission(Permission.FEE_MANAGE, Permission.WORKFLOW_ADMIN)),
+    ctx: AuthContext = Depends(require_any_permission(Permission.FEE_MANAGE)),
 ):
     return {"reference": reference, "status": "pending_gateway_integration", "message": "Configure payment gateway to settle online collections"}
 
@@ -800,7 +800,7 @@ async def online_settle_stub(
 @router.post("/online/{reference}/reject")
 async def online_reject_stub(
     reference: str,
-    ctx: AuthContext = Depends(require_any_permission(Permission.FEE_MANAGE, Permission.WORKFLOW_ADMIN)),
+    ctx: AuthContext = Depends(require_any_permission(Permission.FEE_MANAGE)),
 ):
     return {"reference": reference, "status": "pending_gateway_integration", "message": "Configure payment gateway to reject/settle online collections"}
 

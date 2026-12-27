@@ -479,3 +479,153 @@ async def test_f3_operator_provisioning_allowed_on_active_unit(monkeypatch):
     assert exc.value.status_code == 400
     assert exc.value.detail["error_code"] == "INVALID_OPERATOR_ROLE"
     await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_f3_provision_operator_creates_orm_user_role_row(monkeypatch):
+    """setup_service.provision_operator must not shadow the ORM UserRole class."""
+    import importlib
+
+    setup_service = importlib.import_module("app.modules.platform.setup_service")
+    from app.models.institution_role import UserRole as UserRoleRow
+    from app.models.user import User
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    async with factory() as session:
+        session.add(Institution(id="live-desk", slug="live-desk", name="Live Desk",
+                                timezone="Asia/Kolkata", status="active"))
+        await session.commit()
+
+    deleted: list[str] = []
+
+    class _FirebaseAuth:
+        EmailAlreadyExistsError = type("EmailAlreadyExistsError", (Exception,), {})
+
+        @staticmethod
+        def create_user(email, password, display_name):
+            return SimpleNamespace(uid=f"fb_{email.split('@')[0]}")
+
+        @staticmethod
+        def delete_user(uid):
+            deleted.append(uid)
+            return None
+
+    import firebase_admin
+
+    monkeypatch.setattr(firebase_admin, "auth", _FirebaseAuth, raising=False)
+    from app.services.admin.board_admin_service import BoardAdminService
+
+    monkeypatch.setattr(BoardAdminService, "_generate_temp_password",
+                        staticmethod(lambda: "TempPass!123"))
+    monkeypatch.setattr(BoardAdminService, "_verify_firebase_credentials",
+                        staticmethod(lambda email, pw: True))
+
+    async with factory() as session:
+        out = await setup_service.provision_operator(
+            session, institution_id="live-desk", name="QA Desk Accountant",
+            email="qa-desk-accountant@intelliattend.local",
+            responsibilities=[{"role": "accountant"}],
+            actor_id="ops", actor_email="ops@x.com",
+        )
+        assert out["email"] == "qa-desk-accountant@intelliattend.local"
+        user = await session.scalar(select(User).where(User.email == out["email"]))
+        assert user is not None and user.firebase_uid == "fb_qa-desk-accountant"
+        role = await session.scalar(
+            select(UserRoleRow).where(UserRoleRow.user_id == user.id, UserRoleRow.role_key == "accountant")
+        )
+        assert role is not None
+        # Pre-existing unit lacked the accountant role row: seeding created it
+        # together with its permission grants before assignment.
+        from app.models.institution_role import InstitutionRole, InstitutionRolePermission
+
+        inst_role = await session.get(InstitutionRole, ("live-desk", "accountant"))
+        assert inst_role is not None
+        perms = (
+            await session.execute(
+                select(InstitutionRolePermission).where(
+                    InstitutionRolePermission.institution_id == "live-desk",
+                    InstitutionRolePermission.role_key == "accountant",
+                )
+            )
+        ).scalars().all()
+        assert perms
+
+        admin_out = await setup_service.provision_operator(
+            session, institution_id="live-desk", name="QA Desk Admin",
+            email="qa-desk-admin@intelliattend.local",
+            responsibilities=[{"role": "admin"}],
+            actor_id="ops", actor_email="ops@x.com",
+        )
+        admin_user = await session.scalar(select(User).where(User.email == admin_out["email"]))
+        assert admin_user is not None
+        admin_role = await session.scalar(
+            select(UserRoleRow).where(UserRoleRow.user_id == admin_user.id, UserRoleRow.role_key == "admin")
+        )
+        assert admin_role is not None
+    assert deleted == []
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_f3_provision_operator_deletes_firebase_user_on_db_failure(monkeypatch):
+    """Any DB failure after Firebase creation must delete the orphan account."""
+    import importlib
+
+    setup_service = importlib.import_module("app.modules.platform.setup_service")
+    from app.models.user import User
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    async with factory() as session:
+        session.add(Institution(id="fail-desk", slug="fail-desk", name="Fail Desk",
+                                timezone="Asia/Kolkata", status="active"))
+        await session.commit()
+
+    deleted: list[str] = []
+
+    class _FirebaseAuth:
+        EmailAlreadyExistsError = type("EmailAlreadyExistsError", (Exception,), {})
+
+        @staticmethod
+        def create_user(email, password, display_name):
+            return SimpleNamespace(uid="fb_orphan_check")
+
+        @staticmethod
+        def delete_user(uid):
+            deleted.append(uid)
+            return None
+
+    import firebase_admin
+
+    monkeypatch.setattr(firebase_admin, "auth", _FirebaseAuth, raising=False)
+    from app.services.admin.board_admin_service import BoardAdminService
+
+    monkeypatch.setattr(BoardAdminService, "_generate_temp_password",
+                        staticmethod(lambda: "TempPass!123"))
+    monkeypatch.setattr(BoardAdminService, "_verify_firebase_credentials",
+                        staticmethod(lambda email, pw: True))
+
+    async def _boom(*args, **kwargs):
+        raise RuntimeError("audit insert failed")
+
+    monkeypatch.setattr(setup_service, "record_audit", _boom)
+
+    async with factory() as session:
+        with pytest.raises(RuntimeError, match="audit insert failed"):
+            await setup_service.provision_operator(
+                session, institution_id="fail-desk", name="QA Orphan",
+                email="qa-orphan@intelliattend.local",
+                responsibilities=[{"role": "accountant"}],
+                actor_id="ops", actor_email="ops@x.com",
+            )
+    assert deleted == ["fb_orphan_check"]
+    async with factory() as session:
+        assert await session.scalar(
+            select(User).where(User.email == "qa-orphan@intelliattend.local")
+        ) is None
+    await engine.dispose()
