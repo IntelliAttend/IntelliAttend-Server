@@ -387,6 +387,8 @@ async def create_institution(
         organization_id=organization_id, unit_type=unit_type,
     )
     session.add(inst)
+    # Persist the institution first: financial_years has a FK to institutions.
+    await session.flush()
     # Every new unit starts with an active Indian FY so Accounts/Fees voucher
     # numbering works on a fresh production DB without manual master seeding.
     from datetime import date
