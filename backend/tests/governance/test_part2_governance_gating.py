@@ -136,7 +136,8 @@ async def test_create_institution_honors_explicit_plan_or_modules():
                     )
                 )).scalars().all()
             )
-            assert {"admin_console", "attendance_core", "id_cards"} <= selected
+            assert {"admin_console", "id_cards"} <= selected
+            assert "attendance_core" not in selected
             assert "fees" not in selected
             assert "smartboard" not in selected
     finally:

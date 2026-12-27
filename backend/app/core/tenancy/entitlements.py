@@ -98,7 +98,7 @@ CATALOG: dict[Module, ModuleSpec] = {
     ),
     Module.ADMIN_CONSOLE: ModuleSpec(
         Module.ADMIN_CONSOLE,
-        frozenset({Module.ATTENDANCE_CORE}),
+        frozenset(),
         ("Admin",),
         ModuleStatus.SHIPPING,
         "Operator surface for the academic graph: timetable, sessions, people, reports.",
