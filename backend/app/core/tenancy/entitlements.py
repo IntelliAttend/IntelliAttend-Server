@@ -91,7 +91,7 @@ CATALOG: dict[Module, ModuleSpec] = {
     ),
     Module.ADMISSIONS: ModuleSpec(
         Module.ADMISSIONS,
-        frozenset({Module.ATTENDANCE_CORE}),
+        frozenset(),
         ("Admin", "Faculty"),
         ModuleStatus.SHIPPING,
         "Enquiry to enrolment: application, admission, seat, onboarding checklists.",
@@ -176,7 +176,7 @@ CATALOG: dict[Module, ModuleSpec] = {
     ),
     Module.FEES: ModuleSpec(
         Module.FEES,
-        frozenset({Module.ATTENDANCE_CORE}),
+        frozenset(),
         ("Admin", "Parent", "Student"),
         ModuleStatus.SHIPPING,
         "Fee catalogue, structures, agreements, collection, refunds, and the ledger.",

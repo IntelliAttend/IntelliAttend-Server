@@ -483,13 +483,20 @@ def test_fee_route_permission_declarations():
             return []
         for d in dep.dependencies:
             call = d.call
-            if getattr(call, "__qualname__", "").startswith("authorize"):
+            qualname = getattr(call, "__qualname__", "")
+            var = (
+                "permissions" if qualname.startswith("authorize")
+                else "wanted" if qualname.startswith("require_any_permission")
+                else None
+            )
+            if var:
                 freevars = getattr(call.__code__, "co_freevars", ())
                 closure = call.__closure__ or ()
                 for name, cell in zip(freevars, closure):
-                    if name == "permissions":
+                    if name == var:
                         val = cell.cell_contents
-                        return [p.value if hasattr(p, "value") else str(p) for p in (val or [])]
+                        perms = [p.value if hasattr(p, "value") else str(p) for p in (val or [])]
+                        return sorted(perms) if var == "wanted" else perms
         return []
 
     expected = {

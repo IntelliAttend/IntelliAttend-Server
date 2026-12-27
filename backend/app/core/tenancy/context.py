@@ -448,6 +448,24 @@ def gated_route(module: Module):
     return _route
 
 
+def gated_any_route(*modules: Module):
+    """Router-registration gate that passes when ANY listed module is enabled.
+
+    For route families shared by attendance and the independent admissions/fees
+    desk (workflow, documents, exits, progression), so a tenant that buys the
+    desk without attendance_core is not locked out of its own screens.
+    """
+    from app.core.authorization import AuthContext, authorize
+
+    async def _route(ctx: AuthContext = Depends(authorize())) -> TenantContext:
+        tctx = get_required_tenant()
+        if not any(module in tctx.modules for module in modules):
+            assert_module(tctx.modules, modules[0])
+        return tctx
+
+    return _route
+
+
 def gated_client(client_code: str):
     """Fail closed when the tenant has switched this app surface off."""
 

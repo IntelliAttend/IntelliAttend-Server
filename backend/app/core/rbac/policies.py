@@ -401,7 +401,26 @@ ROLE_PERMISSIONS: dict[str, list[Permission]] = {
         Permission.STUDENT_EXPENSES_REPORT_VIEW,
         Permission.STUDENT_EXPENSES_REPORT_EXPORT,
     ],
-
+    # ── Accountant: least-privilege admissions + fees desk ──────────
+    # No config/user writes, no approvals/payments, no employees/payroll,
+    # stores, hostel, transport, exams or platform access.
+    "accountant": [
+        Permission.ADMISSION_VIEW,
+        Permission.ADMISSION_SUBMIT,
+        Permission.ADMISSION_FEE,
+        Permission.ADMISSION_ENROL,
+        Permission.WORKFLOW_VIEW,
+        Permission.WORKFLOW_ACT,
+        Permission.FEE_VIEW,
+        Permission.FEE_MANAGE,
+        Permission.FEE_COLLECT,
+        Permission.REFUND_SUBMIT,
+        Permission.REPORT_VIEW,
+        # Read-only lookups for admissions/fee UI dropdowns.
+        Permission.DEPARTMENT_VIEW,
+        Permission.ACADEMIC_VIEW,
+        Permission.STUDENT_VIEW,
+    ],
 }
 
 

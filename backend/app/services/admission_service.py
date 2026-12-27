@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time as _time
 from datetime import UTC, date, datetime, time
 from typing import Any
 
@@ -58,6 +59,17 @@ from app.services.guardian_otp import (
 from app.services.system.document_series_service import DocumentSeriesService
 
 logger = logging.getLogger(__name__)
+
+
+def _log_phase(phase: str, started: float, admission_id: str | None = None) -> None:
+    """Structured phase timing; warn when a commit phase slows past 2s (F2)."""
+    elapsed = round(_time.perf_counter() - started, 3)
+    payload = {"phase": phase, "elapsed_s": elapsed, "admission_id": admission_id}
+    if elapsed > 2:
+        logger.warning("admission commit phase slow %s: %.2fs", phase, elapsed, extra=payload)
+    else:
+        logger.debug("admission commit phase %s: %.3fs", phase, elapsed, extra=payload)
+
 
 WORKFLOW_CODE = "admission.approval"
 APPLICATION_SERIES = "application"
@@ -2066,9 +2078,11 @@ class AdmissionService:
         actor_id: str | None,
         actor_capabilities: list[str] | None,
     ) -> dict[str, Any]:
+        commit_started = _time.perf_counter()
         created = await AdmissionService._create_enquiry_in(
             session, data, created_by=actor_id
         )
+        _log_phase("commit_enquiry", commit_started, created.get("id"))
         transition = await WorkflowEngine.act(
             instance_id=created["workflow_instance_id"],
             action="commit",
@@ -2076,7 +2090,7 @@ class AdmissionService:
             actor_capabilities=actor_capabilities,
             session=session,
         )
-        return await AdmissionService._enrol_in(
+        result = await AdmissionService._enrol_in(
             session,
             admission_id=created["id"],
             roll_number=str(data.get("roll_number") or ""),
@@ -2087,6 +2101,8 @@ class AdmissionService:
             admission_no=data.get("admission_no"),
             commit_transition=transition,
         )
+        _log_phase("commit", commit_started, created.get("id"))
+        return result
 
     @staticmethod
     async def enrol(
@@ -2197,6 +2213,7 @@ class AdmissionService:
         admission_no: str | None = None,
         commit_transition: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        enrol_started = _time.perf_counter()
         admission = (
             await session.execute(
                 scope_select(select(Admission).where(Admission.id == admission_id), Admission)
@@ -2282,7 +2299,7 @@ class AdmissionService:
             if clash is not None:
                 raise AdmissionError(f"Admission number {cleaned!r} is already in use")
             admission_no = cleaned
-            roll = (roll_number.strip().upper() if roll_number and roll_number.strip() else cleaned)
+            roll = AdmissionService.resolve_enrolment_roll(roll_number, cleaned)
         else:
             admission_no = await AdmissionService._allocate_admission_no(
                 session, scope=scope, fiscal_key=fiscal, prefix=prefix
@@ -2399,10 +2416,12 @@ class AdmissionService:
             session.add(enrollment)
 
         await session.flush()
+        _log_phase("enrol", enrol_started, admission.id)
 
         # One event, many subscribers. Inline delivery keeps the fee agreement
         # and onboarding checklist immediate; a failing subscriber does not
         # roll back the enrolment and is retried by OutboxDispatcher.
+        outbox_started = _time.perf_counter()
         await Outbox.publish_and_dispatch(
             session,
             event_type="admission.committed",
@@ -2426,6 +2445,7 @@ class AdmissionService:
             },
             dedupe_key=f"admission.committed:{admission.id}",
         )
+        _log_phase("outbox", outbox_started, admission.id)
 
         logger.info(
             "admission enrolled: %s -> student %s (%s)",
@@ -2443,6 +2463,7 @@ class AdmissionService:
         # Bounded so an unreachable WhatsApp gateway can never stall enrolment.
         import asyncio
 
+        onboarding_started = _time.perf_counter()
         try:
             from app.services.admission_onboarding import send_onboarding_link
             out["guardian_onboarding_link"] = await asyncio.wait_for(
@@ -2455,6 +2476,7 @@ class AdmissionService:
         except Exception as exc:  # noqa: BLE001 - must never fail enrolment
             logger.warning("admission onboarding link send failed for %s: %s", admission.id, exc)
             out["guardian_onboarding_link"] = {"sent": False, "error": str(exc)[:200]}
+        _log_phase("onboarding_link", onboarding_started, admission.id)
         return out
 
     @staticmethod

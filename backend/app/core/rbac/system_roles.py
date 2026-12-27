@@ -87,6 +87,7 @@ ROLE_AXIS: dict[str, str] = {
     UserRole.BOARD: "board",
     UserRole.WATCHMAN: "operational",
     UserRole.INSTITUTION_ADMIN: "infra",
+    "accountant": "academic",
 }
 
 SYSTEM_ROLES: tuple[SystemRole, ...] = (
@@ -153,6 +154,13 @@ SYSTEM_ROLES: tuple[SystemRole, ...] = (
         "Provisions and locks rooms and boards.",
         rank=40,
     ),
+    _from_static(
+        "accountant",
+        "Accountant",
+        ScopeClass.INSTITUTION,
+        "Admissions and fees desk: enrolment, fee collection and daily reports.",
+        rank=50,
+    ),
 )
 
 SYSTEM_ROLE_KEYS: frozenset[str] = frozenset(role.key for role in SYSTEM_ROLES)
@@ -215,6 +223,7 @@ ROLE_PRESETS: tuple[RolePreset, ...] = (
             UserRole.BOARD,
             UserRole.WATCHMAN,
             UserRole.INSTITUTION_ADMIN,
+            "accountant",
         ),
     ),
     RolePreset(
@@ -307,6 +316,9 @@ async def seed_institution_roles(
                 is_system=True,
                 rank=role.rank,
                 is_active=True,
+                # Least-privilege roles must not inherit the broader legacy
+                # static floor of the users.role column.
+                use_static_floor=(role.key != "accountant"),
                 created_by=actor,
                 updated_by=actor,
             )
