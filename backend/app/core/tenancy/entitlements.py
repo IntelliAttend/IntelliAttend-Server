@@ -91,14 +91,15 @@ CATALOG: dict[Module, ModuleSpec] = {
     ),
     Module.ADMISSIONS: ModuleSpec(
         Module.ADMISSIONS,
-        frozenset({Module.ATTENDANCE_CORE}),
+        frozenset(),
         ("Admin", "Faculty"),
         ModuleStatus.SHIPPING,
         "Enquiry to enrolment: application, admission, seat, onboarding checklists.",
     ),
     Module.ADMIN_CONSOLE: ModuleSpec(
         Module.ADMIN_CONSOLE,
-        frozenset({Module.ATTENDANCE_CORE}),
+        # Setup shell must work on a zero-optional-by-default tenant.
+        frozenset(),
         ("Admin",),
         ModuleStatus.SHIPPING,
         "Operator surface for the academic graph: timetable, sessions, people, reports.",
@@ -175,7 +176,7 @@ CATALOG: dict[Module, ModuleSpec] = {
     ),
     Module.FEES: ModuleSpec(
         Module.FEES,
-        frozenset({Module.ATTENDANCE_CORE}),
+        frozenset(),
         ("Admin", "Parent", "Student"),
         ModuleStatus.SHIPPING,
         "Fee catalogue, structures, agreements, collection, refunds, and the ledger.",

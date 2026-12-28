@@ -47,7 +47,8 @@ class CreateInstitutionRequest(BaseModel):
     name: str = Field(min_length=2, max_length=150)
     slug: str = Field(pattern=r"^[a-z][a-z0-9-]{2,31}$")
     timezone: str = settings.TIMEZONE
-    plan: str = "campus_core"
+    plan: str | None = None
+    modules: list[str] | None = None
     reason: str = _REASON
 
 

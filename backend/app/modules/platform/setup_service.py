@@ -8,6 +8,7 @@ same resolvers the tenant will use after publish.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from datetime import UTC, datetime
@@ -476,7 +477,7 @@ async def provision_operator(
     """Create a person with a portfolio of roles and one-time credentials."""
     from app.core.config import settings
     from app.models.institution import Institution
-    from app.models.institution_role import UserRole
+    from app.models.institution_role import UserRole as UserRoleRow
     from app.models.user import User
     from app.services.admin.board_admin_service import BoardAdminService
 
@@ -503,8 +504,11 @@ async def provision_operator(
             raise HTTPException(status_code=409, detail={"error_code": "EMAIL_EXISTS"})
 
         temp_password = BoardAdminService._generate_temp_password()
+        # Firebase Admin SDK is synchronous; offload it so a slow IdP call
+        # cannot block the event loop while provisioning an operator (F2).
         try:
-            fb_user = firebase_auth.create_user(
+            fb_user = await asyncio.to_thread(
+                firebase_auth.create_user,
                 email=address, password=temp_password, display_name=name,
             )
         except firebase_auth.EmailAlreadyExistsError as exc:
@@ -514,45 +518,80 @@ async def provision_operator(
                 status_code=502, detail={"error_code": "FIREBASE_CREATION_FAILED", "message": str(exc)}
             ) from exc
 
-        if not BoardAdminService._verify_firebase_credentials(address, temp_password):
+        if not await asyncio.to_thread(
+            BoardAdminService._verify_firebase_credentials, address, temp_password
+        ):
             try:
-                firebase_auth.delete_user(fb_user.uid)
+                await asyncio.to_thread(firebase_auth.delete_user, fb_user.uid)
             except Exception:
                 pass
             raise HTTPException(status_code=502, detail={"error_code": "CREDENTIAL_VERIFICATION_FAILED"})
 
-        user_id = _new_id("usr")
-        primary = responsibilities[0]
-        session.add(User(
-            id=user_id, institution_id=institution_id, email=address, name=name,
-            role=str(primary.get("role") or primary.get("persona") or "admin"),
-            firebase_uid=fb_user.uid, auth_status="active", is_active=True,
-        ))
-        for item in responsibilities:
-            role = str(item.get("role") or item.get("persona") or "admin")
-            # Institution-wide roles are already scoped by institution_id on
-            # the UserRole row. `institution` is not a legal scope_type value
-            # (ck_user_roles_ck_user_roles_scope_type allows only
-            # department/section/program/campus or NULL), so normalise it.
-            raw_scope = str(item.get("scope_type") or "") or None
-            scope_type = None if raw_scope in (None, "institution", "all") else raw_scope
-            scope_id = None if scope_type is None else (str(item["scope_id"]) if item.get("scope_id") else None)
-            session.add(UserRole(
-                id=_new_id("ur"), institution_id=institution_id, user_id=user_id,
-                role_key=role,
-                scope_type=scope_type,
-                scope_id=scope_id,
-                granted_by=actor_id,
+        # users.role has a DB check constraint limited to legacy roles, while
+        # user_roles.role_key carries the real (possibly custom) role. A custom
+        # role with use_static_floor=False does not inherit the legacy floor.
+        from app.core.constants import UserRole as UserRoleConst
+        from app.core.rbac.system_roles import seed_institution_roles
+
+        primary_role = str(responsibilities[0].get("role") or responsibilities[0].get("persona") or "admin")
+        legacy_role = primary_role if primary_role in UserRoleConst.ALL_ROLES else UserRoleConst.ADMIN
+
+        # Atomicity: the Firebase account already exists. Any DB failure below
+        # must roll back and delete it so no orphan login is left behind.
+        try:
+            # Idempotent role seeding for pre-existing active units that were
+            # created before a role (e.g. accountant) existed. Never assign a
+            # role with no InstitutionRole/permission rows (zero-permission login).
+            await seed_institution_roles(session, institution_id)
+            from app.models.institution_role import InstitutionRole
+
+            for item in responsibilities:
+                wanted_role = str(item.get("role") or item.get("persona") or "admin")
+                exists = await session.get(InstitutionRole, (institution_id, wanted_role))
+                if exists is None:
+                    raise HTTPException(
+                        status_code=400,
+                        detail={"error_code": "INVALID_OPERATOR_ROLE", "role": wanted_role},
+                    )
+
+            user_id = _new_id("usr")
+            session.add(User(
+                id=user_id, institution_id=institution_id, email=address, name=name,
+                role=legacy_role,
+                firebase_uid=fb_user.uid, auth_status="active", is_active=True,
             ))
-        await record_audit(
-            session, actor_id=actor_id, actor_email=actor_email,
-            institution_id=institution_id, action="OPERATOR_PROVISIONED",
-            detail={
-                "user_id": user_id, "email": address,
-                "responsibilities": responsibilities,
-            },
-        )
-        await session.commit()
+            for item in responsibilities:
+                role = str(item.get("role") or item.get("persona") or "admin")
+                # Institution-wide roles are already scoped by institution_id on
+                # the UserRole row. `institution` is not a legal scope_type value
+                # (ck_user_roles_ck_user_roles_scope_type allows only
+                # department/section/program/campus or NULL), so normalise it.
+                raw_scope = str(item.get("scope_type") or "") or None
+                scope_type = None if raw_scope in (None, "institution", "all") else raw_scope
+                scope_id = None if scope_type is None else (str(item["scope_id"]) if item.get("scope_id") else None)
+                session.add(UserRoleRow(
+                    id=_new_id("ur"), institution_id=institution_id, user_id=user_id,
+                    role_key=role,
+                    scope_type=scope_type,
+                    scope_id=scope_id,
+                    granted_by=actor_id,
+                ))
+            await record_audit(
+                session, actor_id=actor_id, actor_email=actor_email,
+                institution_id=institution_id, action="OPERATOR_PROVISIONED",
+                detail={
+                    "user_id": user_id, "email": address,
+                    "responsibilities": responsibilities,
+                },
+            )
+            await session.commit()
+        except Exception:
+            await session.rollback()
+            try:
+                await asyncio.to_thread(firebase_auth.delete_user, fb_user.uid)
+            except Exception:
+                pass
+            raise
 
     return {
         "user_id": user_id, "email": address,

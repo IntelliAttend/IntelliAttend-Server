@@ -483,13 +483,20 @@ def test_fee_route_permission_declarations():
             return []
         for d in dep.dependencies:
             call = d.call
-            if getattr(call, "__qualname__", "").startswith("authorize"):
+            qualname = getattr(call, "__qualname__", "")
+            var = (
+                "permissions" if qualname.startswith("authorize")
+                else "wanted" if qualname.startswith("require_any_permission")
+                else None
+            )
+            if var:
                 freevars = getattr(call.__code__, "co_freevars", ())
                 closure = call.__closure__ or ()
                 for name, cell in zip(freevars, closure):
-                    if name == "permissions":
+                    if name == var:
                         val = cell.cell_contents
-                        return [p.value if hasattr(p, "value") else str(p) for p in (val or [])]
+                        perms = [p.value if hasattr(p, "value") else str(p) for p in (val or [])]
+                        return sorted(perms) if var == "wanted" else perms
         return []
 
     expected = {
@@ -501,15 +508,15 @@ def test_fee_route_permission_declarations():
         ("GET", "/api/v1/fees/receipts"): ["fee:view", "report:view"],
         ("GET", "/api/v1/fees/refunds"): ["fee:view", "report:view"],
         ("GET", "/api/v1/fees/adjustments"): ["fee:view", "report:view"],
-        ("POST", "/api/v1/fees/receipts"): ["fee:collect", "workflow:admin"],
-        ("POST", "/api/v1/fees/receipts/{receipt_id}/cancel"): ["fee:manage", "workflow:admin"],
-        ("POST", "/api/v1/fees/receipts/{receipt_id}/reactivate"): ["fee:manage", "workflow:admin"],
-        ("POST", "/api/v1/fees/adjustments/{adjustment_id}/approve"): ["fee:manage", "workflow:admin"],
-        ("POST", "/api/v1/fees/adjustments/{adjustment_id}/reject"): ["fee:manage", "workflow:admin"],
-        ("POST", "/api/v1/fees/refunds/{refund_id}/approve"): ["refund:approve", "workflow:admin"],
-        ("POST", "/api/v1/fees/refunds/{refund_id}/pay"): ["refund:pay", "workflow:admin"],
-        ("POST", "/api/v1/fees/structures"): ["fee:manage", "workflow:admin"],
-        ("POST", "/api/v1/fees/agreements"): ["fee:manage", "workflow:admin"],
+        ("POST", "/api/v1/fees/receipts"): ["fee:collect"],
+        ("POST", "/api/v1/fees/receipts/{receipt_id}/cancel"): ["fee:manage"],
+        ("POST", "/api/v1/fees/receipts/{receipt_id}/reactivate"): ["fee:manage"],
+        ("POST", "/api/v1/fees/adjustments/{adjustment_id}/approve"): ["fee:manage"],
+        ("POST", "/api/v1/fees/adjustments/{adjustment_id}/reject"): ["fee:manage"],
+        ("POST", "/api/v1/fees/refunds/{refund_id}/approve"): ["refund:approve"],
+        ("POST", "/api/v1/fees/refunds/{refund_id}/pay"): ["refund:pay"],
+        ("POST", "/api/v1/fees/structures"): ["fee:manage"],
+        ("POST", "/api/v1/fees/agreements"): ["fee:manage"],
     }
     for (method, path), perms in expected.items():
         found = None

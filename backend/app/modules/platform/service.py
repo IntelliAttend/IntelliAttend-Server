@@ -18,6 +18,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import sqlalchemy as sa
 from fastapi import HTTPException
 from sqlalchemy import func, select
 
@@ -328,10 +329,16 @@ async def catalog(session: Any) -> list[dict[str, Any]]:
 
 @platform_level
 async def create_institution(
-    session: Any, *, name: str, slug: str, timezone: str, plan: str,
+    session: Any, *, name: str, slug: str, timezone: str, plan: str | None = None,
+    modules: list[str] | None = None,
+    organization_id: str | None = None, unit_type: str = "academic",
     actor_id: str, actor_email: str | None, reason: str | None = None,
 ) -> dict[str, Any]:
-    """Onboard one tenant: identity + default domain + seed modules from a plan.
+    """Onboard one tenant: identity + default domain + explicitly granted modules.
+
+    Zero-optional-by-default: without an explicit plan or module list, only
+    admin_console is enabled so the institution admin can sign in and configure
+    setup. Feature switches are Super Admin decisions, never implicit defaults.
 
     The tenant is created in `provisioning`, **not** `active`.
 
@@ -344,13 +351,74 @@ async def create_institution(
     """
     if await session.get(Institution, slug) is not None:
         raise HTTPException(status_code=409, detail={"error_code": "SLUG_TAKEN"})
-    plan_enum = parse_plan(plan)
-    activation = activate_plan(plan_enum)
+    if modules is not None:
+        from app.core.tenancy.entitlements import Module, parse_module, validate_activation
+
+        requested = {parse_module(code) for code in modules} | {Module.ADMIN_CONSOLE}
+        validate_activation(requested)
+        granted = sorted(code.value for code in requested)
+        plan_code = None
+    elif plan:
+        plan_enum = parse_plan(plan)
+        activation = activate_plan(plan_enum)
+        granted = sorted(code.value for code in activation.granted)
+        plan_code = plan_enum.value
+    else:
+        granted = ["admin_console"]
+        plan_code = None
     now = datetime.now(UTC)
+    if organization_id is None:
+        # Standalone institutions still belong to a 1:1 Organization.
+        from app.models.organization import Organization
+
+        organization_id = f"org_{uuid.uuid4().hex[:40]}"
+        session.add(
+            Organization(
+                id=organization_id,
+                name=name,
+                slug=f"org-{slug}"[:100],
+                status="active",
+                created_at=now,
+                updated_at=now,
+            )
+        )
     inst = Institution(
-        id=slug, slug=slug, name=name, timezone=timezone, status="provisioning"
+        id=slug, slug=slug, name=name, timezone=timezone, status="provisioning",
+        organization_id=organization_id, unit_type=unit_type,
     )
     session.add(inst)
+    # Persist the institution first: financial_years has a FK to institutions.
+    await session.flush()
+    # Every new unit starts with an active Indian FY so Accounts/Fees voucher
+    # numbering works on a fresh production DB without manual master seeding.
+    from datetime import date
+
+    from app.models.accounts import FinancialYear
+
+    today = now.date()
+    fy_start = date(today.year if today.month >= 4 else today.year - 1, 4, 1)
+    fy_end = date(fy_start.year + 1, 3, 31)
+    fy_code = f"FY{fy_start.year % 100:02d}-{fy_end.year % 100:02d}"
+    session.add(
+        FinancialYear(
+            id=f"fy_{uuid.uuid4().hex[:24]}",
+            institution_id=slug,
+            code=fy_code,
+            name=f"Financial Year {fy_code}",
+            starts_on=fy_start,
+            ends_on=fy_end,
+            is_active=True,
+            created_at=now,
+        )
+    )
+    # financial_years has FORCE RLS with no platform bypass (G-19): bind the
+    # GUC to the new tenant for this transaction so the FY insert is permitted.
+    if getattr(session.bind, "dialect", None) and session.bind.dialect.name == "postgresql":
+        from app.core.tenant_session import bind_tenant_for_seed, unbind_tenant_for_seed
+
+        await bind_tenant_for_seed(session, slug)
+        await session.flush()
+        await unbind_tenant_for_seed(session)
     session.add(
         InstitutionDomain(
             id=f"dom_{uuid.uuid4().hex[:24]}",
@@ -362,13 +430,14 @@ async def create_institution(
             created_at=now,
         )
     )
-    for code in activation.granted:
+    for code in granted:
         session.add(
             InstitutionModule(
                 institution_id=slug,
-                module_code=code.value,
+                module_code=code,
                 enabled=True,
-                plan_code=plan_enum.value,
+                access_mode="active",
+                plan_code=plan_code,
                 activated_at=now,
             )
         )
@@ -389,8 +458,8 @@ async def create_institution(
         reason=reason,
         detail={
             "name": name,
-            "plan": plan_enum.value,
-            "granted": sorted(c.value for c in activation.granted),
+            "plan": plan_code,
+            "granted": granted,
             "roles": role_count,
             "lifecycle_state": "provisioning",
             "reason": reason,

@@ -300,6 +300,7 @@ ONBOARDING_STEPS: Final[tuple[Step, ...]] = (
     Step(
         key="archetype",
         label="An archetype preset has been chosen",
+        mandatory=False,  # non-blocking onboarding progress (G-02)
         remedy="Choose k12_school, engineering_college, university or coaching_center.",
     ),
     Step(
@@ -310,26 +311,31 @@ ONBOARDING_STEPS: Final[tuple[Step, ...]] = (
     Step(
         key="structure",
         label="A section exists under a program under a department",
+        mandatory=False,  # non-blocking onboarding progress (G-02)
         remedy="Create the department, the program and at least one section.",
     ),
     Step(
         key="time",
         label="An academic term exists",
+        mandatory=False,  # non-blocking onboarding progress (G-02)
         remedy="Create the tenant's first academic term.",
     ),
     Step(
         key="people",
         label="At least one staff account exists",
+        mandatory=False,  # non-blocking onboarding progress (G-02)
         remedy="Import or create the tenant's first administrator.",
     ),
     Step(
         key="timetable",
         label="At least one timetable slot exists",
+        mandatory=False,  # non-blocking onboarding progress (G-02)
         remedy="Build or import the timetable, then publish version 1.",
     ),
     Step(
         key="smoke",
         label="A faculty, a student and (if bought) a board each resolve",
+        mandatory=False,  # non-blocking onboarding progress (G-02)
         remedy="Create the missing profile and publish the timetable.",
     ),
     Step(

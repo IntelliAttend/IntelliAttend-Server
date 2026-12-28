@@ -360,9 +360,34 @@ ROLE_PERMISSIONS: dict[str, list[Permission]] = {
     ],
     # ── Institution Admin: physical infrastructure ──────────────
     UserRole.INSTITUTION_ADMIN: [
+        # Full institution setup: governance, teaching spine and operations.
+        Permission.CONFIG_VIEW,
+        Permission.CONFIG_UPDATE,
         Permission.ROOM_PROVISION,
         Permission.ROOM_LOCK,
         Permission.ROOM_VIEW,
+        Permission.ACADEMIC_MANAGE,
+        Permission.TIMETABLE_PUBLISH,
+        Permission.USER_VIEW,
+        Permission.USER_CREATE,
+        Permission.USER_UPDATE,
+        Permission.STUDENT_VIEW,
+        Permission.STUDENT_CREATE,
+        Permission.STUDENT_UPDATE,
+        Permission.FACULTY_VIEW,
+        Permission.FACULTY_CREATE,
+        Permission.FACULTY_UPDATE,
+        Permission.COURSE_VIEW,
+        Permission.COURSE_CREATE,
+        Permission.CURRICULUM_VIEW,
+        Permission.CURRICULUM_UPDATE,
+        Permission.DEPARTMENT_VIEW,
+        Permission.SESSION_VIEW,
+        Permission.SESSION_CREATE,
+        Permission.ATTENDANCE_VIEW,
+        Permission.REPORT_VIEW,
+        Permission.NOTIFICATION_VIEW,
+        Permission.NOTIFICATION_SEND,
         Permission.SMARTBOARD_VIEW,
         Permission.SMARTBOARD_MANAGE,
     ],
@@ -376,7 +401,30 @@ ROLE_PERMISSIONS: dict[str, list[Permission]] = {
         Permission.STUDENT_EXPENSES_REPORT_VIEW,
         Permission.STUDENT_EXPENSES_REPORT_EXPORT,
     ],
-
+    # ── Accountant: least-privilege admissions + fees desk ──────────
+    # No config/user writes, no approvals/payments, no employees/payroll,
+    # stores, hostel, transport, exams or platform access.
+    "accountant": [
+        Permission.ADMISSION_VIEW,
+        Permission.ADMISSION_SUBMIT,
+        Permission.ADMISSION_FEE,
+        Permission.ADMISSION_ENROL,
+        Permission.WORKFLOW_VIEW,
+        Permission.WORKFLOW_ACT,
+        Permission.FEE_VIEW,
+        Permission.FEE_MANAGE,
+        Permission.FEE_COLLECT,
+        Permission.REFUND_SUBMIT,
+        Permission.REPORT_VIEW,
+        # Read-only lookups for admissions/fee UI dropdowns.
+        Permission.DEPARTMENT_VIEW,
+        Permission.ACADEMIC_VIEW,
+        Permission.STUDENT_VIEW,
+        # Institution defaults read (GET /institution/settings): the wizard
+        # and shell terminology/admission-type/quota dropdowns are fed from
+        # it. Read-only — CONFIG_UPDATE stays denied.
+        Permission.CONFIG_VIEW,
+    ],
 }
 
 

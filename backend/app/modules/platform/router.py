@@ -249,7 +249,8 @@ async def create_institution(body: CreateInstitutionRequest, ctx: AuthContext = 
     factory = get_session_factory()
     async with factory() as session:
         return await service.create_institution(
-            session, name=body.name, slug=body.slug, timezone=body.timezone, plan=body.plan,
+            session, name=body.name, slug=body.slug, timezone=body.timezone,
+            plan=body.plan, modules=body.modules,
             actor_id=actor_id, actor_email=actor_email,
         )
 
@@ -807,7 +808,21 @@ async def provision_operator(body: ProvisionOperatorRequest, ctx: AuthContext = 
             )
         ).scalar_one_or_none()
         if locked is None:
-            raise HTTPException(status_code=403, detail={"error_code": "HANDOVER_GATE_BLOCKED"})
+            # F3: already-active units need no onboarding handover snapshot;
+            # Super Admin can provision operational users (e.g. accountant)
+            # directly from Platform Console. Pre-live units still require it.
+            from app.models.institution import Institution
+
+            inst = await session.get(Institution, body.institution_id)
+            if inst is None or inst.status != "active":
+                raise HTTPException(status_code=403, detail={"error_code": "HANDOVER_GATE_BLOCKED"})
+        for item in body.responsibilities:
+            role = str(item.get("role") or item.get("persona") or "")
+            if role not in {"admin", "accountant"}:
+                raise HTTPException(
+                    status_code=400,
+                    detail={"error_code": "INVALID_OPERATOR_ROLE", "role": role},
+                )
         return await _setup.provision_operator(
             session, institution_id=body.institution_id, name=body.name,
             email=body.email, responsibilities=body.responsibilities,
@@ -1397,7 +1412,8 @@ class CreateOrgInstitutionBody(BaseModel):
     name: str
     slug: str
     timezone: str = settings.DEFAULT_INSTITUTION_TIMEZONE
-    plan: str = "campus_core"
+    plan: str | None = None
+    modules: list[str] | None = None
     unit_type: str = "academic"
     institution_type: str = "k12"
 
@@ -1461,8 +1477,9 @@ async def create_org_institution(
     async with factory() as session:
         return await org_service.create_institution_under_organization(
             session, organization_id=organization_id, name=body.name, slug=body.slug,
-            timezone=body.timezone, plan=body.plan, unit_type=body.unit_type,
-            institution_type=body.institution_type, actor_id=ctx.user_id, actor_email=ctx.email,
+            timezone=body.timezone, plan=body.plan, modules=body.modules,
+            unit_type=body.unit_type, institution_type=body.institution_type,
+            actor_id=ctx.user_id, actor_email=ctx.email,
         )
 
 
