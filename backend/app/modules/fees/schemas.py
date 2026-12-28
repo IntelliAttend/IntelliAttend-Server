@@ -44,7 +44,10 @@ class FeeStructureCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=120)
     lines: list[FeeStructureLine] = Field(..., min_length=1)
     programme_id: str | None = Field(None, max_length=20)
-    campus_id: str | None = Field(None, max_length=20)
+    # Tenant-scoped campus ids are "<slug>:<code>" (fee_structures.campus_id
+    # is varchar(50)); 20 chars rejected real branches like
+    # "shantiniketan:SANKALP-1" with 422 VALIDATION_ERROR.
+    campus_id: str | None = Field(None, max_length=50)
     service: str | None = Field(
         None, max_length=20,
         description="Admission service this structure belongs to; null = all services",
