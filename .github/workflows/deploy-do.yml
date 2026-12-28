@@ -215,6 +215,13 @@ jobs:
           METRICS_ALLOWED_IPS=172.17.0.1
           GLITCHTIP_DSN=${{ secrets.GLITCHTIP_DSN }}
           SENTRY_DSN=${{ secrets.SENTRY_DSN }}
+          OPENWA_ENABLED=${{ secrets.OPENWA_ENABLED }}
+          OPENWA_API_URL=${{ secrets.OPENWA_API_URL }}
+          OPENWA_API_KEY=${{ secrets.OPENWA_API_KEY }}
+          OPENWA_SESSION_ID=${{ secrets.OPENWA_SESSION_ID }}
+          WHATSAPP_SENDER_NUMBER=${{ secrets.WHATSAPP_SENDER_NUMBER }}
+          GUARDIAN_OTP_WHATSAPP_ENABLED=${{ secrets.GUARDIAN_OTP_WHATSAPP_ENABLED }}
+          OTP_DEV_ECHO=False
           R2_ACCOUNT_ID=${{ secrets.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID=${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY=${{ secrets.R2_SECRET_ACCESS_KEY }}
