@@ -278,3 +278,72 @@ def test_public_branding_asset_headers_and_404(monkeypatch):
         except HTTPException as exc:
             assert exc.status_code == 404
     asyncio.run(run())
+
+
+def test_banner_and_custom_watermark_lifecycle(monkeypatch):
+    import asyncio
+    import hashlib
+    from types import SimpleNamespace
+    from fastapi import UploadFile
+    from app.modules.institution_settings import router as r
+
+    class FakeSession:
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        async def get(self, _model, iid): return inst
+        async def commit(self): pass
+        async def execute(self, _stmt):
+            return SimpleNamespace(scalar_one_or_none=lambda: None, scalars=lambda: SimpleNamespace(all=lambda: []))
+
+    class FakeFactory:
+        def __call__(self): return FakeSession()
+
+    class FakeArtifact:
+        def __init__(self, data, kind):
+            self.storage_path = f"shantiniketan-cbse/branding/{kind}_{hashlib.sha256(data).hexdigest()[:8]}.png"
+            self.sha256 = hashlib.sha256(data).hexdigest()
+
+    inst = SimpleNamespace(
+        id="shantiniketan-cbse", name="Shantiniketan", legal_name="Shantiniketan High School",
+        display_name="Shantiniketan", code=None, slug="shantiniketan-cbse", status="configuring",
+        institution_type="k12", affiliation_board="CBSE", affiliation_code="130730",
+        motto=None, managing_trust_name=None, established_year=None, website_url=None,
+        district=None, admissions_phone=None, whatsapp_number=None,
+        contact_email=None, contact_phone=None, address_line1=None, address_line2=None,
+        city=None, state=None, postal_code=None, country="IN", timezone="Asia/Kolkata",
+        official_codes={}, logo_url=None, primary_color=None,
+        institution_banner_storage_path=None, banner_url=None,
+        watermark_custom_storage_path=None, watermark_auto_storage_path=None,
+        watermark_url=None, watermark_mode="auto", watermark_opacity=16,
+        watermark_placement="center", watermark_apply_to={"receipts": True},
+    )
+    ctx = SimpleNamespace(institution_id="shantiniketan-cbse", user_id="usr_1")
+
+    async def fake_upload(session, *, data, file_name, mime_type, kind, entity_type, owner_id, institution_id, actor_id):
+        return FakeArtifact(data, kind)
+
+    async def fake_set_setting(key, value, **kwargs):
+        return None
+
+    async def fake_get_setting(key, session=None):
+        return ""
+
+    monkeypatch.setattr("app.modules.institution_settings.router.get_session_factory", lambda: (lambda: FakeSession()))
+    monkeypatch.setattr("app.services.branding_asset_service.ArtifactService.upload", fake_upload)
+    monkeypatch.setattr("app.modules.institution_settings.router.set_setting", fake_set_setting)
+    monkeypatch.setattr("app.modules.institution_settings.router.get_setting", fake_get_setting)
+    monkeypatch.setattr("app.modules.institution_settings.router._artifact_sha", lambda s, iid, path: "abcdef123456" if path else None)
+
+    upload = UploadFile(filename="banner.png", file=__import__("io").BytesIO(_png()))
+    payload = asyncio.run(r.upload_institution_banner(upload, ctx))
+    assert inst.banner_url and "?v=" in inst.banner_url
+    assert payload["branding"]["banner_url"] == inst.banner_url
+    payload = asyncio.run(r.remove_institution_banner(ctx))
+    assert inst.banner_url is None and inst.institution_banner_storage_path is None
+    assert payload["branding"]["banner_url"] is None
+
+    wm = UploadFile(filename="wm.png", file=__import__("io").BytesIO(_png()))
+    payload = asyncio.run(r.upload_custom_watermark(wm, ctx))
+    assert inst.watermark_mode == "custom" and inst.watermark_url and "?v=" in inst.watermark_url
+    payload = asyncio.run(r.remove_custom_watermark(ctx))
+    assert inst.watermark_mode == "auto" and inst.watermark_custom_storage_path is None
