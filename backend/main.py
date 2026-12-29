@@ -1431,6 +1431,7 @@ app.include_router(
     admin_config.router, prefix="/api/v1/admin", tags=["Admin: Board Config"], dependencies=_G_BOARD
 )
 app.include_router(public_branding.router, prefix="/api/v1", tags=["Public: Promo Poster"])
+app.include_router(public_branding.branding_router, prefix="/api/v1", tags=["Public: Institution Branding"])
 app.include_router(whatsapp.router, prefix="/api/v1", tags=["WhatsApp"], dependencies=_G_NOTIFY)
 
 # V1 Student Resources Router
