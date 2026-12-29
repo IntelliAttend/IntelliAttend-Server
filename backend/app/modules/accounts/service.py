@@ -2872,14 +2872,20 @@ class AccountsService:
     @staticmethod
     async def _institution_row(tenant_id: str) -> Any:
         from app.models import Institution
+        from app.services.branding_asset_service import resolve_branding_bytes
 
         factory = get_session_factory()
         async with factory() as session:
-            return (
+            inst = (
                 await session.execute(
                     select(Institution).where(Institution.id == tenant_id)
                 )
             ).scalar_one_or_none()
+            if inst is not None:
+                branding = await resolve_branding_bytes(session, inst)
+                for key, value in branding.items():
+                    setattr(inst, f"_branding_{key}", value)
+            return inst
 
     @staticmethod
     def _institution_display_name(institution: Any) -> str:

@@ -112,6 +112,18 @@ POLICIES: dict[str, KindPolicy] = {
         module="admin_console", max_bytes=5 * MB, allowed_mime=_IMAGE,
         allowed_ext=frozenset({".jpg", ".jpeg", ".png", ".webp"}),
     ),
+    "institution_banner": KindPolicy(
+        module="admin_console", max_bytes=5 * MB, allowed_mime=_IMAGE,
+        allowed_ext=frozenset({".jpg", ".jpeg", ".png", ".webp"}),
+    ),
+    "institution_watermark_auto": KindPolicy(
+        module="admin_console", max_bytes=5 * MB, allowed_mime=_IMAGE,
+        allowed_ext=frozenset({".png"}),
+    ),
+    "institution_watermark_custom": KindPolicy(
+        module="admin_console", max_bytes=5 * MB, allowed_mime=_IMAGE,
+        allowed_ext=frozenset({".png"}),
+    ),
     "onboarding_letterhead": KindPolicy(
         module="admin_console", max_bytes=5 * MB, allowed_mime=_IMAGE,
         allowed_ext=frozenset({".jpg", ".jpeg", ".png", ".webp"}),
@@ -142,6 +154,7 @@ ALLOWED_ENTITY_TYPES = frozenset(
         "authority_document", "media_push", "promo", "report_export",
         "board_notice", "diagnostic_bundle", "onboarding",
         "exam_template", "exam_paper", "exam_paper_version", "voucher",
+        "institution_profile",
     }
 )
 
@@ -184,7 +197,7 @@ def validate_upload(
         raise ArtifactPolicyError("EMPTY_FILE", "Empty file")
     if size > policy.max_bytes:
         raise ArtifactPolicyError("FILE_TOO_LARGE", f"File exceeds {policy.max_bytes // MB} MB limit")
-    if data is not None and kind.startswith("onboarding_"):
+    if data is not None and (kind.startswith("onboarding_") or kind.startswith("institution_")):
         candidates = _MAGIC.get(ext, ())
         if not candidates or not any(data.startswith(prefix) for prefix in candidates):
             raise ArtifactPolicyError("MAGIC_MISMATCH", "File content does not match its type")

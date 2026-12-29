@@ -150,10 +150,34 @@ def _institution_logo_stream(institution: Any) -> tuple[bytes, int, int] | None:
     asset filename (e.g. ``college_logo.png`` resolved from the AdminPanel
     assets folder). Cached per URL.
     """
+    global _LOGO_CACHE
+    attached = getattr(institution, "_branding_logo_bytes", None)
+    if attached:
+        cache_key = f"inst_storage:{getattr(institution, 'id', '')}"
+        if _LOGO_CACHE and f"{cache_key}_bytes" in _LOGO_CACHE:
+            return _LOGO_CACHE[f"{cache_key}_bytes"], _LOGO_CACHE[f"{cache_key}_w"], _LOGO_CACHE[f"{cache_key}_h"]
+        try:
+            from PIL import Image as _PILImage
+            with _PILImage.open(io.BytesIO(attached)) as _img:
+                _rgba = _img.convert("RGBA")
+                _rgba.thumbnail((260, 260))
+                _rgb = _PILImage.new("RGB", _rgba.size, (255, 255, 255))
+                _rgb.paste(_rgba, mask=_rgba.split()[3])
+                _buf = io.BytesIO()
+                _rgb.save(_buf, format="JPEG", quality=88)
+                data, w, h = _buf.getvalue(), _rgb.width, _rgb.height
+            if _LOGO_CACHE is None:
+                _LOGO_CACHE = {}
+            _LOGO_CACHE[f"{cache_key}_bytes"] = data
+            _LOGO_CACHE[f"{cache_key}_w"] = w
+            _LOGO_CACHE[f"{cache_key}_h"] = h
+            return data, w, h
+        except Exception:
+            return None
+
     url = getattr(institution, "logo_url", None)
     if not url:
         return None
-    global _LOGO_CACHE
     cache_key = f"inst:{url}"
     if _LOGO_CACHE and cache_key in _LOGO_CACHE:
         return _LOGO_CACHE[f"{cache_key}_bytes"], _LOGO_CACHE[f"{cache_key}_w"], _LOGO_CACHE[f"{cache_key}_h"]  # type: ignore[return-value]
@@ -220,21 +244,30 @@ def _institution_name(institution: Any) -> str:
 
 
 def _institution_lines(institution: Any) -> list[str]:
-    """Standard letterhead lines: name, address, contact (same as frontend template)."""
+    """Standard letterhead lines: trust, name, affiliation/codes, address, contact."""
     if institution is None:
         return ["IntelliAttend"]
+    trust = getattr(institution, "managing_trust_name", None)
     name = _institution_name(institution)
+    affiliation = getattr(institution, "affiliation_board", None)
+    aff_code = getattr(institution, "affiliation_code", None)
+    codes = getattr(institution, "official_codes", None) or {}
+    code_parts = [str(c) for c in (aff_code, codes.get("board_school_code"), codes.get("udise_code"), codes.get("aishe_code")) if c]
+    board_line = "  |  ".join([str(affiliation)] + code_parts) if affiliation or code_parts else ""
+    city = getattr(institution, "city", None)
+    district = getattr(institution, "district", None)
     address_parts = [
         getattr(institution, "address_line1", None),
         getattr(institution, "address_line2", None),
-        getattr(institution, "city", None),
+        city,
+        district if district and district != city else None,
         getattr(institution, "state", None),
         getattr(institution, "postal_code", None),
     ]
     address = ", ".join(str(part) for part in address_parts if part)
-    contact_parts = [getattr(institution, "contact_phone", None), getattr(institution, "contact_email", None)]
+    contact_parts = [getattr(institution, "contact_phone", None), getattr(institution, "contact_email", None), getattr(institution, "website_url", None)]
     contact = "  |  ".join(str(part) for part in contact_parts if part)
-    return [line for line in (name, address, contact) if line]
+    return [line for line in (trust, name, board_line, address, contact) if line]
 
 
 
@@ -622,6 +655,9 @@ class _PdfBuilder:
         self.height = height
         self.pages: list[list[str]] = []
         self.institution_logo: tuple[bytes, int, int] | None = None
+        self.watermark_institution: Any = None
+        self.watermark_jpeg: tuple[bytes, int, int] | None = None
+        self.status_stamp: str | None = None
 
     def new_page(self) -> None:
         self.pages.append([])
@@ -668,7 +704,45 @@ class _PdfBuilder:
         else:
             self.pages[-1].append(f"q {width:.2f} 0 0 {height:.2f} {x:.2f} {y:.2f} cm /{name} Do Q")
 
-    def watermark(self) -> None:
+    def watermark(self, status: str | None = None) -> None:
+        """Institution watermark (pre-composited) or IntelliAttend fallback,
+        plus an optional non-editable DUPLICATE / CANCELLED / DRAFT stamp."""
+        inst = self.watermark_institution
+        apply_to = (getattr(inst, "_branding_watermark_apply_to", None) or {}) if inst else {}
+        wm_bytes = getattr(inst, "_branding_watermark_bytes", None) if inst else None
+        mode = getattr(inst, "_branding_watermark_mode", "auto") if inst else "auto"
+        enabled = mode not in ("off", "text") and (
+            apply_to.get("receipts", True) or apply_to.get("vouchers", True)
+            or apply_to.get("certificates", True) or apply_to.get("admissions", True)
+        )
+        if wm_bytes and enabled:
+            try:
+                from PIL import Image as _PILImage
+                with _PILImage.open(io.BytesIO(wm_bytes)) as _img:
+                    _rgba = _img.convert("RGBA")
+                    _rgba.thumbnail((320, 320))
+                    _bg = _PILImage.new("RGB", _rgba.size, (255, 255, 255))
+                    _bg.paste(_rgba, mask=_rgba.split()[3])
+                    _buf = io.BytesIO()
+                    _bg.save(_buf, format="JPEG", quality=85)
+                    iw, ih = _bg.size
+                    self.watermark_jpeg = (_buf.getvalue(), iw, ih)
+                scale = min(240 / iw, 240 / ih)
+                dw, dh = iw * scale, ih * scale
+                # Opacity is already baked into the RGBA alpha at 8-30%.
+                self.image((self.width - dw) / 2, (self.height - dh) / 2, dw, dh, opacity=1.0, name="Im4")
+            except Exception:
+                self.watermark_jpeg = None
+        if self.watermark_jpeg is None:
+            self._default_watermark()
+        stamp = status or self.status_stamp
+        if stamp in ("DUPLICATE", "CANCELLED", "DRAFT"):
+            rgb = "0.75 0.12 0.12" if stamp == "CANCELLED" else "0.72 0.20 0.20"
+            self.pages[-1].append(
+                f"q 0.7 0.7 -0.7 0.7 170 140 cm {rgb} rg /GS0 gs BT /F2 44 Tf ({stamp}) Tj ET Q"
+            )
+
+    def _default_watermark(self) -> None:
         """Faint centred IntelliAttend watermark (mark + two-tone wordmark)."""
         logo_w, logo_h = 170, 130
         self.image(
@@ -767,6 +841,8 @@ class _PdfBuilder:
             images.append(("Im2", color_logo[0], color_logo[1], color_logo[2]))
         if self.institution_logo is not None:
             images.append(("Im3", self.institution_logo[0], self.institution_logo[1], self.institution_logo[2]))
+        if self.watermark_jpeg is not None:
+            images.append(("Im4", self.watermark_jpeg[0], self.watermark_jpeg[1], self.watermark_jpeg[2]))
         image_base = 5 + len(self.pages) * 2
         if images:
             xobjects = " ".join(
@@ -858,8 +934,11 @@ def _header(
         pdf.image(26, h - 68, 48, 37, name="Im2")
 
     pdf.line(86, h - 24, 86, h - 76, color=TEAL_RGB, width=1.2)
-    lines = _institution_lines(institution)
-    name = (lines[0] if lines else "IntelliAttend").upper()
+    pdf.watermark_institution = institution
+    trust = getattr(institution, "managing_trust_name", None)
+    if trust:
+        pdf.text(str(trust)[:72], 96, h - 32, 8, color=GREY_RGB)
+    name = _institution_name(institution).upper()
     max_name_w = w - 96 - 320
     trimmed = name
     while len(trimmed) > 8 and _text_width(trimmed, 17, bold=True) > max_name_w:
@@ -868,9 +947,10 @@ def _header(
         trimmed = trimmed.rstrip() + "..."
     pdf.text(trimmed, 96, h - 44, 17, bold=True, color=NAVY_RGB)
 
-    affiliation = getattr(institution, "affiliation_board", None)
-    if affiliation:
-        pdf.text(str(affiliation).upper()[:64], 96, h - 58, 9.5, bold=True, color=NAVY_RGB)
+    lines = _institution_lines(institution)
+    board_line = next((ln for ln in lines if "AFFILIAT" in ln.upper() or "UDISE" in ln.upper() or "AISHE" in ln.upper()), "")
+    if board_line:
+        pdf.text(board_line.upper()[:72], 96, h - 58, 9.5, bold=True, color=NAVY_RGB)
     elif len(lines) > 1:
         pdf.text(lines[1][:72], 96, h - 58, 9, color=GREY_RGB)
     pdf.text(_session_label(institution, session_date)[:64], 96, h - 70, 9.5, color=GREY_RGB)
