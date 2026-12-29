@@ -128,6 +128,12 @@ def _validate_non_empty(value: Any) -> str:
     return value.strip()
 
 
+def _validate_logo_path(value: Any) -> str:
+    if not isinstance(value, str) or len(value) > 300:
+        raise InvalidSettingValueError("logo storage path must be a string of 300 characters or fewer")
+    return value.strip()
+
+
 def _validate_prefix(value: Any) -> str:
     if not isinstance(value, str):
         raise InvalidSettingValueError("value must be a string")
@@ -758,6 +764,16 @@ REGISTRY: dict[str, SettingSpec] = {
                 "Selected by the institution, never by the platform."
             ),
             validator=_validate_institution_subtype,
+        ),
+        SettingSpec(
+            key="institution_logo_storage_path",
+            value_type=SettingType.STRING,
+            default="",
+            description=(
+                "Artifact storage path of the institution's own logo, uploaded "
+                "by the institution admin from the profile setup step."
+            ),
+            validator=_validate_logo_path,
         ),
         SettingSpec(
             key="infrastructure_blocks",
