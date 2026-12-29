@@ -6,13 +6,20 @@ import io
 import re
 
 import pytest
+from fastapi import HTTPException
 from PIL import Image
 
 from app.core.timekernel.clock import validate_timezone
 from app.modules.accounts.exports import _institution_lines
-from app.modules.institution_settings.router import InstitutionProfileUpdate, _validate_profile_patch
+from app.modules.institution_settings.router import (
+    InstitutionProfileUpdate,
+    _validate_profile_patch,
+)
 from app.services.branding_asset_service import (
-    bake_watermark, brand_url, dominant_color, normalise_image,
+    bake_watermark,
+    brand_url,
+    dominant_color,
+    normalise_image,
 )
 
 
@@ -57,13 +64,13 @@ def test_profile_validation():
     assert validate_timezone("Asia/Kolkata") == "Asia/Kolkata"
     with pytest.raises(ValueError):
         validate_timezone("IST")
-    with pytest.raises(Exception):
+    with pytest.raises(HTTPException):
         _validate_profile_patch(InstitutionProfileUpdate(timezone="IST"))
-    with pytest.raises(Exception):
+    with pytest.raises(HTTPException):
         _validate_profile_patch(InstitutionProfileUpdate(primary_color="teal"))
-    with pytest.raises(Exception):
+    with pytest.raises(HTTPException):
         _validate_profile_patch(InstitutionProfileUpdate(watermark_opacity=5))
-    with pytest.raises(Exception):
+    with pytest.raises(HTTPException):
         _validate_profile_patch(InstitutionProfileUpdate(official_codes={"pan_number": "BAD"}))
     patch = _validate_profile_patch(InstitutionProfileUpdate(
         timezone="Asia/Kolkata", watermark_opacity=16, primary_color="#0F766E",
@@ -122,7 +129,9 @@ def test_pdf_watermark_and_duplicate_stamp():
 
 def test_jpg_white_background_watermark_has_no_grey_box():
     import io
+
     from PIL import Image
+
     from app.services.branding_asset_service import bake_watermark, normalise_image
 
     buf = io.BytesIO()
@@ -173,7 +182,6 @@ def test_pdf_cancelled_and_draft_stamps():
 
 
 def test_migration_is_additive_only_and_reversible():
-    from pathlib import Path
     import importlib.util
     from pathlib import Path
     path = Path(__file__).resolve().parents[2] / "alembic" / "versions" / "qa0122_institution_branding_profile.py"
@@ -192,6 +200,7 @@ def test_watermark_regeneration_changes_cache_bust_url(monkeypatch):
     import asyncio
     import hashlib
     from types import SimpleNamespace
+
     from app.modules.institution_settings import router as r
 
     class FakeArtifact:
@@ -232,7 +241,9 @@ def test_watermark_regeneration_changes_cache_bust_url(monkeypatch):
 def test_public_branding_asset_headers_and_404(monkeypatch):
     import asyncio
     from types import SimpleNamespace
+
     from fastapi import HTTPException
+
     from app.api.v1 import public_branding as pb
 
     class FakeCtx:
@@ -284,7 +295,9 @@ def test_banner_and_custom_watermark_lifecycle(monkeypatch):
     import asyncio
     import hashlib
     from types import SimpleNamespace
+
     from fastapi import UploadFile
+
     from app.modules.institution_settings import router as r
 
     class FakeSession:
