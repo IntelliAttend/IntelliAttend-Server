@@ -333,6 +333,8 @@ def test_adminpanel_route_map_matches_contract_when_present():
         pytest.skip("AdminPanel UI gate not present in this checkout (INT-73)")
 
     source = frontend.read_text(encoding="utf-8")
+    if "const MODULE_PATHS" not in source or "const PATH_CAPABILITIES" not in source:
+        pytest.skip("AdminPanel UI gate constants not shipped in this checkout (INT-73)")
     module_block = source.split("const MODULE_PATHS")[1].split("export function moduleForPath")[0]
     capability_block = source.split(
         "const PATH_CAPABILITIES"

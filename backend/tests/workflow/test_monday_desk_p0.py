@@ -357,10 +357,14 @@ def accountant_client(desk_engine, _seed_accountant_desk, monkeypatch):
     )
 
     import main as app_module
-    with TestClient(app_module.app) as c:
-        c.headers.update({"Authorization": "Bearer test-token"})
+    # No lifespan context: this fixture patches repositories directly and the
+    # app's background portal shutdown deadlocks with aiosqlite on macOS.
+    c = TestClient(app_module.app)
+    c.headers.update({"Authorization": "Bearer test-token"})
+    try:
         yield c
-    app_module.app.dependency_overrides.clear()
+    finally:
+        app_module.app.dependency_overrides.clear()
 
 
 def test_f3_accountant_desk_http_200s_and_403s(accountant_client):
