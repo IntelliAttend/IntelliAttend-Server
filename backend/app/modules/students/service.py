@@ -5,6 +5,7 @@ from sqlalchemy import func, select
 
 from app.core.database import bind_session_tenant, get_session_factory
 from app.core.tenancy.repository import guard_fetch_or_none, scope_select
+from app.models.admission import Admission
 from app.models.attendance_session import AttendanceSummary
 from app.models.department import Department, Section
 from app.models.enrollment import Enrollment
@@ -26,6 +27,25 @@ class StudentService:
     ) -> list[dict]:
         factory = get_session_factory()
         async with factory() as session:
+            admission_context = (
+                select(
+                    Admission.admission_no,
+                    Admission.guardian_name,
+                    Admission.guardian_phone,
+                )
+                .where(
+                    Admission.student_id == User.id,
+                    Admission.institution_id == User.institution_id,
+                    Admission.deleted_at.is_(None),
+                )
+                .order_by(Admission.enrolled_at.desc(), Admission.created_at.desc())
+                .limit(1)
+                .correlate(User)
+                .scalar_subquery()
+            )
+            admission_no = admission_context.with_only_columns(Admission.admission_no).scalar_subquery()
+            guardian_name = admission_context.with_only_columns(Admission.guardian_name).scalar_subquery()
+            guardian_phone = admission_context.with_only_columns(Admission.guardian_phone).scalar_subquery()
             stmt = (
                 scope_select(select(
                     User.id.label("student_id"),
@@ -33,6 +53,10 @@ class StudentService:
                     User.email,
                     User.auth_status,
                     User.phone,
+                    admission_no.label("admission_no"),
+                    guardian_name.label("guardian_name"),
+                    guardian_phone.label("guardian_phone"),
+                    StudentProfile.class_level,
                     StudentProfile.roll_number,
                     StudentProfile.section_id,
                     StudentProfile.department_id,
@@ -74,6 +98,10 @@ class StudentService:
                     "name": row.name,
                     "full_name": row.name,
                     "email": row.email,
+                    "admission_no": row.admission_no,
+                    "guardian_name": row.guardian_name,
+                    "guardian_phone": row.guardian_phone,
+                    "class_level": row.class_level,
                     "roll_number": row.roll_number or "",
                     "department_id": row.department_id,
                     "department": row.department_name,
