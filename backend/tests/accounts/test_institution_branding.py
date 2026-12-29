@@ -98,3 +98,23 @@ def test_institution_lines_enrichment():
     assert "CBSE" in lines[2] and "130730" in lines[2] and "13073" in lines[2] and "28123405678" in lines[2]
     assert "Nandyal" in lines[3] and "518502" in lines[3]
     assert "https://shantiniketan.edu.in" in lines[4]
+
+
+def test_pdf_watermark_and_duplicate_stamp():
+    from app.modules.accounts.exports import _header, _PdfBuilder
+
+    inst = _Inst()
+    inst.id = "shantiniketan-cbse"
+    inst._branding_logo_bytes = _png()
+    inst._branding_watermark_bytes = bake_watermark(_png(), 16)
+    inst._branding_watermark_mode = "auto"
+    inst._branding_watermark_apply_to = {"receipts": True, "vouchers": True, "id_cards": False}
+    pdf = _PdfBuilder()
+    pdf.new_page()
+    _header(pdf, inst, "Fee Receipt", "2026-27", None)
+    pdf.watermark(status="DUPLICATE")
+    out = pdf.build()
+    assert out.startswith(b"%PDF-1.4")
+    assert b"/Im4" in out  # pre-composited tenant watermark XObject
+    assert b"(DUPLICATE)" in out  # non-editable system status stamp
+    assert b"Run by Sri Shantiniketan Educational Society" in out
