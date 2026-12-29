@@ -118,3 +118,163 @@ def test_pdf_watermark_and_duplicate_stamp():
     assert b"/Im4" in out  # pre-composited tenant watermark XObject
     assert b"(DUPLICATE)" in out  # non-editable system status stamp
     assert b"Run by Sri Shantiniketan Educational Society" in out
+
+
+def test_jpg_white_background_watermark_has_no_grey_box():
+    import io
+    from PIL import Image
+    from app.services.branding_asset_service import bake_watermark, normalise_image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (40, 40), (255, 255, 255)).save(buf, format="JPEG")
+    cleaned = normalise_image(buf.getvalue())
+    wm = bake_watermark(cleaned, 18)
+    with Image.open(io.BytesIO(wm)) as img:
+        assert img.getpixel((0, 0))[3] == 0  # white paper -> transparent, no grey box
+        assert max(a for _, _, _, a in img.convert("RGBA").getdata()) <= 47  # 18% of 255
+
+
+def test_legal_fields_cannot_be_edited_through_profile_patch():
+    body = InstitutionProfileUpdate(**{
+        "display_name": "Shantiniketan", "legal_name": "HACKED", "code": "HACK",
+        "slug": "hacked", "affiliation_board": "HACK", "affiliation_code": "HACK",
+    })  # type: ignore[call-arg]
+    patch = _validate_profile_patch(body)
+    assert set(patch) == {"display_name"}
+
+
+def test_pdf_without_logo_or_watermark_does_not_crash():
+    from app.modules.accounts.exports import _header, _PdfBuilder
+
+    pdf = _PdfBuilder()
+    pdf.new_page()
+    _header(pdf, None, "Fee Receipt", "2026-27", None)
+    pdf.watermark()
+    out = pdf.build()
+    assert out.startswith(b"%PDF-1.4") and b"/Im4" not in out
+
+
+def test_pdf_cancelled_and_draft_stamps():
+    from app.modules.accounts.exports import _header, _PdfBuilder
+
+    inst = _Inst()
+    inst.id = "shantiniketan-cbse"
+    inst._branding_logo_bytes = _png()
+    inst._branding_watermark_bytes = bake_watermark(_png(), 16)
+    inst._branding_watermark_mode = "auto"
+    inst._branding_watermark_apply_to = {"receipts": True}
+    for stamp in ("CANCELLED", "DRAFT"):
+        pdf = _PdfBuilder()
+        pdf.new_page()
+        _header(pdf, inst, "Fee Receipt", "", None)
+        pdf.watermark(status=stamp)
+        out = pdf.build()
+        assert f"({stamp})".encode() in out
+
+
+def test_migration_is_additive_only_and_reversible():
+    from pathlib import Path
+    import importlib.util
+    from pathlib import Path
+    path = Path(__file__).resolve().parents[2] / "alembic" / "versions" / "qa0122_institution_branding_profile.py"
+    spec = importlib.util.spec_from_file_location("qa0122_mig", path)
+    mig = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mig)
+
+    assert mig.down_revision == "qa0121_board_security_event_location"
+    assert "ADD COLUMN IF NOT EXISTS" in mig._UP
+    assert "DROP COLUMN" not in mig._UP and "DROP TABLE" not in mig._UP
+    assert "ALTER COLUMN" not in mig._UP
+    assert callable(mig.downgrade)
+
+
+def test_watermark_regeneration_changes_cache_bust_url(monkeypatch):
+    import asyncio
+    import hashlib
+    from types import SimpleNamespace
+    from app.modules.institution_settings import router as r
+
+    class FakeArtifact:
+        def __init__(self, data: bytes):
+            self.storage_path = f"shantiniketan-cbse/branding/{hashlib.sha256(data).hexdigest()[:8]}.png"
+            self.sha256 = hashlib.sha256(data).hexdigest()
+
+    stored: list[FakeArtifact] = []
+
+    async def fake_fetch(path):
+        return _png(), "image/png"
+
+    async def fake_store(session, *, png_bytes, file_name, kind, institution_id, actor_id):
+        art = FakeArtifact(png_bytes)
+        stored.append(art)
+        return art
+
+    monkeypatch.setattr("app.services.branding_asset_service.fetch_asset_bytes", fake_fetch)
+    monkeypatch.setattr("app.services.branding_asset_service.store_artifact", fake_store)
+    inst = SimpleNamespace(
+        id="shantiniketan-cbse", watermark_mode="auto", watermark_opacity=16,
+        watermark_placement="center", watermark_auto_storage_path="old", watermark_url=None,
+    )
+    ctx = SimpleNamespace(institution_id="shantiniketan-cbse", user_id="usr_1")
+    class FakeSession:
+        async def execute(self, _stmt):
+            return SimpleNamespace(scalar_one_or_none=lambda: "shantiniketan-cbse/branding/old.png")
+    asyncio.run(r._regenerate_watermark(FakeSession(), inst, ctx, "usr_1"))
+    first = inst.watermark_url
+    assert first and "?v=" in first and "X-Amz" not in first
+    # Force different baked bytes by changing opacity
+    inst.watermark_opacity = 28
+    asyncio.run(r._regenerate_watermark(FakeSession(), inst, ctx, "usr_1"))
+    second = inst.watermark_url
+    assert second != first, "opacity change must regenerate watermark and change ?v= hash"
+
+
+def test_public_branding_asset_headers_and_404(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from app.api.v1 import public_branding as pb
+
+    class FakeCtx:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    class FakeSession:
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        async def get(self, _model, iid):
+            return SimpleNamespace(
+                id=iid, watermark_mode="auto",
+                watermark_auto_storage_path=None, watermark_custom_storage_path=None,
+                institution_banner_storage_path=None,
+            )
+        async def execute(self, _stmt):
+            return SimpleNamespace(scalar_one_or_none=lambda: "shantiniketan-cbse/branding/logo.png")
+
+    monkeypatch.setattr("app.api.v1.public_branding.system_context", lambda _n: FakeCtx())
+    monkeypatch.setattr("app.api.v1.public_branding.get_session_factory", lambda: (lambda: FakeSession()))
+    monkeypatch.setattr("app.api.v1.public_branding.fetch_asset_bytes",
+                        lambda _p: asyncio.sleep(0, result=None if not _p else (_png(), "image/png")))
+
+    async def run():
+        resp = await pb.get_institution_branding_asset("shantiniketan-cbse", "logo", v="abc123")
+        assert resp.headers["Access-Control-Allow-Origin"] == "*"
+        assert "immutable" in resp.headers["Cache-Control"]
+        assert resp.media_type == "image/png"
+        for bad in ("../etc/passwd", "bad id!"):
+            try:
+                await pb.get_institution_branding_asset(bad, "logo", v=None)
+                raise AssertionError("expected 400")
+            except HTTPException as exc:
+                assert exc.status_code == 400
+        try:
+            await pb.get_institution_branding_asset("shantiniketan-cbse", "seal", v=None)
+            raise AssertionError("expected 404")
+        except HTTPException as exc:
+            assert exc.status_code == 404
+        try:
+            await pb.get_institution_branding_asset("shantiniketan-cbse", "banner", v=None)
+            raise AssertionError("expected 404 when banner unset")
+        except HTTPException as exc:
+            assert exc.status_code == 404
+    asyncio.run(run())
