@@ -2014,7 +2014,7 @@ class FeeService:
             stmt = stmt.where(FeeReceipt.received_at <= _dt.fromisoformat(date_to))
         stmt = stmt.order_by(FeeReceipt.received_at.desc()).limit(limit)
         rows = list((await session.execute(stmt)).scalars().all())
-        return [{"id": r.id, "number": r.number, "student_id": r.student_id, "amount": r.amount, "mode": r.mode, "received_at": r.received_at.isoformat() if r.received_at else None, "academic_year": r.academic_year, "reference": r.reference} for r in rows]
+        return [{"id": r.id, "number": r.number, "student_id": r.student_id, "amount": r.amount, "mode": r.mode, "received_at": r.received_at.isoformat() if r.received_at else None, "academic_year": r.academic_year, "reference": r.reference, "received_by": r.received_by, "received_from": r.received_from} for r in rows]
 
     @staticmethod
     async def student_transactions(session: AsyncSession, student_id: str) -> dict[str, Any]:
