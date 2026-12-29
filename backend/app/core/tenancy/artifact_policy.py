@@ -107,6 +107,11 @@ POLICIES: dict[str, KindPolicy] = {
         module="admin_console", max_bytes=5 * MB, allowed_mime=_IMAGE,
         allowed_ext=frozenset({".jpg", ".jpeg", ".png", ".webp"}),
     ),
+    # Tenant-owned replacement for the super-admin's onboarding logo.
+    "institution_logo": KindPolicy(
+        module="admin_console", max_bytes=5 * MB, allowed_mime=_IMAGE,
+        allowed_ext=frozenset({".jpg", ".jpeg", ".png", ".webp"}),
+    ),
     "onboarding_letterhead": KindPolicy(
         module="admin_console", max_bytes=5 * MB, allowed_mime=_IMAGE,
         allowed_ext=frozenset({".jpg", ".jpeg", ".png", ".webp"}),

@@ -6,7 +6,7 @@ nothing; this router is the authoritative tenant configuration surface.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel
 from sqlalchemy import select
 
@@ -40,6 +40,7 @@ ALLOWED = {
     "label_term": "label_term",
     "label_class": "label_class",
     "infrastructure_blocks": "infrastructure_blocks",
+    "institution_logo_storage_path": "institution_logo_storage_path",
     "class_levels": "class_levels",
     "institution_subtype": "institution_subtype",
     "institution_bands": "institution_bands",
@@ -390,3 +391,178 @@ async def update_institution_settings(
                 for api_key, key in ALLOWED.items()
             }
         }
+
+
+# ── Tenant-owned institution profile (name, logo, contact & address) ──────
+# Legal facts provisioned by the super admin (legal_name, code, slug,
+# institution_type, affiliation_*) stay read-only. Everything here is owned
+# by the institution admin and shown immediately in /me/context.
+
+class InstitutionProfileUpdate(BaseModel):
+    name: str | None = None
+    display_name: str | None = None
+    contact_email: str | None = None
+    contact_phone: str | None = None
+    address_line1: str | None = None
+    address_line2: str | None = None
+    city: str | None = None
+    state: str | None = None
+    postal_code: str | None = None
+    country: str | None = None
+    timezone: str | None = None
+
+
+_PROFILE_TEXT_LIMITS = {
+    "name": 150, "display_name": 120, "contact_email": 255, "contact_phone": 40,
+    "address_line1": 200, "address_line2": 200, "city": 100, "state": 100,
+    "postal_code": 20, "country": 60, "timezone": 50,
+}
+
+
+async def _profile_payload(session, inst, ctx):
+    from app.services.storage.r2_client import generate_presigned_url
+
+    storage_path = await get_setting("institution_logo_storage_path", session=session) or ""
+    handed_over = (
+        await session.execute(
+            select(TenantHandover.id).where(TenantHandover.institution_id == ctx.institution_id)
+        )
+    ).scalar_one_or_none() is not None
+    legal_locked = inst.status == "active" or handed_over
+    return {
+        "id": inst.id,
+        "name": inst.name,
+        "legal_name": inst.legal_name,
+        "display_name": inst.display_name,
+        "code": inst.code,
+        "slug": inst.slug,
+        "status": inst.status,
+        "institution_type": inst.institution_type,
+        "affiliation_board": inst.affiliation_board,
+        "affiliation_code": inst.affiliation_code,
+        "contact_email": inst.contact_email,
+        "contact_phone": inst.contact_phone,
+        "address_line1": inst.address_line1,
+        "address_line2": inst.address_line2,
+        "city": inst.city,
+        "state": inst.state,
+        "postal_code": inst.postal_code,
+        "country": inst.country,
+        "timezone": inst.timezone,
+        "logo_storage_path": storage_path,
+        "logo_url": await generate_presigned_url(storage_path, expires_in=3600) if storage_path else None,
+        "legal_locked": bool(legal_locked),
+    }
+
+
+@router.get("/profile")
+async def get_institution_profile(
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_VIEW])),
+):
+    """Institution-owned display identity, logo and contact details."""
+    if not ctx.institution_id:
+        raise HTTPException(status_code=403, detail={"error_code": "TENANT_MISMATCH"})
+    from app.models.institution import Institution
+
+    factory = get_session_factory()
+    async with factory() as session:
+        inst = await session.get(Institution, ctx.institution_id)
+        if inst is None:
+            raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
+        return await _profile_payload(session, inst, ctx)
+
+
+@router.put("/profile")
+async def update_institution_profile(
+    body: InstitutionProfileUpdate,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
+):
+    """Update the institution's own display name and contact/address fields."""
+    if not ctx.institution_id:
+        raise HTTPException(status_code=403, detail={"error_code": "TENANT_MISMATCH"})
+    from app.models.institution import Institution
+
+    patch = body.model_dump(exclude_unset=True)
+    for key, value in patch.items():
+        if value is None:
+            continue
+        if not isinstance(value, str):
+            raise HTTPException(status_code=422, detail={"error_code": "INVALID_PROFILE", "field": key})
+        value = value.strip()
+        if key in ("name", "display_name") and not value:
+            raise HTTPException(status_code=422, detail={"error_code": "INVALID_PROFILE", "field": key})
+        if len(value) > _PROFILE_TEXT_LIMITS[key]:
+            raise HTTPException(status_code=422, detail={"error_code": "INVALID_PROFILE", "field": key})
+        if key == "contact_email" and value and ("@" not in value or len(value.split("@")) != 2):
+            raise HTTPException(status_code=422, detail={"error_code": "INVALID_PROFILE", "field": key})
+        patch[key] = value
+
+    factory = get_session_factory()
+    async with factory() as session:
+        inst = await session.get(Institution, ctx.institution_id)
+        if inst is None:
+            raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
+        for key, value in patch.items():
+            if value is not None:
+                setattr(inst, key, value)
+        await session.commit()
+        return await _profile_payload(session, inst, ctx)
+
+
+@router.post("/profile/logo")
+async def upload_institution_logo(
+    file: UploadFile = File(...),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
+):
+    """Upload or replace the institution's own logo (images up to 5 MB)."""
+    if not ctx.institution_id:
+        raise HTTPException(status_code=403, detail={"error_code": "TENANT_MISMATCH"})
+    from app.models.institution import Institution
+    from app.services.storage.artifact_service import ArtifactService, ArtifactServiceError
+
+    factory = get_session_factory()
+    async with factory() as session:
+        try:
+            artifact = await ArtifactService.upload(
+                session,
+                data=await file.read(),
+                file_name=file.filename or "logo",
+                mime_type=file.content_type or "application/octet-stream",
+                kind="institution_logo",
+                entity_type="institution_profile",
+                owner_id=ctx.user_id,
+                institution_id=ctx.institution_id,
+                actor_id=ctx.user_id,
+            )
+        except ArtifactServiceError as exc:
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail={"error_code": exc.code, "message": exc.message},
+            ) from exc
+        await set_setting(
+            "institution_logo_storage_path", artifact.storage_path,
+            session=session, actor_id=ctx.user_id,
+        )
+        await session.commit()
+        inst = await session.get(Institution, ctx.institution_id)
+        return await _profile_payload(session, inst, ctx)
+
+
+@router.delete("/profile/logo")
+async def remove_institution_logo(
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
+):
+    """Clear the institution's own logo."""
+    if not ctx.institution_id:
+        raise HTTPException(status_code=403, detail={"error_code": "TENANT_MISMATCH"})
+    from app.models.institution import Institution
+
+    factory = get_session_factory()
+    async with factory() as session:
+        await set_setting(
+            "institution_logo_storage_path", "",
+            session=session, actor_id=ctx.user_id,
+        )
+        await session.commit()
+        inst = await session.get(Institution, ctx.institution_id)
+        return await _profile_payload(session, inst, ctx)
