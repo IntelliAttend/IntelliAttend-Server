@@ -555,6 +555,13 @@ class AdmissionEnrol(BaseModel):
     semester: str = Field("1", max_length=20)
 
 
+class AdmissionEdit(AdmissionCreate):
+    """Full administrative edit of an existing admission (any workflow state)."""
+
+    admission_no: str | None = Field(None, max_length=40)
+    roll_number: str | None = Field(None, max_length=30)
+
+
 class AdmissionFacilityCustomize(BaseModel):
     """Service-context facilities (hostel / transport) changed from the customizer."""
 

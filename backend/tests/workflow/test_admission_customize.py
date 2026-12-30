@@ -61,12 +61,16 @@ async def _seed(monkeypatch):
             class_level="Grade 1", section_id="sec-1", program_id="prog-1",
             department_id="dept-1", admission_type="Regular", category="DayScholar",
         ))
+        from datetime import UTC, datetime
+
         session.add(Admission(
             id="adm-1", institution_id=TENANT_ID, application_no="APP-1",
             admission_no="ADM-1", state="student", student_name="Asha Rao",
             programme_id="prog-1", section_id="sec-1", class_level="Grade 1",
             academic_year="2027-28", term_id="term-1", admission_type="Regular",
             category="DayScholar", roll_number="ADM-1", student_id="stu-1",
+            guardian_name="Old Guardian", guardian_phone="9876543210",
+            guardian_phone_verified_at=datetime.now(UTC),
         ))
         session.add(Admission(
             id="adm-2", institution_id=TENANT_ID, application_no="APP-2",
@@ -134,5 +138,63 @@ async def test_customize_enrolled_admission_syncs_profile_and_facilities(monkeyp
         # a section from another class is refused
         with pytest.raises(AdmissionError, match="is for class"):
             await AdmissionService.customize("adm-1", {"section_id": "sec-3"})
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_full_edit_works_for_enrolled_student_and_syncs_profile(monkeypatch):
+    engine, factory = await _seed(monkeypatch)
+    from app.models.admission import Admission
+    from app.models.student_profile import StudentProfile
+    from app.models.user import User
+    from app.services.admission_service import AdmissionService
+
+    try:
+        updated = await AdmissionService.edit_existing(
+            "adm-1",
+            {
+                "student_name": "Asha Rao Updated",
+                "admission_no": "ADM-7",
+                "roll_number": "ROLL-7",
+                "first_name": "Asha",
+                "last_name": "Rao",
+                "guardian_name": "New Guardian",
+                "guardian_phone": "9876543210",
+                "dob": None,
+                "gender": None,
+                "category": "Transport",
+                "admission_type": "Regular",
+                "academic_year": "2027-28",
+                "class_level": "Grade 1",
+                "programme_id": "prog-1",
+                "section_id": "sec-2",
+                "term_id": "term-1",
+                "office_use": {
+                    "admission_status": "Admitted",
+                    "hostel_allotted": False,
+                    "transport_allotted": True,
+                    "bus_route": "Route 7",
+                    "stage": "Stage 3",
+                    "remarks": [],
+                },
+            },
+            actor_id="u-1",
+        )
+        assert updated["student_name"] == "Asha Rao Updated"
+        assert updated["admission_no"] == "ADM-7"
+        assert updated["roll_number"] == "ROLL-7"
+        assert updated["guardian_name"] == "New Guardian"  # verified-identity lock bypassed for admin edit
+        assert updated["office_use"]["bus_route"] == "Route 7"
+
+        async with factory() as session:
+            admission = (await session.execute(select(Admission).where(Admission.id == "adm-1"))).scalar_one()
+            profile = (await session.execute(select(StudentProfile).where(StudentProfile.user_id == "stu-1"))).scalar_one()
+            user = (await session.execute(select(User).where(User.id == "stu-1"))).scalar_one()
+            assert admission.section_id == "sec-2"
+            assert profile.roll_number == "ROLL-7"
+            assert profile.section_id == "sec-2"
+            assert profile.category == "Transport"
+            assert user.name == "Asha Rao Updated"
     finally:
         await engine.dispose()

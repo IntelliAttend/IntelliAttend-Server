@@ -38,7 +38,7 @@ from app.models.additional_info import StudentAdditionalInfo
 from app.models.admission import Admission
 from app.models.admission_info import AdmissionContact, StudentAddress, StudentGuardian
 from app.models.campus import Campus
-from app.models.department import Section
+from app.models.department import Program, Section
 from app.models.document import StudentDocument
 from app.models.family_photo import StudentFamilyPhoto
 from app.models.medical_record import (
@@ -630,6 +630,31 @@ class AdmissionService:
     # Update (draft edit)
     # ------------------------------------------------------------------
     @staticmethod
+    async def edit_existing(
+        admission_id: str,
+        data: dict[str, Any],
+        *,
+        actor_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Full administrative edit of an admission in any workflow state."""
+        factory = get_session_factory()
+        async with factory() as session:
+            await AdmissionService._update_enquiry_in(
+                session,
+                admission_id,
+                data,
+                actor_id=actor_id,
+                allow_any_state=True,
+                allow_locked_identity=True,
+            )
+            await session.commit()
+        async with factory() as session:
+            out = await AdmissionService.get(session, admission_id)
+            if out is None:
+                raise AdmissionNotFoundError(f"No admission {admission_id!r}")
+            return out
+
+    @staticmethod
     async def update_enquiry(
         admission_id: str,
         data: dict[str, Any],
@@ -657,6 +682,8 @@ class AdmissionService:
         data: dict[str, Any],
         *,
         actor_id: str | None,
+        allow_any_state: bool = False,
+        allow_locked_identity: bool = False,
     ) -> dict[str, Any]:
         admission = (
             await session.execute(
@@ -671,7 +698,7 @@ class AdmissionService:
         # the student/guardian identity block is the onboarding source of
         # truth (and the fee-collection contact) and cannot be edited.
         # The phone itself may change only after the new number is verified.
-        if admission.guardian_phone_verified_at is not None:
+        if admission.guardian_phone_verified_at is not None and not allow_locked_identity:
             locked_current = {
                 "student_name": admission.student_name,
                 "first_name": admission.first_name,
@@ -704,7 +731,7 @@ class AdmissionService:
                 raise AdmissionStateError(
                     "Verify the new guardian phone number before changing it"
                 )
-        if admission.state not in ("draft", "registered"):
+        if admission.state not in ("draft", "registered") and not allow_any_state:
             raise AdmissionStateError(
                 f"Cannot edit an admission in state {admission.state!r}"
             )
@@ -712,6 +739,40 @@ class AdmissionService:
         name = (data.get("student_name") or "").strip()
         if not name:
             raise AdmissionError("student_name is required")
+
+        if allow_any_state:
+            if "admission_no" in data:
+                raw = data.get("admission_no")
+                cleaned = raw.strip().upper() if isinstance(raw, str) else ""
+                if not cleaned:
+                    if admission.state == "student":
+                        raise AdmissionError("Admission number is required for an enrolled student")
+                    admission.admission_no = None
+                else:
+                    if not re.fullmatch(r"[A-Z0-9][A-Z0-9\-/]{0,39}", cleaned):
+                        raise AdmissionError(
+                            "Admission number must be 1-40 letters, digits, '-' or '/'"
+                        )
+                    clash = await session.scalar(
+                        select(Admission.id).where(
+                            Admission.institution_id == admission.institution_id,
+                            Admission.admission_no == cleaned,
+                            Admission.id != admission.id,
+                            Admission.deleted_at.is_(None),
+                        )
+                    )
+                    if clash is not None:
+                        raise AdmissionError(f"Admission number {cleaned!r} is already in use")
+                    admission.admission_no = cleaned
+            if "roll_number" in data:
+                raw = data.get("roll_number")
+                cleaned = raw.strip() if isinstance(raw, str) else ""
+                if not cleaned:
+                    if admission.state == "student" or admission.student_id:
+                        raise AdmissionError("Roll number is required for an enrolled student")
+                    admission.roll_number = None
+                else:
+                    admission.roll_number = cleaned
 
         await AdmissionService._validate_placement(
             session,
@@ -804,6 +865,49 @@ class AdmissionService:
         await AdmissionService._sync_siblings(session, admission.id, data.get("siblings"), admission.institution_id)
         await AdmissionService._sync_notes(session, admission.id, data.get("notes"), admission.institution_id, recorded_by=actor_id)
         AdmissionService._populate_legacy_mirrors(admission, data)
+
+        if allow_any_state and admission.student_id:
+            from app.models.student_profile import StudentProfile
+
+            profile = (
+                await session.execute(
+                    scope_select(
+                        select(StudentProfile).where(StudentProfile.user_id == admission.student_id),
+                        StudentProfile,
+                    )
+                )
+            ).scalar_one_or_none()
+            if profile is not None:
+                if admission.roll_number:
+                    clash = await session.scalar(
+                        select(StudentProfile.user_id).where(
+                            StudentProfile.roll_number == admission.roll_number,
+                            StudentProfile.user_id != admission.student_id,
+                        )
+                    )
+                    if clash is not None:
+                        raise AdmissionError(f"Roll number {admission.roll_number!r} is already in use")
+                    profile.roll_number = admission.roll_number
+                profile.class_level = admission.class_level
+                profile.section_id = admission.section_id
+                profile.program_id = admission.programme_id
+                profile.admission_type = admission.admission_type
+                profile.category = admission.category
+                if admission.programme_id:
+                    program = (
+                        await session.execute(
+                            scope_select(
+                                select(Program).where(Program.id == admission.programme_id),
+                                Program,
+                            )
+                        )
+                    ).scalar_one_or_none()
+                    if program is not None:
+                        profile.department_id = program.department_id
+                profile.updated_at = utc_now()
+            student_user = await session.get(User, admission.student_id)
+            if student_user is not None and admission.student_name:
+                student_user.name = admission.student_name
 
         # A changed guardian phone loses its verified stamp until the new
         # number is verified (and consumed) again.
