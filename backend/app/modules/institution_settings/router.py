@@ -47,6 +47,7 @@ ALLOWED = {
     "admission_types": "admission_types",
     "admission_quotas": "admission_quotas",
     "admission_services": "admission_services",
+    "admission_edit_locks": "admission_edit_locks",
     "capability_template": "capability_template",
     "numbering_scope": "numbering_scope",
     "academic_year_label": "academic_year_label",

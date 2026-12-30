@@ -116,6 +116,104 @@ class AdmissionNotFoundError(AdmissionError):
 class AdmissionStateError(AdmissionError):
     """The requested operation is not legal in the current state."""
 
+# Institution-admin locks: each area maps to the payload/current-detail fields
+# whose change must be refused when that area is marked read-only.
+ADMISSION_LOCK_FIELDS: dict[str, tuple[str, ...]] = {
+    "admission_number": ("admission_no",),
+    "roll_number": ("roll_number",),
+    "admission_dates": ("admission_date", "date_of_joining"),
+    "student_contact": (
+        "student_name", "first_name", "middle_name", "last_name", "surname",
+        "full_name", "house_name", "dob", "gender", "blood_group",
+        "student_mobile", "student_email", "performance_contact",
+        "emergency_contact", "contact_emails",
+    ),
+    "course_placement": (
+        "programme_id", "class_level", "section_id", "academic_year", "term_id",
+        "campus_id", "admission_type", "category", "quota", "branch",
+        "study_session", "batch_year", "batch_id",
+    ),
+    "hostel_transport": (),  # office_use hostel/transport keys
+    "guardians": (
+        "guardians", "guardian_name", "guardian_relation", "guardian_phone",
+        "guardian_email", "guardian_occupation",
+    ),
+    "addresses": ("addresses", "address", "city", "state_name", "pincode"),
+    "additional_info": ("additional_info", "contacts"),
+    "medical": (
+        "medical_note", "medical_observations", "illness_records",
+        "allergies", "chronic_conditions", "medication", "medical_notes",
+    ),
+    "siblings": ("siblings",),
+    "office_use": ("source", "campaign", "counsellor", "enquiry_fee", "remarks"),
+    "documents": ("documents", "attachment_ids"),
+    "family_photos": ("family_photos",),
+    "notes": ("notes",),
+    "fee_record": ("fee_structure_id",),
+}
+OFFICE_FACILITY_FIELDS = ("hostel_allotted", "transport_allotted", "bus_route", "stage")
+MASKED_COMPARE_FIELDS = frozenset({
+    "aadhaar_card_no", "pan_ration_card_no", "father_aadhaar_no",
+    "mother_aadhaar_no", "mother_bank_acc_no", "ifsc_code", "pancard_no",
+})
+
+
+def _norm_lock_value(value: Any) -> Any:
+    """Normalise a submitted value and the serialized DB value for comparison."""
+    if value is None:
+        return None
+    if isinstance(value, (date, datetime)):
+        return value.isoformat()
+    if isinstance(value, dict):
+        return {
+            k: norm
+            for k, v in value.items()
+            if k not in ("id", "created_at", "updated_at") and k not in MASKED_COMPARE_FIELDS
+            and (norm := _norm_lock_value(v)) not in (None, "", [], {})
+        }
+    if isinstance(value, (list, tuple)):
+        return [_norm_lock_value(v) for v in value]
+    if isinstance(value, str):
+        return value.strip() or None
+    return value
+
+
+def _locked_area_changes(area: str, data: dict[str, Any], current: dict[str, Any]) -> list[str]:
+    office_in = _norm_lock_value(data.get("office_use")) if "office_use" in data else {}
+    office_cur = _norm_lock_value(current.get("office_use"))
+    office_in = office_in if isinstance(office_in, dict) else {}
+    office_cur = office_cur if isinstance(office_cur, dict) else {}
+    fields = list(ADMISSION_LOCK_FIELDS[area])
+    if area == "hostel_transport":
+        fields = list(OFFICE_FACILITY_FIELDS)
+    if area == "office_use":
+        fields = [f for f in fields if f in data]
+    if area == "fee_record":
+        fields += [
+            f for f in ("programme_id", "campus_id", "academic_year", "category")
+            if f in data
+        ]
+
+    changed: list[str] = []
+    if area in ("hostel_transport", "office_use") and "office_use" in data:
+        for key in office_in:
+            is_facility = key in OFFICE_FACILITY_FIELDS
+            if (area == "hostel_transport") != is_facility:
+                continue
+            if office_in[key] != office_cur.get(key):
+                changed.append(f"office_use.{key}")
+    if area == "fee_record":
+        for key in OFFICE_FACILITY_FIELDS:
+            if key in office_in and office_in[key] != office_cur.get(key):
+                changed.append(f"office_use.{key}")
+    for field in fields:
+        if field not in data:
+            continue
+        if _norm_lock_value(data.get(field)) != _norm_lock_value(current.get(field)):
+            changed.append(field)
+    return changed
+
+
 class AdmissionService:
     """Stateless helpers over the admissions table."""
 
@@ -676,6 +774,28 @@ class AdmissionService:
             return result
 
     @staticmethod
+    async def _assert_admission_locks(
+        session: AsyncSession,
+        admission: Admission,
+        data: dict[str, Any],
+    ) -> None:
+        """Refuse changes to areas the institution admin marked read-only."""
+        locks = await get_setting("admission_edit_locks", session=session)
+        if not isinstance(locks, dict):
+            return
+        active = [k for k, locked in locks.items() if locked is True and k in ADMISSION_LOCK_FIELDS]
+        if not active:
+            return
+        current = await AdmissionService.get(session, admission.id) or {}
+        for area in active:
+            changed = _locked_area_changes(area, data, current)
+            if changed:
+                raise AdmissionStateError(
+                    f"{area.replace('_', ' ').capitalize()} is locked and cannot be edited: "
+                    + ", ".join(changed)
+                )
+
+    @staticmethod
     async def _update_enquiry_in(
         session: AsyncSession,
         admission_id: str,
@@ -693,6 +813,7 @@ class AdmissionService:
         if admission is None:
             raise AdmissionNotFoundError(f"No admission {admission_id!r}")
         AdmissionService._assert_not_deleted(admission)
+        await AdmissionService._assert_admission_locks(session, admission, data)
         if (
             allow_any_state
             and "application_no" in data
@@ -1170,6 +1291,7 @@ class AdmissionService:
             if admission is None:
                 raise AdmissionNotFoundError(f"No admission {admission_id!r}")
             AdmissionService._assert_not_deleted(admission)
+            await AdmissionService._assert_admission_locks(session, admission, data)
 
             old_admission_no = admission.admission_no
             old_roll_number = admission.roll_number
@@ -1611,6 +1733,7 @@ class AdmissionService:
                 "admission_types": await _setting_list("admission_types"),
                 "admission_quotas": await _setting_list("admission_quotas"),
                 "class_levels": await _setting_list("class_levels"),
+                "admission_edit_locks": await get_setting("admission_edit_locks", session=session) or {},
             },
         }
 

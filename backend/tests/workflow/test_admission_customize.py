@@ -362,3 +362,52 @@ async def test_transport_facility_switches_fee_even_for_day_scholar(monkeypatch)
             assert float(active[0].agreed_total) == 1500.0
     finally:
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_admin_edit_locks_refuse_locked_changes_and_allow_unlocked(monkeypatch):
+    engine, factory = await _seed(monkeypatch)
+    from app.core.settings import get_setting as real_get_setting
+    from app.services import admission_service
+    from app.services.admission_service import AdmissionService, AdmissionStateError
+
+    async def fake_get_setting(key, *, session=None, institution_id=None):
+        if key == "admission_edit_locks":
+            return {"admission_number": True, "medical": True, "fee_record": True}
+        return await real_get_setting(key, session=session, institution_id=institution_id)
+
+    monkeypatch.setattr(admission_service, "get_setting", fake_get_setting)
+
+    base = {
+        "student_name": "Asha Rao",
+        "admission_no": "ADM-1",
+        "roll_number": "ADM-1",
+        "academic_year": "2027-28",
+        "class_level": "Grade 1",
+        "programme_id": "prog-1",
+        "section_id": "sec-1",
+        "term_id": "term-1",
+        "category": "DayScholar",
+        "fee_structure_id": "fs-base",
+        "remarks": "Unchanged office note",
+    }
+    try:
+        with pytest.raises(AdmissionStateError, match="Admission number is locked"):
+            await AdmissionService.edit_existing("adm-1", {**base, "admission_no": "ADM-99"})
+
+        with pytest.raises(AdmissionStateError, match="Medical is locked"):
+            await AdmissionService.edit_existing("adm-1", {**base, "medical_notes": "New allergy"})
+
+        with pytest.raises(AdmissionStateError, match="Fee record is locked"):
+            await AdmissionService.edit_existing("adm-1", {**base, "fee_structure_id": "fs-prog2"})
+
+        # Unchanged locked fields plus an unlocked change succeed.
+        updated = await AdmissionService.edit_existing("adm-1", {**base, "remarks": "Updated office note"})
+        assert updated["admission_no"] == "ADM-1"
+        assert updated["fee_structure_id"] == "fs-base"
+
+        # Customize is also bound by the same locks.
+        with pytest.raises(AdmissionStateError, match="Admission number is locked"):
+            await AdmissionService.customize("adm-1", {"admission_no": "ADM-42"})
+    finally:
+        await engine.dispose()
