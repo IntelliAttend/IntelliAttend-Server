@@ -65,6 +65,11 @@ def upgrade() -> None:
         ON CONFLICT (institution_id, role_key, permission) DO NOTHING;
     """))
 
+    # 1f. Composite indexes for hot-path queries
+    op.execute(text("CREATE INDEX IF NOT EXISTS ix_platform_audit_events_institution_created ON platform_audit_events(institution_id, created_at DESC);"))
+    op.execute(text("CREATE INDEX IF NOT EXISTS ix_institution_roles_institution_key ON institution_roles(institution_id, role_key);"))
+    op.execute(text("CREATE INDEX IF NOT EXISTS ix_user_roles_institution_user ON user_roles(institution_id, user_id);"))
+
 
 def downgrade() -> None:
     # Reverse 1d

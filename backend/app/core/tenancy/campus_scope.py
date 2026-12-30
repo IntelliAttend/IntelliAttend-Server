@@ -55,6 +55,26 @@ async def resolve_accessible_campuses(
     if role_keys & ALL_CAMPUS_ROLES:
         return None
 
+    # Phase 1A: intersect UserCampus with role campus scopes.
+    # For campus-scoped roles, the scope_id IS the campus — filter UserCampus
+    # to only those campuses. For non-campus-scoped roles (department/program/
+    # section), UserCampus is authoritative (campus filtering happens at
+    # department/program level).
+    role_campus_ids: set[str] = set()
+    has_campus_scoped_role = False
+    role_rows = (
+        await session.execute(
+            select(UserRole.scope_type, UserRole.scope_id).where(
+                UserRole.user_id == user_id,
+                UserRole.institution_id == institution_id,
+            )
+        )
+    ).all()
+    for scope_type, scope_id in role_rows:
+        if scope_type == "campus" and scope_id:
+            has_campus_scoped_role = True
+            role_campus_ids.add(scope_id)
+
     rows = (
         await session.execute(
             select(UserCampus.campus_id)
@@ -70,6 +90,10 @@ async def resolve_accessible_campuses(
             )
         )
     ).scalars().all()
+
+    if has_campus_scoped_role:
+        # Intersect: only campuses that are both in UserCampus AND in role scopes
+        return frozenset(set(rows) & role_campus_ids)
     return frozenset(rows)
 
 

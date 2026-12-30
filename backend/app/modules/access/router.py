@@ -27,9 +27,12 @@ def _tenant(ctx: AuthContext) -> str:
 @router.get("/users", response_model=list[schemas.AssignableUser])
 async def list_assignable_users(
     search: str | None = Query(default=None, alias="q"),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
     ctx: AuthContext = Depends(authorize(permissions=[Permission.USER_VIEW])),
 ):
-    return await AccessService.list_assignable_users(_tenant(ctx), search)
+    users = await AccessService.list_assignable_users(_tenant(ctx), search)
+    return users[offset:offset + limit]
 
 
 @router.get("/hostels", response_model=list[schemas.ScopeOption])
@@ -49,6 +52,15 @@ async def list_stock_locations(
 @router.get("/role-assignments", response_model=list[schemas.RoleAssignmentResponse])
 async def list_role_assignments(
     ctx: AuthContext = Depends(authorize(permissions=[Permission.USER_VIEW])),
+):
+    return await AccessService.list_assignments(_tenant(ctx))
+
+
+@router.get("/assignments", response_model=list[schemas.RoleAssignmentResponse])
+async def list_access_assignments(
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCESS_ASSIGN])),
 ):
     return await AccessService.list_assignments(_tenant(ctx))
 
@@ -95,6 +107,33 @@ async def deactivate_role_assignment(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
+@router.post("/assignments", status_code=status.HTTP_201_CREATED)
+async def create_access_assignment(
+    body: schemas.CreateRoleAssignmentRequest,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCESS_ASSIGN])),
+):
+    try:
+        result = await AccessService.create_assignment(
+            _tenant(ctx), body.model_dump(), granted_by=ctx.user_id
+        )
+        return {"success": True, **result}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/assignments/{assignment_id}")
+async def deactivate_access_assignment(
+    assignment_id: str,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCESS_ASSIGN])),
+):
+    try:
+        await AccessService.deactivate_assignment(_tenant(ctx), assignment_id)
+        return {"success": True, "message": "Role assignment deactivated"}
+    except ValueError as exc:
+        code = 404 if str(exc) == "ASSIGNMENT_NOT_FOUND" else 400
+        raise HTTPException(status_code=code, detail=str(exc)) from exc
+
+
 @router.post("/staff-credentials", status_code=status.HTTP_201_CREATED, response_model=schemas.ProvisionStaffResponse)
 async def provision_staff_credentials(
     body: schemas.ProvisionStaffRequest,
@@ -137,12 +176,15 @@ async def set_user_campuses(
 
 @router.get("/roles")
 async def list_access_roles(
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
     ctx: AuthContext = Depends(authorize(permissions=[Permission.ROLE_MANAGE])),
 ):
     tid = _tenant(ctx)
     factory = get_session_factory()
     async with factory() as session:
-        return await roles_service.list_roles(session, tid)
+        roles = await roles_service.list_roles(session, tid)
+        return roles[offset:offset + limit]
 
 
 @router.post("/roles", status_code=status.HTTP_201_CREATED)
@@ -416,6 +458,8 @@ async def get_effective_access(
 
 @router.get("/audit-log")
 async def get_access_audit_log(
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
     ctx: AuthContext = Depends(authorize(permissions=[Permission.ROLE_MANAGE])),
 ):
     tid = _tenant(ctx)
@@ -436,7 +480,7 @@ async def get_access_audit_log(
             select(PlatformAuditEvent).where(
                 PlatformAuditEvent.institution_id == tid,
                 PlatformAuditEvent.action.in_(ALLOWED_ACTIONS),
-            ).order_by(PlatformAuditEvent.created_at.desc()).limit(100)
+            ).order_by(PlatformAuditEvent.created_at.desc()).limit(limit).offset(offset)
         )).scalars().all()
         return [
             {

@@ -73,7 +73,6 @@ async def _resolve_actor_context(
     # Platform super_admin bypass
     ctx = get_tenant_context()
     if ctx is not None and getattr(ctx, "role", None) == "super_admin" and not getattr(ctx, "institution_id", None):
-        from app.core.rbac.permissions import Permission
         return frozenset(p.value for p in Permission if p.value != "platform"), 100, None
 
     # Resolve from institution roles
