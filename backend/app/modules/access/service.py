@@ -385,10 +385,11 @@ class AccessService:
                 raise ValueError("ASSIGNMENT_NOT_FOUND")
             assignment.is_active = False
             assignment.updated_at = datetime.now(UTC)
-            # Instant revocation: set permission_revoked_at on the user
-            user = await session.get(User, assignment.user_id)
-            if user is not None:
-                user.permission_revoked_at = datetime.now(UTC)
+            # Bump entitlement version for cache invalidation (live DB resolution
+            # in authorize() immediately denies removed permissions). Do NOT set
+            # permission_revoked_at here — that would force-logout every role
+            # holder and lock out an admin editing their own role.
+            await bump_entitlement_version(session, institution_id)
             await session.commit()
 
     @staticmethod
@@ -601,6 +602,24 @@ class AccessService:
                         institution_id=institution_id, role_key=role_key,
                         permission=perm, allowed=True, updated_by=actor_id,
                     ))
+
+            # High-privilege confirmation: if the target role grants role:manage,
+            # require explicit confirm_high_privilege=True before proceeding.
+            role_def = await session.get(InstitutionRole, (institution_id, role_key))
+            is_high_privilege = False
+            if role_def is not None:
+                role_perms = {
+                    r.permission: r.allowed
+                    for r in (await session.execute(
+                        select(InstitutionRolePermission).where(
+                            InstitutionRolePermission.institution_id == institution_id,
+                            InstitutionRolePermission.role_key == role_key,
+                        )
+                    )).scalars().all()
+                }
+                is_high_privilege = role_perms.get("role:manage", False) or role_perms.get("access:assign", False)
+            if is_high_privilege and not data.get("confirm_high_privilege"):
+                raise ValueError("HIGH_PRIVILEGE_CONFIRMATION_REQUIRED")
 
             temp_password = BoardAdminService._generate_temp_password()
             try:
