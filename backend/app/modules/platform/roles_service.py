@@ -36,11 +36,198 @@ from app.modules.platform.service import record_audit
 
 KEY_PATTERN = re.compile(r"^[a-z][a-z0-9_]{2,39}$")
 
+# Anti-lockout floor: these permissions can never be removed from the
+# top tenant admin role, regardless of use_static_floor.
+ADMIN_ANTI_LOCKOUT_PERMISSIONS = frozenset({
+    "role:manage", "access:assign", "user:manage",
+})
+
+# Tenant-visible audit event allowlist.
+TENANT_AUDIT_ALLOWLIST = frozenset({
+    "ROLE_CREATED", "ROLE_UPDATED", "ROLE_DELETED",
+    "ROLE_PERMISSIONS_CHANGED", "ROLE_CAPABILITIES_CHANGED",
+    "ROLE_CLONED", "ROLE_RESET_TO_DEFAULT",
+    "USER_ROLE_ASSIGNED", "USER_ROLE_REVOKED",
+    "STAFF_PROVISIONED", "STAFF_REVOKED", "STAFF_PASSWORD_RESET",
+    "USER_CAMPUS_UPDATED",
+})
+
 
 def _validate_key(key: str) -> str:
     if not KEY_PATTERN.match(key or ""):
         raise HTTPException(status_code=400, detail={"error_code": "INVALID_ROLE_KEY"})
     return key
+
+
+async def _resolve_actor_context(
+    session: AsyncSession, institution_id: str, actor_id: str
+) -> tuple[frozenset[str], int, str | None]:
+    """Resolve the actor's effective permissions, max rank, and scope.
+
+    Returns (permissions, max_rank, scope_type). For super_admin (platform),
+    returns all permissions and rank 100.
+    """
+    from app.core.tenancy.access import _resolve_access_core
+    from app.core.tenancy.context import get_tenant_context
+
+    # Platform super_admin bypass
+    ctx = get_tenant_context()
+    if ctx is not None and getattr(ctx, "role", None) == "super_admin" and not getattr(ctx, "institution_id", None):
+        from app.core.rbac.permissions import Permission
+        return frozenset(p.value for p in Permission if p.value != "platform"), 100, None
+
+    # Resolve from institution roles
+    from app.core.tenancy.access import _load_assignments, _load_role_definitions
+
+    assignments = await _load_assignments(session, actor_id, institution_id)
+    if not assignments:
+        # No custom roles — fall back to static map
+        from app.core.rbac.policies import get_role_permissions
+        from app.models.user import User
+        user = await session.get(User, actor_id)
+        if user is None:
+            raise HTTPException(status_code=403, detail={"error_code": "ACTOR_NOT_FOUND"})
+        perms = {p.value for p in get_role_permissions(user.role)}
+        return frozenset(perms), 50, None
+
+    definitions = await _load_role_definitions(session, institution_id, {a.role_key for a in assignments})
+    if not definitions:
+        from app.core.rbac.policies import get_role_permissions
+        from app.models.user import User
+        user = await session.get(User, actor_id)
+        if user is None:
+            raise HTTPException(status_code=403, detail={"error_code": "ACTOR_NOT_FOUND"})
+        perms = {p.value for p in get_role_permissions(user.role)}
+        return frozenset(perms), 50, None
+
+    granted: set[str] = set()
+    max_rank = 0
+    scope_type = None
+    for assignment in assignments:
+        definition = definitions.get(assignment.role_key)
+        if definition is None:
+            continue
+        if definition["rank"] > max_rank:
+            max_rank = definition["rank"]
+        if scope_type is None or definition["scope_class"] == "institution":
+            scope_type = definition["scope_class"]
+        for permission, allowed in definition["permissions"].items():
+            if allowed:
+                granted.add(permission)
+
+    # Apply user overrides
+    from app.models.institution_role import UserCapabilityOverride
+    overrides = (
+        await session.execute(
+            select(UserCapabilityOverride).where(
+                UserCapabilityOverride.institution_id == institution_id,
+                UserCapabilityOverride.user_id == actor_id,
+            )
+        )
+    ).scalars().all()
+    for o in overrides:
+        if o.allowed:
+            granted.add(o.permission)
+        else:
+            granted.discard(o.permission)
+
+    if max_rank == 0:
+        max_rank = 50  # default for non-system roles
+    return frozenset(granted), max_rank, scope_type
+
+
+def _check_anti_escalation(
+    actor_perms: frozenset[str],
+    actor_max_rank: int,
+    actor_scope: str | None,
+    granted_permissions: dict[str, bool],
+    target_rank: int,
+    target_scope_class: str,
+) -> None:
+    """Two-Door Anti-Escalation: permission subset + scope subset + rank ceiling."""
+    granted_set = {code for code, allowed in granted_permissions.items() if allowed}
+    if not granted_set.issubset(actor_perms):
+        raise HTTPException(
+            status_code=403,
+            detail={"error_code": "INSUFFICIENT_PRIVILEGES", "message": "Cannot grant permissions you do not hold"},
+        )
+    # Scope subset: target scope must be within actor's scope
+    SCOPE_HIERARCHY = {"self": 0, "class": 1, "department": 2, "program": 2, "campus": 3, "institution": 4, "platform": 5}
+    actor_scope_level = SCOPE_HIERARCHY.get(actor_scope or "institution", 4)
+    target_scope_level = SCOPE_HIERARCHY.get(target_scope_class, 4)
+    if target_scope_level > actor_scope_level:
+        raise HTTPException(
+            status_code=403,
+            detail={"error_code": "SCOPE_ESCALATION", "message": "Cannot grant a wider scope than your own"},
+        )
+    if target_rank > actor_max_rank:
+        raise HTTPException(
+            status_code=400,
+            detail={"error_code": "INVALID_RANK", "message": "Cannot create a role above your own rank"},
+        )
+
+
+async def _check_last_admin_lockout(
+    session: AsyncSession, institution_id: str, role_key: str | None = None
+) -> None:
+    """Block any action that would leave < 1 active admin (role:manage + access:assign + user:manage)."""
+    from app.models.institution_role import InstitutionRole, InstitutionRolePermission, UserRole
+
+    # Lock relevant rows
+    admin_roles = (
+        await session.execute(
+            select(InstitutionRole.role_key).where(
+                InstitutionRole.institution_id == institution_id,
+                InstitutionRole.is_active.is_(True),
+            ).order_by(InstitutionRole.role_key).with_for_update()
+        )
+    ).scalars().all()
+
+    # Find roles that grant all three anti-lockout permissions
+    qualifying_roles = set()
+    for rk in admin_roles:
+        grants = (
+            await session.execute(
+                select(InstitutionRolePermission.permission).where(
+                    InstitutionRolePermission.institution_id == institution_id,
+                    InstitutionRolePermission.role_key == rk,
+                    InstitutionRolePermission.allowed.is_(True),
+                )
+            )
+        ).scalars().all()
+        grant_set = set(grants)
+        if ADMIN_ANTI_LOCKOUT_PERMISSIONS.issubset(grant_set):
+            qualifying_roles.add(rk)
+
+    if not qualifying_roles:
+        # No qualifying roles exist — shouldn't happen, but don't block
+        return
+
+    # Count active, non-expired users holding at least one qualifying role
+    from datetime import UTC, datetime
+    holders = (
+        await session.execute(
+            select(UserRole.user_id).where(
+                UserRole.institution_id == institution_id,
+                UserRole.role_key.in_(qualifying_roles),
+                UserRole.expires_at.is_(None),
+            ).distinct()
+        )
+    ).scalars().all()
+
+    # Filter to active users
+    from app.models.user import User
+    active_holders = 0
+    for uid in holders:
+        user = await session.get(User, uid)
+        if user is not None and user.is_active:
+            active_holders += 1
+
+    if active_holders <= 1 and role_key is not None and role_key in qualifying_roles:
+        raise HTTPException(
+            status_code=409,
+            detail={"error_code": "LAST_ADMIN_LOCKOUT", "message": "Cannot remove the last admin"},
+        )
 
 
 async def save_role_capabilities(
@@ -60,6 +247,18 @@ async def save_role_capabilities(
             ) from exc
         if not isinstance(allowed, bool):
             raise HTTPException(status_code=400, detail={"error_code": "INVALID_SWITCH"})
+
+    # Anti-escalation for capability overrides
+    actor_perms, actor_max_rank, actor_scope = await _resolve_actor_context(
+        session, institution_id, actor_id
+    )
+    # Capability overrides only narrow (OFF) or widen (ON) within actor's capabilities
+    for code, allowed in capabilities.items():
+        if allowed is True and code not in actor_perms:
+            raise HTTPException(
+                status_code=403,
+                detail={"error_code": "INSUFFICIENT_PRIVILEGES", "message": f"Cannot grant capability you don't hold: {code}"},
+            )
 
     with tenant_scope(institution_id, role="super_admin", status="platform"):
         existing = (
@@ -173,6 +372,40 @@ async def save_role(
         if not isinstance(allowed, bool):
             raise HTTPException(status_code=400, detail={"error_code": "INVALID_GRANT"})
 
+    # Resolve actor context for anti-escalation (platform super_admin bypasses)
+    actor_perms, actor_max_rank, actor_scope = await _resolve_actor_context(
+        session, institution_id, actor_id
+    )
+
+    # Anti-Escalation: check granted permissions are subset of actor's
+    _check_anti_escalation(
+        actor_perms=actor_perms,
+        actor_max_rank=actor_max_rank,
+        actor_scope=actor_scope,
+        granted_permissions=permissions,
+        target_rank=rank,
+        target_scope_class=scope_class,
+    )
+
+    # Last-admin lockout: if removing role:manage/access:assign/user:manage, check
+    # Last-admin lockout: if this role currently grants anti-lockout perms
+    # and the new permission set removes them, check before proceeding.
+    existing_role = await session.get(InstitutionRole, (institution_id, role_key))
+    if existing_role is not None:
+        existing_grants = {
+            r.permission: r.allowed
+            for r in (await session.execute(
+                select(InstitutionRolePermission).where(
+                    InstitutionRolePermission.institution_id == institution_id,
+                    InstitutionRolePermission.role_key == role_key,
+                )
+            )).scalars().all()
+        }
+        currently_has_lockout = ADMIN_ANTI_LOCKOUT_PERMISSIONS & {p for p, a in existing_grants.items() if a}
+        new_has_lockout = ADMIN_ANTI_LOCKOUT_PERMISSIONS & {p for p, a in permissions.items() if a}
+        if currently_has_lockout and not new_has_lockout:
+            await _check_last_admin_lockout(session, institution_id, role_key)
+
     with tenant_scope(institution_id, role="super_admin", status="platform"):
         row = await session.get(InstitutionRole, (institution_id, role_key))
         if row is None:
@@ -240,6 +473,32 @@ async def delete_role(
         ).scalars().first()
         if holders:
             raise HTTPException(status_code=409, detail={"error_code": "ROLE_HAS_HOLDERS"})
+
+        # Anti-escalation: actor must hold all permissions of the role
+        actor_perms, actor_max_rank, actor_scope = await _resolve_actor_context(
+            session, institution_id, actor_id
+        )
+        role_perms = {
+            r.permission: r.allowed
+            for r in (await session.execute(
+                select(InstitutionRolePermission).where(
+                    InstitutionRolePermission.institution_id == institution_id,
+                    InstitutionRolePermission.role_key == role_key,
+                )
+            )).scalars().all()
+        }
+        _check_anti_escalation(
+            actor_perms=actor_perms,
+            actor_max_rank=actor_max_rank,
+            actor_scope=actor_scope,
+            granted_permissions=role_perms,
+            target_rank=row.rank,
+            target_scope_class=row.scope_class,
+        )
+
+        # Last-admin lockout
+        await _check_last_admin_lockout(session, institution_id, role_key)
+
         await session.delete(row)
         await record_audit(
             session, actor_id=actor_id, actor_email=actor_email,
@@ -257,7 +516,7 @@ async def assign_role(
     actor_id: str, actor_email: str | None,
 ) -> dict[str, Any]:
     if scope_type is not None and scope_type not in {
-        "department", "section", "program", "campus"
+        "department", "section", "program", "campus", "hostel", "stock_location"
     }:
         raise HTTPException(status_code=400, detail={"error_code": "INVALID_SCOPE_TYPE"})
     with tenant_scope(institution_id, role="super_admin", status="platform"):
@@ -267,6 +526,56 @@ async def assign_role(
         user = await session.get(User, user_id)
         if user is None or user.institution_id != institution_id:
             raise HTTPException(status_code=404, detail={"error_code": "USER_NOT_FOUND"})
+
+        # Anti-escalation
+        actor_perms, actor_max_rank, actor_scope = await _resolve_actor_context(
+            session, institution_id, actor_id
+        )
+        role_perms = {
+            r.permission: r.allowed
+            for r in (await session.execute(
+                select(InstitutionRolePermission).where(
+                    InstitutionRolePermission.institution_id == institution_id,
+                    InstitutionRolePermission.role_key == role_key,
+                )
+            )).scalars().all()
+        }
+        _check_anti_escalation(
+            actor_perms=actor_perms,
+            actor_max_rank=actor_max_rank,
+            actor_scope=actor_scope,
+            granted_permissions=role_perms,
+            target_rank=role.rank,
+            target_scope_class=role.scope_class,
+        )
+
+        # Scope-bleed guardrail: single-scope homogeneity
+        existing_roles = (
+            await session.execute(
+                select(UserRole.role_key).where(
+                    UserRole.institution_id == institution_id,
+                    UserRole.user_id == user_id,
+                )
+            )
+        ).scalars().all()
+        if existing_roles:
+            from app.core.tenancy.access import _load_role_definitions
+            existing_defs = await _load_role_definitions(
+                session, institution_id, set(existing_roles)
+            )
+            for rk in existing_roles:
+                ed = existing_defs.get(rk)
+                if ed is None:
+                    continue
+                existing_scope_level = {"self": 0, "class": 1, "department": 2, "program": 2, "campus": 3, "institution": 4, "platform": 5}.get(ed["scope_class"], 4)
+                new_scope_level = {"self": 0, "class": 1, "department": 2, "program": 2, "campus": 3, "institution": 4, "platform": 5}.get(role.scope_class, 4)
+                if (existing_scope_level == 4 and new_scope_level < 4) or (new_scope_level == 4 and existing_scope_level < 4):
+                    raise HTTPException(
+                        status_code=403,
+                        detail={"error_code": "SCOPE_VIOLATION", "message": "Cannot mix institution-scoped and narrower-scoped roles on the same user"},
+                    )
+
+        # Last-admin lockout (if deactivating an existing assignment)
         row = (
             await session.execute(
                 select(UserRole).where(

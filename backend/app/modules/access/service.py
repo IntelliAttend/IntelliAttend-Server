@@ -385,6 +385,10 @@ class AccessService:
                 raise ValueError("ASSIGNMENT_NOT_FOUND")
             assignment.is_active = False
             assignment.updated_at = datetime.now(UTC)
+            # Instant revocation: set permission_revoked_at on the user
+            user = await session.get(User, assignment.user_id)
+            if user is not None:
+                user.permission_revoked_at = datetime.now(UTC)
             await session.commit()
 
     @staticmethod
@@ -393,7 +397,26 @@ class AccessService:
     ) -> dict:
         factory = get_session_factory()
         async with factory() as session:
-            assignment = (
+            # Institution roles (new model)
+            from app.models.institution_role import (
+                InstitutionRole,
+                InstitutionRolePermission,
+                UserCapabilityOverride,
+            )
+            from app.models.institution_role import UserRole as InstUserRole
+            from app.models.role_capability_override import RoleCapabilityOverride
+
+            inst_assignments = (
+                await session.execute(
+                    select(InstUserRole).where(
+                        InstUserRole.institution_id == institution_id,
+                        InstUserRole.user_id == user_id,
+                    )
+                )
+            ).scalars().all()
+
+            # Legacy persona assignment (fallback)
+            legacy_assignment = (
                 await session.execute(
                     select(UserRoleAssignment).where(
                         UserRoleAssignment.institution_id == institution_id,
@@ -417,10 +440,85 @@ class AccessService:
                 now=datetime.now(UTC),
             )
 
-            # An active contextual assignment wins over the legacy users.role.
-            # Users without one keep their old projection during rollout.
-            persona = assignment.persona if assignment else fallback_persona
-            if persona:
+            # UserCampus for scope
+            from app.models.user_campus import UserCampus
+            campus_rows = (
+                await session.execute(
+                    select(UserCampus.campus_id).where(
+                        UserCampus.institution_id == institution_id,
+                        UserCampus.user_id == user_id,
+                    )
+                )
+            ).scalars().all()
+            accessible_campuses = list(campus_rows)
+
+            persona = None
+            capabilities: set[str] = set()
+            hostel_id = None
+            stock_location_id = None
+
+            if inst_assignments:
+                # Institution roles exist — use them
+                role_keys = {a.role_key for a in inst_assignments}
+                definitions = {}
+                from app.core.tenancy.access import _load_role_definitions
+                definitions = await _load_role_definitions(session, institution_id, role_keys)
+
+                granted_perms: set[str] = set()
+                for a in inst_assignments:
+                    defn = definitions.get(a.role_key)
+                    if defn is None:
+                        continue
+                    for perm, allowed in defn["permissions"].items():
+                        if allowed:
+                            granted_perms.add(perm)
+                    if a.scope_type == "hostel":
+                        hostel_id = a.scope_id
+                    if a.scope_type == "stock_location":
+                        stock_location_id = a.scope_id
+
+                # Auto-derive capabilities from granted permissions
+                from app.core.tenancy.capabilities import PERMISSION_TO_CAPABILITIES
+                for perm in granted_perms:
+                    capabilities.update(PERMISSION_TO_CAPABILITIES.get(perm, []))
+
+                # Apply capability overrides (RoleCapabilityOverride)
+                override_rows = (
+                    await session.execute(
+                        select(RoleCapabilityOverride).where(
+                            RoleCapabilityOverride.institution_id == institution_id,
+                            RoleCapabilityOverride.role_key.in_(role_keys),
+                        )
+                    )
+                ).scalars().all()
+                for o in override_rows:
+                    if not o.allowed:
+                        capabilities.discard(o.capability)
+
+                # User-level capability overrides
+                user_override_rows = (
+                    await session.execute(
+                        select(UserCapabilityOverride).where(
+                            UserCapabilityOverride.institution_id == institution_id,
+                            UserCapabilityOverride.user_id == user_id,
+                        )
+                    )
+                ).scalars().all()
+                for o in user_override_rows:
+                    if o.allowed:
+                        capabilities.add(o.permission)
+                    else:
+                        capabilities.discard(o.permission)
+
+                # persona = first role key (for backward compat)
+                persona = inst_assignments[0].role_key if inst_assignments else fallback_persona
+                hostel_id = hostel_id or (legacy_assignment.hostel_id if legacy_assignment else None)
+                stock_location_id = stock_location_id or (legacy_assignment.stock_location_id if legacy_assignment else None)
+            elif legacy_assignment:
+                # Legacy persona fallback
+                persona = legacy_assignment.persona
+                hostel_id = legacy_assignment.hostel_id
+                stock_location_id = legacy_assignment.stock_location_id
                 overrides = {
                     row.capability: bool(row.allowed)
                     for row in (
@@ -439,14 +537,15 @@ class AccessService:
                     overrides=overrides,
                 )
             else:
-                capabilities = frozenset()
+                persona = fallback_persona
 
             return {
                 "tenant_id": institution_id,
                 "user_id": user_id,
                 "persona": persona,
-                "hostel_id": assignment.hostel_id if assignment else None,
-                "stock_location_id": assignment.stock_location_id if assignment else None,
+                "hostel_id": hostel_id,
+                "stock_location_id": stock_location_id,
+                "accessible_campuses": accessible_campuses,
                 "modules": sorted(str(m) for m in modules),
                 "capabilities": sorted(str(c) for c in capabilities),
             }
@@ -462,8 +561,6 @@ class AccessService:
     ) -> dict:
         """Create a least-privilege institutional login (Firebase + User + UserRole)."""
         role_key = (data.get("role_key") or "admission_clerk").strip()
-        if role_key not in AccessService.PROVISIONABLE_ROLES:
-            raise ValueError("ROLE_NOT_ALLOWED")
         email = (data.get("email") or "").strip().lower()
         name = (data.get("name") or "").strip()
         if not email or "@" not in email or not name:

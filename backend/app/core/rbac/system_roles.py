@@ -89,6 +89,17 @@ ROLE_AXIS: dict[str, str] = {
     UserRole.INSTITUTION_ADMIN: "infra",
     "accountant": "academic",
     "admission_clerk": "academic",
+    "registrar": "academic",
+    "accounts": "academic",
+    "exam_cell": "academic",
+    "dean": "hod",
+    "warden": "operational",
+    "hostel_admin": "operational",
+    "store_keeper": "operational",
+    "kitchen_manager": "operational",
+    "transport_manager": "operational",
+    "viewer": "academic",
+    "vice_principal": "oversight",
 }
 
 SYSTEM_ROLES: tuple[SystemRole, ...] = (
@@ -104,14 +115,14 @@ SYSTEM_ROLES: tuple[SystemRole, ...] = (
         "Principal",
         ScopeClass.INSTITUTION,
         "The head of the campus. Sees and decides across the whole institution.",
-        rank=90,
+        rank=80,
     ),
     _from_static(
         UserRole.ADMIN,
-        "Administrator",
+        "Institution Admin",
         ScopeClass.INSTITUTION,
         "Runs the campus day to day: people, fees, exams, settings.",
-        rank=80,
+        rank=90,
     ),
     _from_static(
         UserRole.HOD,
@@ -150,7 +161,7 @@ SYSTEM_ROLES: tuple[SystemRole, ...] = (
     ),
     _from_static(
         UserRole.INSTITUTION_ADMIN,
-        "Institution Admin",
+        "Board Provisioner",
         ScopeClass.CAMPUS,
         "Provisions and locks rooms and boards.",
         rank=40,
@@ -169,6 +180,94 @@ SYSTEM_ROLES: tuple[SystemRole, ...] = (
         permissions=(Permission.ADMISSION_VIEW, Permission.ADMISSION_SUBMIT),
         description="Data-entry only: view and complete admission records. No approval, enrolment or fee access.",
         rank=45,
+    ),
+    SystemRole(
+        key="registrar",
+        name="Registrar",
+        scope_class=ScopeClass.INSTITUTION,
+        permissions=(Permission.ADMISSION_VIEW, Permission.ADMISSION_SUBMIT, Permission.ADMISSION_APPROVE, Permission.ADMISSION_ENROL, Permission.STUDENT_VIEW, Permission.STUDENT_CREATE, Permission.STUDENT_UPDATE, Permission.TC_SUBMIT, Permission.TC_CLEAR, Permission.TC_ISSUE, Permission.TC_APPROVE, Permission.WITHDRAWAL_VIEW, Permission.WORKFLOW_VIEW, Permission.WORKFLOW_ACT),
+        description="Handles admissions, enrolment and student records.",
+        rank=70,
+    ),
+    SystemRole(
+        key="accounts",
+        name="Accounts Officer",
+        scope_class=ScopeClass.INSTITUTION,
+        permissions=(Permission.FEE_VIEW, Permission.FEE_MANAGE, Permission.FEE_COLLECT, Permission.REFUND_SUBMIT, Permission.REFUND_APPROVE, Permission.REFUND_PAY, Permission.ACCOUNTS_VIEW, Permission.ACCOUNTS_DASHBOARD_VIEW, Permission.ACCOUNTS_VOUCHER_CREATE, Permission.ACCOUNTS_VOUCHER_EDIT, Permission.ACCOUNTS_VOUCHER_APPROVE, Permission.ACCOUNTS_VOUCHER_CANCEL, Permission.ACCOUNTS_LEDGER_MANAGE, Permission.ACCOUNTS_REPORT_VIEW, Permission.ACCOUNTS_REPORT_EXPORT, Permission.REPORT_EXPORT, Permission.REPORT_VIEW),
+        description="Handles fees, collection and reconciliation.",
+        rank=50,
+    ),
+    SystemRole(
+        key="exam_cell",
+        name="Examination Cell",
+        scope_class=ScopeClass.INSTITUTION,
+        permissions=(Permission.EXAM_VIEW, Permission.EXAM_MANAGE, Permission.EXAM_SCHEDULE, Permission.EXAM_APPROVE, Permission.EXAM_CONDUCT, Permission.EXAM_EVALUATE, Permission.EXAM_PUBLISH, Permission.REPORT_VIEW, Permission.REPORT_EXPORT),
+        description="Runs the examination cycle: scheduling, marking, publishing.",
+        rank=70,
+    ),
+    SystemRole(
+        key="dean",
+        name="Dean",
+        scope_class=ScopeClass.DEPARTMENT,
+        permissions=(Permission.ACADEMIC_VIEW, Permission.ACADEMIC_MANAGE, Permission.FACULTY_VIEW, Permission.STUDENT_VIEW, Permission.REPORT_VIEW, Permission.REPORT_EXPORT, Permission.WORKFLOW_VIEW),
+        description="Leads a faculty across departments.",
+        rank=70,
+    ),
+    SystemRole(
+        key="warden",
+        name="Warden",
+        scope_class=ScopeClass.CAMPUS,
+        permissions=(Permission.HOSTEL_VIEW, Permission.HOSTEL_ALLOCATE, Permission.HOSTEL_REPORT_VIEW, Permission.LEAVE_APPROVE, Permission.STUDENT_VIEW, Permission.NOTIFICATION_VIEW),
+        description="Hostel warden: manages hostel allocation and student welfare.",
+        rank=50,
+    ),
+    SystemRole(
+        key="hostel_admin",
+        name="Hostel Admin",
+        scope_class=ScopeClass.CAMPUS,
+        permissions=(Permission.HOSTEL_VIEW, Permission.HOSTEL_ALLOCATE, Permission.HOSTEL_SEAT_MANAGE, Permission.HOSTEL_GUEST_MANAGE, Permission.HOSTEL_REPORT_VIEW, Permission.HOSTEL_PLAN_VIEW, Permission.HOSTEL_PLAN_MANAGE, Permission.HOSTEL_PLAN_PURCHASE, Permission.HOSTEL_BED_AVAILABILITY_VIEW, Permission.HOSTEL_BED_AVAILABILITY_APPROVE, Permission.KITCHEN_VIEW, Permission.KITCHEN_STOCK_VIEW, Permission.STORES_VIEW, Permission.STUDENT_VIEW, Permission.NOTIFICATION_VIEW),
+        description="Full hostel and kitchen access.",
+        rank=50,
+    ),
+    SystemRole(
+        key="store_keeper",
+        name="Store Keeper",
+        scope_class=ScopeClass.CAMPUS,
+        permissions=(Permission.STORES_VIEW, Permission.STORES_ITEM_MANAGE, Permission.STORES_STOCK_MANAGE, Permission.STORES_INWARD_MANAGE, Permission.STORES_OUTWARD_MANAGE, Permission.STORES_SALE_MANAGE, Permission.STORES_REPORT_VIEW, Permission.KITCHEN_STOCK_VIEW),
+        description="Kitchen store-scoped: manages stock and purchases.",
+        rank=40,
+    ),
+    SystemRole(
+        key="kitchen_manager",
+        name="Kitchen Manager",
+        scope_class=ScopeClass.CAMPUS,
+        permissions=(Permission.KITCHEN_VIEW, Permission.KITCHEN_MEMBER_MANAGE, Permission.KITCHEN_MENU_MANAGE, Permission.KITCHEN_RECIPE_MANAGE, Permission.KITCHEN_INGREDIENT_MANAGE, Permission.KITCHEN_STOCK_VIEW, Permission.KITCHEN_STOCK_POST, Permission.KITCHEN_PLAN_MANAGE, Permission.KITCHEN_PLAN_APPROVE, Permission.KITCHEN_PURCHASE_MANAGE, Permission.KITCHEN_PURCHASE_APPROVE, Permission.KITCHEN_ISSUE_POST, Permission.KITCHEN_CONSUMPTION_POST, Permission.KITCHEN_WASTAGE_POST, Permission.KITCHEN_REPORT_VIEW, Permission.KITCHEN_REPORT_EXPORT, Permission.KITCHEN_AUDIT_VIEW, Permission.STORES_STOCK_MANAGE, Permission.STORES_REPORT_VIEW),
+        description="Manages kitchen planning, recipes, stock and operations.",
+        rank=50,
+    ),
+    SystemRole(
+        key="transport_manager",
+        name="Transport Manager",
+        scope_class=ScopeClass.INSTITUTION,
+        permissions=(Permission.PERIMETER_LOOKUP, Permission.PERIMETER_SCAN, Permission.PERIMETER_MANUAL_EXIT, Permission.PERIMETER_SYNC, Permission.ACCOUNTS_VEHICLE_EXPENSE_VIEW, Permission.ACCOUNTS_VEHICLE_EXPENSE_CREATE, Permission.ACCOUNTS_VEHICLE_EXPENSE_EDIT, Permission.ACCOUNTS_VEHICLE_EXPENSE_APPROVE, Permission.ACCOUNTS_VEHICLE_EXPENSE_MANAGE, Permission.ACCOUNTS_VEHICLE_EXPENSE_PRINT, Permission.ACCOUNTS_VEHICLE_EXPENSE_EXPORT, Permission.REPORT_VIEW),
+        description="Manages transport, vehicles, and fuel expenses.",
+        rank=50,
+    ),
+    SystemRole(
+        key="viewer",
+        name="Viewer (Read-Only)",
+        scope_class=ScopeClass.INSTITUTION,
+        permissions=(Permission.ACADEMIC_VIEW, Permission.STUDENT_VIEW, Permission.FACULTY_VIEW, Permission.FEE_VIEW, Permission.ADMISSION_VIEW, Permission.EXAM_VIEW, Permission.REPORT_VIEW, Permission.ATTENDANCE_VIEW, Permission.TIMETABLE_VIEW, Permission.NOTIFICATION_VIEW, Permission.STORES_VIEW, Permission.KITCHEN_VIEW, Permission.HOSTEL_VIEW, Permission.STUDENT_EXPENSES_VIEW, Permission.ACCOUNTS_VIEW, Permission.ACCOUNTS_DASHBOARD_VIEW, Permission.ACCOUNTS_REPORT_VIEW, Permission.DISCIPLINE_VIEW, Permission.WITHDRAWAL_VIEW, Permission.LEAVE_VIEW, Permission.INTEGRATION_VIEW, Permission.WORKFLOW_VIEW, Permission.CURRICULUM_VIEW),
+        description="Read-only access to all modules.",
+        rank=20,
+    ),
+    SystemRole(
+        key="vice_principal",
+        name="Vice Principal / Campus Admin",
+        scope_class=ScopeClass.CAMPUS,
+        permissions=(Permission.ACADEMIC_VIEW, Permission.ACADEMIC_MANAGE, Permission.ADMISSION_VIEW, Permission.ADMISSION_SUBMIT, Permission.ADMISSION_APPROVE, Permission.ADMISSION_ENROL, Permission.FEE_VIEW, Permission.FEE_MANAGE, Permission.FEE_COLLECT, Permission.EXAM_VIEW, Permission.EXAM_MANAGE, Permission.EXAM_SCHEDULE, Permission.EXAM_APPROVE, Permission.REPORT_VIEW, Permission.REPORT_EXPORT, Permission.REPORT_MANAGE, Permission.STUDENT_VIEW, Permission.STUDENT_CREATE, Permission.STUDENT_UPDATE, Permission.FACULTY_VIEW, Permission.FACULTY_CREATE, Permission.FACULTY_UPDATE, Permission.USER_VIEW, Permission.CONFIG_VIEW, Permission.WORKFLOW_VIEW, Permission.WORKFLOW_ACT),
+        description="Academic and operational head for a campus.",
+        rank=80,
     ),
 )
 
@@ -291,7 +390,11 @@ async def seed_institution_roles(
     )
 
     preset = next((p for p in ROLE_PRESETS if p.key == preset_key), None)
-    wanted = tuple(dict.fromkeys((*preset.roles, "admission_clerk"))) if preset else tuple(SYSTEM_ROLE_KEYS)
+    # Always include all office roles so every institution gets the full catalog.
+    _OFFICE_ROLES = ("registrar", "accounts", "exam_cell", "dean", "warden",
+                     "hostel_admin", "store_keeper", "kitchen_manager",
+                     "transport_manager", "viewer", "vice_principal")
+    wanted = tuple(dict.fromkeys((*preset.roles, "admission_clerk", *_OFFICE_ROLES))) if preset else tuple(SYSTEM_ROLE_KEYS)
 
     existing = {
         row.role_key
@@ -327,7 +430,7 @@ async def seed_institution_roles(
                 is_active=True,
                 # Least-privilege roles must not inherit the broader legacy
                 # static floor of the users.role column.
-                use_static_floor=(role.key not in {"accountant", "admission_clerk"}),
+                use_static_floor=(role.key not in {"accountant", "admission_clerk", "registrar", "accounts", "exam_cell", "dean", "warden", "hostel_admin", "store_keeper", "kitchen_manager", "transport_manager", "viewer", "vice_principal"}),
                 created_by=actor,
                 updated_by=actor,
             )

@@ -121,6 +121,8 @@ class Permission(str, Enum):
     ACADEMIC_VIEW = "academic:view"
     ACADEMIC_MANAGE = "academic:manage"
     ACCESS_ASSIGN = "access:assign"
+    ROLE_MANAGE = "role:manage"
+    USER_MANAGE = "user:manage"
 
     # ── Hostel Management ───────────────────────────────────────────
     HOSTEL_VIEW = "hostel:view"
@@ -363,6 +365,8 @@ PERMISSION_MODULE: dict[Permission, str] = {
     Permission.PERIMETER_MANUAL_EXIT: "campus_perimeter",
     # ── administration alias ──
     Permission.ACCESS_ASSIGN: "admin_console",
+    Permission.ROLE_MANAGE: "admin_console",
+    Permission.USER_MANAGE: "admin_console",
     # ── hostel management ──
     Permission.HOSTEL_VIEW: "hostel_seats",
     Permission.HOSTEL_SEAT_MANAGE: "hostel_seats",

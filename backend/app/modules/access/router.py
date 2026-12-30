@@ -1,10 +1,19 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import select, text
 
 from app.core.authorization import AuthContext, authorize
+from app.core.database import get_session_factory
 from app.core.rbac.permissions import Permission
+from app.core.tenancy.versioning import bump_entitlement_version
+from app.models.institution_module import InstitutionModule
+from app.models.institution_role import InstitutionRole, InstitutionRolePermission
+from app.models.platform_audit import PlatformAuditEvent
+from app.models.user import User
 from app.modules.access import schemas
 from app.modules.access.dependencies import LEGACY_PERSONA
 from app.modules.access.service import AccessService
+from app.modules.platform import roles_service
+from app.modules.platform.service import record_audit
 
 router = APIRouter(prefix="/api/v1/access", tags=["Contextual Access"])
 
@@ -122,6 +131,388 @@ async def set_user_campuses(
         code = 404 if str(exc) == "USER_NOT_FOUND" else 400
         raise HTTPException(status_code=code, detail=str(exc)) from exc
     return {"user_id": user_id, "campus_ids": campus_ids}
+
+
+# ── Tenant-axis role management (Phase 1A) ──────────────────────────────
+
+@router.get("/roles")
+async def list_access_roles(
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ROLE_MANAGE])),
+):
+    tid = _tenant(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await roles_service.list_roles(session, tid)
+
+
+@router.post("/roles", status_code=status.HTTP_201_CREATED)
+async def create_access_role(
+    body: dict,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ROLE_MANAGE])),
+):
+    tid = _tenant(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        result = await roles_service.save_role(
+            session, institution_id=tid,
+            role_key=body.get("role_key", ""),
+            name=body.get("name", ""),
+            description=body.get("description"),
+            axis=body.get("axis"),
+            scope_class=body.get("scope_class", "institution"),
+            rank=int(body.get("rank", 0)),
+            use_static_floor=bool(body.get("use_static_floor", False)),
+            permissions=body.get("permissions", {}),
+            actor_id=ctx.user_id,
+            actor_email=ctx.email,
+        )
+        return result
+
+
+@router.put("/roles/{role_key}")
+async def update_access_role(
+    role_key: str,
+    body: dict,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ROLE_MANAGE])),
+):
+    tid = _tenant(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        result = await roles_service.save_role(
+            session, institution_id=tid,
+            role_key=role_key,
+            name=body.get("name", ""),
+            description=body.get("description"),
+            axis=body.get("axis"),
+            scope_class=body.get("scope_class", "institution"),
+            rank=int(body.get("rank", 0)),
+            use_static_floor=bool(body.get("use_static_floor", False)),
+            permissions=body.get("permissions", {}),
+            actor_id=ctx.user_id,
+            actor_email=ctx.email,
+        )
+        return result
+
+
+@router.delete("/roles/{role_key}")
+async def delete_access_role(
+    role_key: str,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ROLE_MANAGE])),
+):
+    tid = _tenant(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        result = await roles_service.delete_role(
+            session, institution_id=tid, role_key=role_key,
+            actor_id=ctx.user_id, actor_email=ctx.email,
+        )
+        return result
+
+
+@router.post("/roles/{role_key}/clone")
+async def clone_access_role(
+    role_key: str,
+    body: dict,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ROLE_MANAGE])),
+):
+    tid = _tenant(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        # Load source role
+        source = await session.get(InstitutionRole, (tid, role_key))
+        if source is None:
+            raise HTTPException(status_code=404, detail={"error_code": "ROLE_NOT_FOUND"})
+        new_key = body.get("new_role_key", "")
+        if not new_key:
+            raise HTTPException(status_code=400, detail={"error_code": "NEW_KEY_REQUIRED"})
+        # Anti-escalation: actor must hold all source permissions
+        actor_perms, actor_max_rank, actor_scope = await roles_service._resolve_actor_context(
+            session, tid, ctx.user_id
+        )
+        source_perms = {
+            r.permission: r.allowed
+            for r in (await session.execute(
+                select(InstitutionRolePermission).where(
+                    InstitutionRolePermission.institution_id == tid,
+                    InstitutionRolePermission.role_key == role_key,
+                )
+            )).scalars().all()
+        }
+        roles_service._check_anti_escalation(
+            actor_perms=actor_perms,
+            actor_max_rank=actor_max_rank,
+            actor_scope=actor_scope,
+            granted_permissions=source_perms,
+            target_rank=source.rank,
+            target_scope_class=source.scope_class,
+        )
+        # Create new role with source permissions
+        result = await roles_service.save_role(
+            session, institution_id=tid,
+            role_key=new_key,
+            name=body.get("new_name", source.name + " (copy)"),
+            description=source.description,
+            axis=source.axis,
+            scope_class=source.scope_class,
+            rank=source.rank,
+            use_static_floor=False,
+            permissions=source_perms,
+            actor_id=ctx.user_id,
+            actor_email=ctx.email,
+        )
+        await record_audit(
+            session, actor_id=ctx.user_id, actor_email=ctx.email,
+            institution_id=tid, action="ROLE_CLONED",
+            detail={"source": role_key, "target": new_key},
+        )
+        await session.commit()
+        return result
+
+
+@router.post("/roles/{role_key}/reset-default")
+async def reset_access_role_default(
+    role_key: str,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ROLE_MANAGE])),
+):
+    tid = _tenant(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        from app.core.rbac.system_roles import SYSTEM_ROLES
+        source = next((r for r in SYSTEM_ROLES if r.key == role_key), None)
+        if source is None:
+            raise HTTPException(status_code=404, detail={"error_code": "NOT_SYSTEM_ROLE"})
+        perms = {p.value: True for p in source.permissions}
+        result = await roles_service.save_role(
+            session, institution_id=tid,
+            role_key=role_key,
+            name=source.name,
+            description=source.description,
+            axis=source.axis if hasattr(source, "axis") else None,
+            scope_class=str(source.scope_class),
+            rank=source.rank,
+            use_static_floor=False,
+            permissions=perms,
+            actor_id=ctx.user_id,
+            actor_email=ctx.email,
+        )
+        await record_audit(
+            session, actor_id=ctx.user_id, actor_email=ctx.email,
+            institution_id=tid, action="ROLE_RESET_TO_DEFAULT",
+            detail={"role_key": role_key},
+        )
+        await session.commit()
+        return result
+
+
+@router.put("/roles/{role_key}/capabilities")
+async def update_access_role_capabilities(
+    role_key: str,
+    body: dict,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ROLE_MANAGE])),
+):
+    tid = _tenant(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        result = await roles_service.save_role_capabilities(
+            session, institution_id=tid,
+            role_key=role_key,
+            capabilities=body.get("capabilities", {}),
+            actor_id=ctx.user_id,
+            actor_email=ctx.email,
+        )
+        return result
+
+
+@router.get("/permission-catalog")
+async def get_permission_catalog(
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ROLE_MANAGE])),
+):
+    tid = _tenant(ctx)
+    from datetime import UTC, datetime
+
+    from app.core.rbac.permissions import PERMISSION_MODULE
+    from app.core.tenancy.context import get_tenant_context
+    from app.core.tenancy.entitlements import effective_modules
+
+    factory = get_session_factory()
+    async with factory() as session:
+        module_rows = (await session.execute(
+            select(
+                InstitutionModule.module_code,
+                InstitutionModule.enabled,
+                InstitutionModule.expires_at,
+            ).where(InstitutionModule.institution_id == tid)
+        )).all()
+        modules = effective_modules(
+            [(code, bool(enabled), expires) for code, enabled, expires in module_rows],
+            now=datetime.now(UTC),
+        )
+        bought = {str(m) for m in modules}
+        # Build catalog: module -> {action: [permission_codes]}
+        catalog = {}
+        for perm, module in PERMISSION_MODULE.items():
+            if module not in bought:
+                continue
+            if module not in catalog:
+                catalog[module] = {
+                    "view": [], "create": [], "update": [], "delete": [],
+                    "approve": [], "print": [], "export": [], "forward": [],
+                    "special": [],
+                }
+            # Classify action (simplified — full classification in PERMISSION_ACTION_MAP)
+            code = perm.value
+            if code.endswith(":view") or code.endswith(":lookup"):
+                action = "view"
+            elif any(code.endswith(s) for s in [":create", ":submit", ":issue", ":send", ":schedule", ":conduct", ":publish", ":evaluate", ":post", ":assign", ":invite", ":review", ":contribute", ":sync", ":scan"]):
+                action = "create"
+            elif code.endswith(":update") or code.endswith(":edit"):
+                action = "update"
+            elif any(code.endswith(s) for s in [":delete", ":cancel", ":deactivate", ":retire", ":suspend", ":clear"]):
+                action = "delete"
+            elif code.endswith(":approve"):
+                action = "approve"
+            elif code.endswith(":print"):
+                action = "print"
+            elif code.endswith(":export"):
+                action = "export"
+            elif code.endswith(":forward"):
+                action = "forward"
+            else:
+                action = "special"
+            catalog[module][action].append(code)
+        # Remove empty action buckets
+        for mod in catalog:
+            catalog[mod] = {k: v for k, v in catalog[mod].items() if v}
+        return catalog
+
+
+@router.get("/effective-access")
+async def get_effective_access(
+    user_id: str = Query(...),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCESS_ASSIGN])),
+):
+    tid = _tenant(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        from app.core.tenancy.access import resolve_access
+        from app.core.tenancy.context import get_tenant_context
+        tc = get_tenant_context()
+        modules = tc.modules if tc else frozenset()
+        access = await resolve_access(
+            user_id=user_id,
+            role=ctx.role,
+            institution_id=tid,
+            modules=modules,
+            session=session,
+        )
+        return {
+            "user_id": user_id,
+            "permissions": sorted(access.permissions),
+            "roles": [r.role_key for r in access.roles],
+            "from_static_map": access.from_static_map,
+            "evidence": access.evidence,
+        }
+
+
+@router.get("/audit-log")
+async def get_access_audit_log(
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ROLE_MANAGE])),
+):
+    tid = _tenant(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        from sqlalchemy import select
+
+        from app.models.platform_audit import PlatformAuditEvent
+        ALLOWED_ACTIONS = {
+            "ROLE_CREATED", "ROLE_UPDATED", "ROLE_DELETED",
+            "ROLE_PERMISSIONS_CHANGED", "ROLE_CAPABILITIES_CHANGED",
+            "ROLE_CLONED", "ROLE_RESET_TO_DEFAULT",
+            "USER_ROLE_ASSIGNED", "USER_ROLE_REVOKED",
+            "STAFF_PROVISIONED", "STAFF_REVOKED", "STAFF_PASSWORD_RESET",
+            "USER_CAMPUS_UPDATED",
+        }
+        rows = (await session.execute(
+            select(PlatformAuditEvent).where(
+                PlatformAuditEvent.institution_id == tid,
+                PlatformAuditEvent.action.in_(ALLOWED_ACTIONS),
+            ).order_by(PlatformAuditEvent.created_at.desc()).limit(100)
+        )).scalars().all()
+        return [
+            {
+                "id": r.id,
+                "actor_id": r.actor_id,
+                "actor_email": r.actor_email,
+                "action": r.action,
+                "detail": r.detail,
+                "created_at": r.created_at.isoformat() if r.created_at else None,
+            }
+            for r in rows
+        ]
+
+
+@router.post("/users/{user_id}/deactivate")
+async def deactivate_access_user(
+    user_id: str,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.USER_MANAGE])),
+):
+    tid = _tenant(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        from datetime import UTC, datetime
+
+        from app.models.user import User
+        user = await session.get(User, user_id)
+        if user is None or user.institution_id != tid:
+            raise HTTPException(status_code=404, detail={"error_code": "USER_NOT_FOUND"})
+        user.is_active = False
+        user.permission_revoked_at = datetime.now(UTC)
+        await record_audit(
+            session, actor_id=ctx.user_id, actor_email=ctx.email,
+            institution_id=tid, action="STAFF_REVOKED",
+            detail={"user_id": user_id, "email": user.email},
+        )
+        await bump_entitlement_version(session, tid)
+        await session.commit()
+        return {"user_id": user_id, "deactivated": True}
+
+
+@router.post("/users/{user_id}/reset-password")
+async def reset_access_user_password(
+    user_id: str,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.USER_MANAGE])),
+):
+    tid = _tenant(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        from firebase_admin import auth as firebase_auth
+
+        from app.models.user import User
+        from app.services.admin.board_admin_service import BoardAdminService
+
+        user = await session.get(User, user_id)
+        if user is None or user.institution_id != tid or not user.firebase_uid:
+            raise HTTPException(status_code=404, detail={"error_code": "USER_NOT_FOUND"})
+
+        # Cross-tenant firebase_uid check
+        count = (await session.execute(
+            text("SELECT count_users_by_firebase_uid(:uid)"), {"uid": user.firebase_uid}
+        )).scalar()
+        if count and count > 1:
+            raise HTTPException(status_code=409, detail={"error_code": "SHARED_ACCOUNT"})
+
+        password = BoardAdminService._generate_temp_password()
+        firebase_auth.update_user(user.firebase_uid, password=password)
+        if not BoardAdminService._verify_firebase_credentials(user.email, password):
+            raise HTTPException(status_code=502, detail={"error_code": "CREDENTIAL_VERIFICATION_FAILED"})
+
+        await record_audit(
+            session, actor_id=ctx.user_id, actor_email=ctx.email,
+            institution_id=tid, action="STAFF_PASSWORD_RESET",
+            detail={"user_id": user_id, "email": user.email},
+        )
+        await session.commit()
+        return {"user_id": user_id, "email": user.email, "temporary_password": password}
 
 
 @router.get("/me", response_model=schemas.MyAccessResponse)

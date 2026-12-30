@@ -28,6 +28,7 @@ from app.models import (
     StockLocation,
     User,
     UserCapabilityOverride,
+    UserCampus,
     UserRole,
     UserRoleAssignment,
 )
@@ -139,6 +140,7 @@ async def access_db(monkeypatch):
         InstitutionRole.__table__,
         InstitutionRolePermission.__table__,
         UserCapabilityOverride.__table__,
+        UserCampus.__table__,
         UserRole.__table__,
         UserRoleAssignment.__table__,
     ]

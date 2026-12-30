@@ -281,6 +281,14 @@ CAPABILITY_MODULE: dict[Capability, str] = {
 }
 
 
+#: Reverse map: permission value -> list of capability codes it grants.
+#: Used by roles_service to auto-derive base UI capabilities from granted
+#: permissions.  Built from CAPABILITY_PERMISSION so the two never drift.
+PERMISSION_TO_CAPABILITIES: dict[str, list[str]] = {}
+for _cap, _perm in CAPABILITY_PERMISSION.items():
+    PERMISSION_TO_CAPABILITIES.setdefault(_perm.value, []).append(str(_cap.value))
+
+
 _KITCHEN_MANAGER_CAPABILITIES = frozenset(
     {
         Capability.KITCHEN_VIEW,
