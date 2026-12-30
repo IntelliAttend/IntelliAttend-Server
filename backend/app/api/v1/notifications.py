@@ -8,6 +8,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.core.authorization import AuthContext, authorize
+from app.core.rbac.permissions import Permission
 from app.schemas.board_notification_schema import (
     BoardNotificationBatchCreate,
     BoardNotificationCreate,
@@ -24,7 +25,7 @@ async def send_notification(
     ctx: AuthContext = Depends(authorize()),
 ):
     """Send a notification to a specific SmartBoard."""
-    if ctx.role not in ["admin", "super_admin"]:
+    if Permission.NOTIFICATION_SEND not in ctx.permissions:
         raise HTTPException(status_code=403, detail="Admin privileges required.")
 
     try:
@@ -45,7 +46,7 @@ async def send_batch_notifications(
     ctx: AuthContext = Depends(authorize()),
 ):
     """Send notifications to multiple boards (or multiple to one board) in a single call."""
-    if ctx.role not in ["admin", "super_admin"]:
+    if Permission.NOTIFICATION_SEND not in ctx.permissions:
         raise HTTPException(status_code=403, detail="Admin privileges required.")
 
     try:

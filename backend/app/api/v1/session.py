@@ -13,6 +13,7 @@ from pydantic import BaseModel
 
 from app.core import time as time_mod
 from app.core.authorization import AuthContext, authorize
+from app.core.rbac.permissions import Permission
 from app.core.constants import SessionStatus
 from app.core.database import get_session_factory
 from app.core.limiter import limiter
@@ -215,7 +216,7 @@ async def get_active_sessions(
     Get all currently active sessions
     Used by Admin Portal for live monitoring
     """
-    if ctx.role not in ("faculty", "admin", "super_admin", "hod"):
+    if Permission.SESSION_VIEW not in ctx.permissions:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only faculty and admins can view active sessions.",
@@ -249,7 +250,7 @@ async def sync_offline_vault(
 
     from app.services.board.board_mark_service import BoardMarkService
 
-    if ctx.role not in ("faculty", "admin", "super_admin", "board"):
+    if Permission.SESSION_VIEW not in ctx.permissions and Permission.ATTENDANCE_OVERRIDE not in ctx.permissions:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only faculty, admins and boards can sync attendance vault.",
