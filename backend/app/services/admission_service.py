@@ -50,6 +50,7 @@ from app.models.office_use import StudentOfficeFlag, StudentOfficeUse
 from app.models.sibling import StudentSibling
 from app.models.student_note import StudentNote
 from app.models.user import User
+from app.services.admission_canonical import derive_flat_mirrors, normalize_admission_payload
 from app.services.guardian_otp import (
     GuardianOtpRequiredError,
     GuardianOtpService,
@@ -543,6 +544,7 @@ class AdmissionService:
         *,
         created_by: str | None,
     ) -> dict[str, Any]:
+        data = normalize_admission_payload(data)
         name = (data.get("student_name") or "").strip()
         if not name:
             raise AdmissionError("student_name is required")
@@ -702,7 +704,7 @@ class AdmissionService:
         await AdmissionService._sync_family_photos(session, admission.id, data.get("family_photos"), admission.institution_id)
         await AdmissionService._sync_siblings(session, admission.id, data.get("siblings"), admission.institution_id)
         await AdmissionService._sync_notes(session, admission.id, data.get("notes"), admission.institution_id, recorded_by=created_by)
-        AdmissionService._populate_legacy_mirrors(admission, data)
+        derive_flat_mirrors(admission, data.get("guardians"), data.get("addresses"))
 
         # Claim a verified guardian-phone OTP (single-use) for this admission,
         # now that the flat guardian phone is final (flat or nested mirror).
@@ -805,6 +807,7 @@ class AdmissionService:
         allow_any_state: bool = False,
         allow_locked_identity: bool = False,
     ) -> dict[str, Any]:
+        data = normalize_admission_payload(data)
         admission = (
             await session.execute(
                 scope_select(select(Admission).where(Admission.id == admission_id), Admission)
@@ -1029,7 +1032,7 @@ class AdmissionService:
         await AdmissionService._sync_family_photos(session, admission.id, data.get("family_photos"), admission.institution_id)
         await AdmissionService._sync_siblings(session, admission.id, data.get("siblings"), admission.institution_id)
         await AdmissionService._sync_notes(session, admission.id, data.get("notes"), admission.institution_id, recorded_by=actor_id)
-        AdmissionService._populate_legacy_mirrors(admission, data)
+        derive_flat_mirrors(admission, data.get("guardians"), data.get("addresses"))
 
         if allow_any_state and admission.student_id:
             from app.models.student_profile import StudentProfile
@@ -4046,41 +4049,6 @@ class AdmissionService:
         row = StudentAdditionalInfo(admission_id=admission_id, institution_id=institution_id, **payload)
         session.add(row)
         await session.flush()
-
-    @staticmethod
-    def _populate_legacy_mirrors(admission: Admission, data: dict[str, Any]) -> None:
-        """D4 - keep flat admission fields as read mirrors of typed children.
-
-        Only fills a mirror when the caller did not supply the flat value; the
-        typed child tables remain canonical on write.
-        """
-        guardians = data.get("guardians")
-        if guardians:
-            primary = next((g for g in guardians if g.get("is_primary")), guardians[0])
-            if not data.get("guardian_name"):
-                admission.guardian_name = primary.get("name")
-            if not data.get("guardian_relation"):
-                admission.guardian_relation = primary.get("relation")
-            if not data.get("guardian_phone"):
-                admission.guardian_phone = primary.get("mobile_phone")
-            if not data.get("guardian_email"):
-                admission.guardian_email = primary.get("email")
-            if not data.get("guardian_occupation"):
-                admission.guardian_occupation = primary.get("occupation")
-
-        addresses = data.get("addresses")
-        if addresses:
-            correspondence = next((a for a in addresses if a.get("kind") == "correspondence"), None)
-            if correspondence:
-                if not data.get("address"):
-                    parts = [correspondence.get("house_no"), correspondence.get("street")]
-                    admission.address = ", ".join(str(p) for p in parts if p) or None
-                if not data.get("city"):
-                    admission.city = correspondence.get("city")
-                if not data.get("state_name"):
-                    admission.state_name = correspondence.get("state_name")
-                if not data.get("pincode"):
-                    admission.pincode = correspondence.get("pincode")
 
 __all__ = [
     "AdmissionError",
