@@ -663,6 +663,16 @@ async def admission_filter_options(
         return await AdmissionService.admission_filter_options(session)
 
 
+@router.get("/form-options")
+async def admission_form_options(
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_VIEW])),
+):
+    """Consolidated dropdown options for the admission edit screen."""
+    factory = get_session_factory()
+    async with factory() as session:
+        return await AdmissionService.form_options(session)
+
+
 @router.put("/{admission_id}")
 async def update_admission(
     admission_id: str,
@@ -955,34 +965,24 @@ async def get_admission_subjects(
         from sqlalchemy import select
 
         from app.core.tenancy.repository import scope_select
-        from app.models.department import Course, Program, Section
+        from app.models.admission import Admission
         from app.services.admission_service import AdmissionService
-        try:
-            adm = await AdmissionService.get(session, admission_id)
-        except Exception:
-            adm = None
-        if adm is None:
+
+        row = (
+            await session.execute(
+                scope_select(
+                    select(Admission.section_id, Admission.programme_id).where(
+                        Admission.id == admission_id
+                    ),
+                    Admission,
+                )
+            )
+        ).first()
+        if row is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Admission not found")
-        items: list[dict] = []
-        section_id = adm.get("section_id")
-        program_id = adm.get("programme_id") or adm.get("program_id")
-        department_id = None
-
-        if section_id:
-            sec = (await session.execute(scope_select(select(Section).where(Section.id == section_id), Section))).scalar_one_or_none()
-            if sec is not None:
-                program_id = program_id or sec.program_id
-        if program_id:
-            prog = (await session.execute(scope_select(select(Program).where(Program.id == program_id), Program))).scalar_one_or_none()
-            if prog is not None:
-                department_id = prog.department_id
-
-        if department_id:
-            courses = (await session.execute(
-                scope_select(select(Course).where(Course.department_id == department_id), Course).order_by(Course.code)
-            )).scalars().all()
-            for c in courses:
-                items.append({"code": c.code, "name": c.name, "type": "Compulsory", "credits": c.credits})
+        items = await AdmissionService.subjects_for_context(
+            session, section_id=row.section_id, programme_id=row.programme_id
+        )
         return {"items": items}
 
 @router.post("/{admission_id}/documents/upload")

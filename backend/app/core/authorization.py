@@ -24,8 +24,10 @@ Usage in repositories:
     query = ScopeBuilder.apply_to_query(query, ctx, AttendanceRecord)
 """
 
+import hashlib
 import logging
 import os
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -1185,50 +1187,81 @@ async def _build_auth_context(user: Any, decoded: dict) -> AuthContext:
     return ctx
 
 
+_REVOCATION_TTL_SECONDS = 60.0
+_REVOCATION_CACHE_MAX = 2048
+
+
 async def _verify_firebase_token(token: str) -> dict[str, Any]:
-    """Verify Firebase ID token in a thread pool (SDK is synchronous)."""
+    """Verify Firebase ID token in a thread pool (SDK is synchronous).
+
+    Firebase signature/expiry verification is local, but ``check_revoked``
+    makes a remote Identity Toolkit call. Cache successful revocation checks
+    for a short window (keyed by token hash) so every API request does not
+    pay a network round-trip; the server-side ``permission_revoked_at``
+    stamp stays authoritative and immediate.
+    """
     import anyio
 
-    try:
-        # check_revoked makes Firebase-side sign-out/password changes usable,
-        # but the Auth emulator implements neither revocation nor real signing;
-        # the server-side stamp still revokes tokens there. Clock skew is the
-        # institution's own setting (from school-dev).
-        from app.core.config import settings
+    from app.core.config import settings
 
-        emulator = bool(
-            os.getenv("FIREBASE_AUTH_EMULATOR_HOST") or settings.FIREBASE_AUTH_EMULATOR_HOST
-        )
+    emulator = bool(
+        os.getenv("FIREBASE_AUTH_EMULATOR_HOST") or settings.FIREBASE_AUTH_EMULATOR_HOST
+    )
+    cache_key = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    try:
         if emulator:
+            # The Auth emulator implements neither revocation nor real signing;
+            # the server-side stamp still revokes tokens there.
             return await anyio.to_thread.run_sync(firebase_auth.verify_id_token, token)
-        return await anyio.to_thread.run_sync(
+
+        cached_at = _REVOCATION_CACHE.get(cache_key)
+        now = time.monotonic()
+        if cached_at is not None and now - cached_at <= _REVOCATION_TTL_SECONDS:
+            # Signature/expiry are re-checked locally; the revocation result is fresh enough.
+            return await anyio.to_thread.run_sync(firebase_auth.verify_id_token, token)
+
+        decoded = await anyio.to_thread.run_sync(
             lambda: firebase_auth.verify_id_token(
                 token,
                 check_revoked=True,
                 clock_skew_seconds=settings.FIREBASE_CLOCK_SKEW_SECONDS,
             )
         )
+        _REVOCATION_CACHE[cache_key] = time.monotonic()
+        if len(_REVOCATION_CACHE) > _REVOCATION_CACHE_MAX:
+            cutoff = time.monotonic() - _REVOCATION_TTL_SECONDS
+            for key, stamped in list(_REVOCATION_CACHE.items()):
+                if stamped < cutoff:
+                    _REVOCATION_CACHE.pop(key, None)
+        return decoded
     except ValueError as exc:
+        _REVOCATION_CACHE.pop(cache_key, None)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=f"Invalid Firebase token: {exc}",
         )
     except firebase_auth.ExpiredIdTokenError:
+        _REVOCATION_CACHE.pop(cache_key, None)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Firebase token has expired",
         )
     except firebase_auth.RevokedIdTokenError:
+        _REVOCATION_CACHE.pop(cache_key, None)
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Firebase token has been revoked",
         )
     except firebase_auth.UserDisabledError:
+        _REVOCATION_CACHE.pop(cache_key, None)
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="User account has been disabled",
         )
+    except HTTPException:
+        raise
     except Exception as exc:  # noqa: BLE001 - identity provider outage must fail closed
+        _REVOCATION_CACHE.pop(cache_key, None)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Identity provider unavailable",

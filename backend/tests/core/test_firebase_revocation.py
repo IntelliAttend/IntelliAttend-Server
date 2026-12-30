@@ -71,7 +71,7 @@ async def test_valid_token_is_revocation_checked_once_then_cached(monkeypatch):
     assert calls == {"plain": 0, "checked": 1}
     # Second verification within TTL: signature re-checked, revocation cached.
     await az._verify_firebase_token("tok-valid")
-    assert calls == {"plain": 0, "checked": 2}
+    assert calls == {"plain": 1, "checked": 1}
 
 
 async def test_revoked_token_403_and_never_cached(monkeypatch):

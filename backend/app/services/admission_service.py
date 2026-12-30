@@ -1449,6 +1449,171 @@ class AdmissionService:
                 raise AdmissionNotFoundError(f"No admission {admission_id!r}")
             return out
 
+    @staticmethod
+    async def subjects_for_context(
+        session: AsyncSession,
+        *,
+        section_id: str | None,
+        programme_id: str | None,
+    ) -> list[dict[str, Any]]:
+        """Subjects derived from the admission's programme / section."""
+        from app.models.department import Course, Program
+
+        program_id = programme_id
+        if section_id:
+            sec = (
+                await session.execute(
+                    scope_select(select(Section).where(Section.id == section_id), Section)
+                )
+            ).scalar_one_or_none()
+            if sec is not None and not program_id:
+                program_id = sec.program_id
+        department_id = None
+        if program_id:
+            prog = (
+                await session.execute(
+                    scope_select(select(Program).where(Program.id == program_id), Program)
+                )
+            ).scalar_one_or_none()
+            if prog is not None:
+                department_id = prog.department_id
+        if not department_id:
+            return []
+        courses = (
+            await session.execute(
+                scope_select(
+                    select(Course).where(Course.department_id == department_id),
+                    Course,
+                ).order_by(Course.code)
+            )
+        ).scalars().all()
+        return [
+            {"code": c.code, "name": c.name, "type": "Compulsory", "credits": c.credits}
+            for c in courses
+        ]
+
+    @staticmethod
+    async def form_options(session: AsyncSession) -> dict[str, Any]:
+        """One consolidated options payload for the admission edit screen."""
+        from app.core.tenancy.campus_scope import campus_filter_ids
+        from app.models.fee import FeeStructure, FeeStructureLine
+
+        sections = (
+            await session.execute(
+                scope_select(select(Section).order_by(Section.name), Section)
+            )
+        ).scalars().all()
+        campuses = (
+            await session.execute(
+                scope_select(select(Campus).order_by(Campus.name), Campus)
+            )
+        ).scalars().all()
+        accessible = campus_filter_ids()
+        if accessible is not None:
+            campuses = [c for c in campuses if c.id in accessible]
+        programmes = (
+            await session.execute(
+                scope_select(select(Program).order_by(Program.name), Program)
+            )
+        ).scalars().all()
+        terms = (
+            await session.execute(
+                scope_select(
+                    select(AcademicTerm).order_by(
+                        AcademicTerm.academic_year.desc(), AcademicTerm.name
+                    ),
+                    AcademicTerm,
+                )
+            )
+        ).scalars().all()
+        structures = (
+            await session.execute(
+                scope_select(
+                    select(FeeStructure)
+                    .where(FeeStructure.is_active.is_(True))
+                    .order_by(FeeStructure.name, FeeStructure.version.desc()),
+                    FeeStructure,
+                )
+            )
+        ).scalars().all()
+        structure_ids = [s.id for s in structures]
+        lines = (
+            await session.execute(
+                scope_select(
+                    select(FeeStructureLine).where(
+                        FeeStructureLine.structure_id.in_(structure_ids)
+                    ),
+                    FeeStructureLine,
+                )
+            )
+        ).scalars().all() if structure_ids else []
+        totals: dict[str, float] = {}
+        for line in lines:
+            totals[line.structure_id] = round(
+                totals.get(line.structure_id, 0.0) + float(line.amount or 0), 2
+            )
+
+        async def _setting_list(key: str) -> list[str]:
+            try:
+                raw = await get_setting(key, session=session)
+            except Exception:
+                return []
+            if isinstance(raw, (list, tuple)):
+                return [str(v) for v in raw if str(v).strip()]
+            return []
+
+        return {
+            "sections": [
+                {
+                    "id": s.id,
+                    "name": s.name,
+                    "class_level": s.class_level,
+                    "program_id": s.program_id,
+                    "academic_year": s.academic_year,
+                    "term_id": s.term_id,
+                }
+                for s in sections
+            ],
+            "campuses": [
+                {"id": c.id, "name": c.name, "code": c.code, "is_active": c.is_active}
+                for c in campuses
+            ],
+            "programmes": [
+                {"id": p.id, "name": p.name, "code": p.code, "department_id": p.department_id}
+                for p in programmes
+            ],
+            "terms": [
+                {
+                    "id": t.id,
+                    "name": t.name,
+                    "academic_year": t.academic_year,
+                    "semester": t.semester,
+                    "status": t.status,
+                }
+                for t in terms
+            ],
+            "fee_structures": [
+                {
+                    "id": s.id,
+                    "name": s.name,
+                    "code": s.code,
+                    "programme_id": s.programme_id,
+                    "campus_id": s.campus_id,
+                    "service": s.service,
+                    "academic_year": s.academic_year,
+                    "total": totals.get(s.id, 0.0),
+                    "version": s.version,
+                }
+                for s in structures
+            ],
+            "settings": {
+                "admission_services": await _setting_list("admission_services"),
+                "admission_types": await _setting_list("admission_types"),
+                "admission_quotas": await _setting_list("admission_quotas"),
+                "class_levels": await _setting_list("class_levels"),
+            },
+        }
+
     # ------------------------------------------------------------------
     # reads
     # ------------------------------------------------------------------
@@ -1794,6 +1959,28 @@ class AdmissionService:
         out.update(
             (await AdmissionService._progress_map(session, [row])).get(row.id, {})
         )
+        # Aggregate related data into the same detail response so the edit
+        # screen does not fire separate duplicate requests for subjects/fees.
+        out["subjects"] = await AdmissionService.subjects_for_context(
+            session,
+            section_id=row.section_id,
+            programme_id=row.programme_id,
+        )
+        out["fee_ledger"] = None
+        out["fee_summary"] = None
+        if row.student_id:
+            from app.services.fee_service import FeeService
+
+            try:
+                ledger = await FeeService.ledger(
+                    session, row.student_id, academic_year=row.academic_year
+                )
+                out["fee_ledger"] = ledger
+                out["fee_summary"] = ledger.get("totals")
+            except Exception as exc:  # fee context must not break admission detail
+                logger.warning(
+                    "fee ledger unavailable for admission %s: %s", admission_id, exc
+                )
         return out
 
     @staticmethod
