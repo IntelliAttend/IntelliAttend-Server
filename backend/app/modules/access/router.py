@@ -109,7 +109,7 @@ async def deactivate_role_assignment(
 
 @router.post("/assignments", status_code=status.HTTP_201_CREATED)
 async def create_access_assignment(
-    body: schemas.CreateRoleAssignmentRequest,
+    body: schemas.CreateAccessAssignmentRequest,
     ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCESS_ASSIGN])),
 ):
     try:
@@ -189,7 +189,7 @@ async def list_access_roles(
 
 @router.post("/roles", status_code=status.HTTP_201_CREATED)
 async def create_access_role(
-    body: dict,
+    body: schemas.SaveRoleRequest,
     ctx: AuthContext = Depends(authorize(permissions=[Permission.ROLE_MANAGE])),
 ):
     tid = _tenant(ctx)
@@ -197,14 +197,14 @@ async def create_access_role(
     async with factory() as session:
         result = await roles_service.save_role(
             session, institution_id=tid,
-            role_key=body.get("role_key", ""),
-            name=body.get("name", ""),
-            description=body.get("description"),
-            axis=body.get("axis"),
-            scope_class=body.get("scope_class", "institution"),
-            rank=int(body.get("rank", 0)),
-            use_static_floor=bool(body.get("use_static_floor", False)),
-            permissions=body.get("permissions", {}),
+            role_key=body.role_key,
+            name=body.name,
+            description=body.description,
+            axis=body.axis,
+            scope_class=body.scope_class,
+            rank=body.rank,
+            use_static_floor=body.use_static_floor,
+            permissions=body.permissions,
             actor_id=ctx.user_id,
             actor_email=ctx.email,
         )
@@ -214,7 +214,7 @@ async def create_access_role(
 @router.put("/roles/{role_key}")
 async def update_access_role(
     role_key: str,
-    body: dict,
+    body: schemas.SaveRoleRequest,
     ctx: AuthContext = Depends(authorize(permissions=[Permission.ROLE_MANAGE])),
 ):
     tid = _tenant(ctx)
@@ -223,13 +223,13 @@ async def update_access_role(
         result = await roles_service.save_role(
             session, institution_id=tid,
             role_key=role_key,
-            name=body.get("name", ""),
-            description=body.get("description"),
-            axis=body.get("axis"),
-            scope_class=body.get("scope_class", "institution"),
-            rank=int(body.get("rank", 0)),
-            use_static_floor=bool(body.get("use_static_floor", False)),
-            permissions=body.get("permissions", {}),
+            name=body.name,
+            description=body.description,
+            axis=body.axis,
+            scope_class=body.scope_class,
+            rank=body.rank,
+            use_static_floor=body.use_static_floor,
+            permissions=body.permissions,
             actor_id=ctx.user_id,
             actor_email=ctx.email,
         )
@@ -254,7 +254,7 @@ async def delete_access_role(
 @router.post("/roles/{role_key}/clone")
 async def clone_access_role(
     role_key: str,
-    body: dict,
+    body: schemas.CloneRoleRequest,
     ctx: AuthContext = Depends(authorize(permissions=[Permission.ROLE_MANAGE])),
 ):
     tid = _tenant(ctx)
@@ -264,7 +264,7 @@ async def clone_access_role(
         source = await session.get(InstitutionRole, (tid, role_key))
         if source is None:
             raise HTTPException(status_code=404, detail={"error_code": "ROLE_NOT_FOUND"})
-        new_key = body.get("new_role_key", "")
+        new_key = body.new_role_key
         if not new_key:
             raise HTTPException(status_code=400, detail={"error_code": "NEW_KEY_REQUIRED"})
         # Anti-escalation: actor must hold all source permissions
@@ -292,7 +292,7 @@ async def clone_access_role(
         result = await roles_service.save_role(
             session, institution_id=tid,
             role_key=new_key,
-            name=body.get("new_name", source.name + " (copy)"),
+            name=body.new_name or source.name + " (copy)",
             description=source.description,
             axis=source.axis,
             scope_class=source.scope_class,
@@ -349,7 +349,7 @@ async def reset_access_role_default(
 @router.put("/roles/{role_key}/capabilities")
 async def update_access_role_capabilities(
     role_key: str,
-    body: dict,
+    body: schemas.SaveRoleCapabilitiesRequest,
     ctx: AuthContext = Depends(authorize(permissions=[Permission.ROLE_MANAGE])),
 ):
     tid = _tenant(ctx)
@@ -358,7 +358,7 @@ async def update_access_role_capabilities(
         result = await roles_service.save_role_capabilities(
             session, institution_id=tid,
             role_key=role_key,
-            capabilities=body.get("capabilities", {}),
+            capabilities=body.capabilities,
             actor_id=ctx.user_id,
             actor_email=ctx.email,
         )
@@ -498,6 +498,7 @@ async def get_access_audit_log(
 @router.post("/users/{user_id}/deactivate")
 async def deactivate_access_user(
     user_id: str,
+    body: schemas.DeactivateUserRequest,
     ctx: AuthContext = Depends(authorize(permissions=[Permission.USER_MANAGE])),
 ):
     tid = _tenant(ctx)
@@ -524,6 +525,7 @@ async def deactivate_access_user(
 @router.post("/users/{user_id}/reset-password")
 async def reset_access_user_password(
     user_id: str,
+    body: schemas.ResetPasswordRequest,
     ctx: AuthContext = Depends(authorize(permissions=[Permission.USER_MANAGE])),
 ):
     tid = _tenant(ctx)

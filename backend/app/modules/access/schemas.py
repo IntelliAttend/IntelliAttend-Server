@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.tenancy.capabilities import PERSONAS
 
@@ -59,11 +59,13 @@ class AssignableUser(BaseModel):
 
 
 class ProvisionStaffRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     email: str = Field(..., min_length=3, max_length=255)
     name: str = Field(..., min_length=1, max_length=120)
-    role_key: str = "admission_clerk"
+    role_key: str = Field("admission_clerk", min_length=3, max_length=40, pattern=r"^[a-z][a-z0-9_]{2,39}$")
     #: Branches this login may access. Required for branch-scoped roles.
     campus_ids: list[str] = Field(default_factory=list)
+    confirm_high_privilege: bool = False
 
 
 class ProvisionStaffResponse(BaseModel):
@@ -82,3 +84,64 @@ class MyAccessResponse(BaseModel):
     stock_location_id: str | None = None
     modules: list[str] = Field(default_factory=list)
     capabilities: list[str] = Field(default_factory=list)
+
+
+class SaveRoleRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    role_key: str = Field(..., min_length=3, max_length=40, pattern=r"^[a-z][a-z0-9_]{2,39}$")
+    name: str = Field(..., min_length=1, max_length=120)
+    description: str | None = Field(None, max_length=500)
+    axis: str | None = Field(None, pattern=r"^[a-z_]{2,40}$")
+    scope_class: str = Field("institution", pattern=r"^(self|class|department|program|campus|institution|platform)$")
+    rank: int = Field(0, ge=0, le=100)
+    use_static_floor: bool = False
+    permissions: dict[str, bool] = Field(default_factory=dict)
+
+
+class CloneRoleRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    new_role_key: str = Field(..., min_length=3, max_length=40, pattern=r"^[a-z][a-z0-9_]{2,39}$")
+    new_name: str | None = Field(None, max_length=120)
+
+
+class ResetRoleDefaultRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class SaveRoleCapabilitiesRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    capabilities: dict[str, bool] = Field(default_factory=dict)
+
+
+class CreateAccessAssignmentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    user_id: str = Field(..., min_length=1, max_length=128)
+    role_key: str = Field(..., min_length=3, max_length=40, pattern=r"^[a-z][a-z0-9_]{2,39}$")
+    scope_type: str | None = Field(None, pattern=r"^(department|section|program|campus|hostel|stock_location)$")
+    scope_id: str | None = Field(None, max_length=50)
+    campus_ids: list[str] = Field(default_factory=list)
+
+
+class UpdateAccessAssignmentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    persona: str | None = None
+    hostel_id: str | None = None
+    stock_location_id: str | None = None
+    campus_ids: list[str] | None = None
+
+
+class ProvisionStaffRequestV2(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: str = Field(..., min_length=3, max_length=255)
+    name: str = Field(..., min_length=1, max_length=120)
+    role_key: str = Field("admission_clerk", min_length=3, max_length=40, pattern=r"^[a-z][a-z0-9_]{2,39}$")
+    campus_ids: list[str] = Field(default_factory=list)
+    confirm_high_privilege: bool = False
+
+
+class DeactivateUserRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ResetPasswordRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")

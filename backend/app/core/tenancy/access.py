@@ -205,6 +205,7 @@ async def _load_role_definitions(
         definition.role_key: {
             "scope_class": definition.scope_class,
             "axis": definition.axis,
+            "rank": int(definition.rank),
             "use_static_floor": bool(definition.use_static_floor),
             "permissions": per_role.get(definition.role_key, {}),
         }

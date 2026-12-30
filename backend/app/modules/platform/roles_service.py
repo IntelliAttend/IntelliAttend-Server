@@ -106,8 +106,8 @@ async def _resolve_actor_context(
         definition = definitions.get(assignment.role_key)
         if definition is None:
             continue
-        if definition["rank"] > max_rank:
-            max_rank = definition["rank"]
+        if definition.get("rank", 0) > max_rank:
+            max_rank = definition.get("rank", 0)
         if scope_type is None or definition["scope_class"] == "institution":
             scope_type = definition["scope_class"]
         for permission, allowed in definition["permissions"].items():
@@ -622,9 +622,6 @@ async def unassign_role(
             raise HTTPException(status_code=404, detail={"error_code": "ASSIGNMENT_NOT_FOUND"})
         for row in rows:
             await session.delete(row)
-        user = await session.get(User, user_id)
-        if user is not None:
-            user.permission_revoked_at = datetime.now(UTC)
         await record_audit(
             session, actor_id=actor_id, actor_email=actor_email,
             institution_id=institution_id, action="ROLE_UNASSIGNED",
