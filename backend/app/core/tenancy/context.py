@@ -60,6 +60,13 @@ class TenantContext:
     modules: frozenset[Module] = field(default_factory=frozenset)
     module_access: dict[str, str] = field(default_factory=dict)
     entitlement_version: int = 1
+    #: Active branch/campus selected via X-Campus-ID. None = whole institution
+    #: (or an unrestricted user who has not picked a branch).
+    campus_id: str | None = None
+    #: Campuses this user may ever access. None = unrestricted (institution-wide
+    #: roles); a frozenset (possibly empty = no branch access) is the strict
+    #: allow-list for branch-scoped roles from user_campuses.
+    accessible_campus_ids: frozenset[str] | None = None
 
 
 _current_tenant: ContextVar[TenantContext | None] = ContextVar(

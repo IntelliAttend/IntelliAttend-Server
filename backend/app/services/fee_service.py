@@ -933,6 +933,28 @@ class FeeService:
     ) -> dict[str, Any]:
         if amount <= 0:
             raise FeeError("A receipt amount must be positive")
+
+        # A receipt belongs to one branch. Use the selected/assigned campus when
+        # the caller did not pass one, else the student's admission campus.
+        if not campus_id:
+            from app.core.tenancy.campus_scope import active_campus_for_write
+
+            campus_id = active_campus_for_write()
+        if not campus_id:
+            from app.models.admission import Admission
+
+            campus_id = (
+                await session.execute(
+                    select(Admission.campus_id)
+                    .where(
+                        Admission.student_id == student_id,
+                        Admission.deleted_at.is_(None),
+                        Admission.campus_id.is_not(None),
+                    )
+                    .order_by(Admission.enrolled_at.desc(), Admission.created_at.desc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
         allowed_modes = {"cash", "cheque", "online", "transfer", "dd", "upi", "card"}
         if mode not in allowed_modes:
             raise FeeError(f"Unsupported payment mode {mode!r}")
@@ -2265,18 +2287,79 @@ class FeeService:
         resolve admission numbers and class/section for the rows on screen.
         """
         from app.models.admission import Admission
+        from app.models.campus import Campus
         from app.models.department import Section
         from app.models.student_profile import StudentProfile
 
-        dues = await FeeService.due_students(
-            session, limit=limit, offset=offset, only_with_due=False, academic_year=academic_year
+        # Compute all matched rows once (limit=0 returns the full list) so the
+        # branch breakdown covers every student, not only the current page.
+        all_dues = await FeeService.due_students(
+            session, limit=0, offset=0, only_with_due=False, academic_year=academic_year
         )
+        all_items = all_dues["items"]
+        dues = {
+            "items": all_items[offset : offset + limit] if limit else all_items[offset:],
+            "total": all_dues["total"],
+            "totals": all_dues["totals"],
+            "limit": limit,
+            "offset": offset,
+        }
         receipts = await FeeService.list_receipts(session, limit=receipt_limit)
         year_options = sorted(
             {r["academic_year"] for r in receipts if r.get("academic_year")}
-            | {s["academic_year"] for s in dues["items"] if s.get("academic_year")},
+            | {s["academic_year"] for s in all_items if s.get("academic_year")},
             reverse=True,
         )
+
+        # Per-branch fee totals for the dashboard "all branches" ring/legend.
+        campus_totals: list[dict[str, Any]] = []
+        if all_items:
+            item_student_ids = sorted({s["student_id"] for s in all_items})
+            admission_rows = (
+                await session.execute(
+                    select(Admission.student_id, Admission.campus_id)
+                    .where(
+                        Admission.student_id.in_(item_student_ids),
+                        Admission.deleted_at.is_(None),
+                        Admission.campus_id.is_not(None),
+                    )
+                    .order_by(
+                        Admission.student_id,
+                        Admission.enrolled_at.desc().nulls_last(),
+                        Admission.created_at.desc(),
+                    )
+                )
+            ).all()
+            student_campus: dict[str, str] = {}
+            for sid, cid in admission_rows:
+                student_campus.setdefault(sid, cid)
+            campus_ids = sorted(set(student_campus.values()))
+            campus_names: dict[str, str] = {}
+            if campus_ids:
+                campus_names = {
+                    row[0]: row[1]
+                    for row in (
+                        await session.execute(
+                            select(Campus.id, Campus.name).where(
+                                Campus.institution_id == FeeService._tenant_id(session),
+                                Campus.id.in_(campus_ids),
+                            )
+                        )
+                    ).all()
+                }
+            buckets: dict[str, dict[str, Any]] = {}
+            for item in all_items:
+                cid = student_campus.get(item["student_id"]) or "unassigned"
+                bucket = buckets.setdefault(
+                    cid,
+                    {"campus_id": cid, "campus_name": campus_names.get(cid, "Unassigned"),
+                     "students": 0, "agreed": 0.0, "paid": 0.0, "due": 0.0},
+                )
+                bucket["students"] += 1
+                bucket["agreed"] = _round(bucket["agreed"] + float(item.get("agreed") or 0))
+                bucket["paid"] = _round(bucket["paid"] + float(item.get("paid") or 0))
+                bucket["due"] = _round(bucket["due"] + float(item.get("due") or 0))
+            campus_totals = sorted(buckets.values(), key=lambda b: b["campus_name"])
         needed_ids = {s["student_id"] for s in dues["items"]} | {r["student_id"] for r in receipts}
         context: dict[str, dict[str, Any]] = {}
         if needed_ids:
@@ -2310,6 +2393,7 @@ class FeeService:
             "students": dues["items"], "total": dues["total"], "totals": dues["totals"],
             "limit": dues["limit"], "offset": dues["offset"],
             "receipts": receipts, "student_context": context, "year_options": year_options,
+            "campus_totals": campus_totals,
         }
 
     @staticmethod

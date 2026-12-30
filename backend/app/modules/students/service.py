@@ -84,6 +84,14 @@ class StudentService:
                     StudentProfile.department_id.in_(resource_ids)
                     if resource_ids else True
                 )
+            )
+            from app.core.tenancy.campus_scope import student_user_clause
+
+            campus_cond = student_user_clause()
+            if campus_cond is not None:
+                stmt = stmt.where(campus_cond)
+            stmt = (
+                stmt
                 .order_by(StudentProfile.roll_number)
                 .offset(offset)
                 .limit(limit)
@@ -170,6 +178,11 @@ class StudentService:
                     User.role == "student",
                 )
             )
+            from app.core.tenancy.campus_scope import student_user_clause
+
+            campus_cond = student_user_clause()
+            if campus_cond is not None:
+                stmt = stmt.where(campus_cond)
             row = (await session.execute(stmt)).one_or_none()
             if not row:
                 return None

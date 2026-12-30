@@ -1297,6 +1297,106 @@ class AdmissionService:
         return out
 
     @staticmethod
+    def _filter_values(raw: str | None) -> list[str]:
+        """Split a comma-separated filter param into non-empty values."""
+        if not raw:
+            return []
+        return [part.strip() for part in str(raw).split(",") if part.strip()]
+
+    @staticmethod
+    def _search_condition(search: str):
+        # Search every identifying detail collected on the admission, not
+        # just the student name: office staff look people up by guardian name,
+        # phone, email, city and category too. Phone matching is
+        # digit-normalised so "+91 98..." finds "98...".
+        term = search.strip()
+        escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        like = f"%{escaped}%"
+        conditions = [
+            Admission.student_name.ilike(like),
+            Admission.first_name.ilike(like),
+            Admission.middle_name.ilike(like),
+            Admission.last_name.ilike(like),
+            Admission.application_no.ilike(like),
+            Admission.admission_no.ilike(like),
+            Admission.guardian_name.ilike(like),
+            Admission.guardian_email.ilike(like),
+            Admission.student_mobile.ilike(like),
+            Admission.student_email.ilike(like),
+            Admission.city.ilike(like),
+            Admission.category.ilike(like),
+        ]
+        digits = "".join(ch for ch in term if ch.isdigit())
+        if digits:
+            digit_like = f"%{digits}%"
+            for column in (Admission.guardian_phone, Admission.student_mobile):
+                conditions.append(
+                    func.regexp_replace(
+                        func.coalesce(column, ""), r"[^0-9]", "", "g"
+                    ).ilike(digit_like)
+                )
+        return or_(*conditions)
+
+    @staticmethod
+    def _filter_conditions(
+        *,
+        state: str | None = None,
+        campus_id: str | None = None,
+        section_id: str | None = None,
+        academic_year: str | None = None,
+        admission_type: str | None = None,
+        gender: str | None = None,
+        class_level: str | None = None,
+        deleted: bool = False,
+        search: str | None = None,
+        include_state: bool = True,
+    ) -> list[Any]:
+        """Every list filter as SQL conditions — shared by list, counts, facets."""
+        conditions: list[Any] = [
+            Admission.deleted_at.is_not(None) if deleted else Admission.deleted_at.is_(None)
+        ]
+        if include_state:
+            states = AdmissionService._filter_values(state)
+            if states:
+                conditions.append(Admission.state.in_(states))
+        if campus_id:
+            conditions.append(Admission.campus_id == campus_id)
+        for column, raw in (
+            (Admission.section_id, section_id),
+            (Admission.academic_year, academic_year),
+            (Admission.admission_type, admission_type),
+            (Admission.class_level, class_level),
+        ):
+            values = AdmissionService._filter_values(raw)
+            if values:
+                conditions.append(column.in_(values))
+        genders = AdmissionService._filter_values(gender)
+        if genders:
+            conditions.append(
+                func.lower(Admission.gender).in_([value.lower() for value in genders])
+            )
+        if search and search.strip():
+            conditions.append(AdmissionService._search_condition(search))
+        return conditions
+
+    @staticmethod
+    def _order_by(sort: str | None):
+        key = (sort or "newest").strip().lower()
+        ordering = {
+            "newest": (Admission.created_at.desc(), Admission.id.desc()),
+            "oldest": (Admission.created_at.asc(), Admission.id.asc()),
+            "name_asc": (func.lower(Admission.student_name).asc(), Admission.id.asc()),
+            "name_desc": (func.lower(Admission.student_name).desc(), Admission.id.desc()),
+            "admission_no": (Admission.admission_no.asc().nulls_last(), Admission.id.asc()),
+            "academic_year": (
+                Admission.academic_year.desc().nulls_last(),
+                Admission.created_at.desc(),
+                Admission.id.desc(),
+            ),
+        }
+        return ordering.get(key, ordering["newest"])
+
+    @staticmethod
     async def list_admissions(
         session: AsyncSession,
         *,
@@ -1304,78 +1404,38 @@ class AdmissionService:
         campus_id: str | None = None,
         section_id: str | None = None,
         academic_year: str | None = None,
+        admission_type: str | None = None,
+        gender: str | None = None,
+        class_level: str | None = None,
         deleted: bool = False,
         search: str | None = None,
+        sort: str = "newest",
         limit: int = 100,
         offset: int = 0,
     ) -> tuple[list[dict[str, Any]], int]:
-        stmt = scope_select(select(Admission), Admission)
+        conditions = AdmissionService._filter_conditions(
+            state=state,
+            campus_id=campus_id,
+            section_id=section_id,
+            academic_year=academic_year,
+            admission_type=admission_type,
+            gender=gender,
+            class_level=class_level,
+            deleted=deleted,
+            search=search,
+        )
         count_stmt = scope_select(
-            select(func.count()).select_from(Admission), Admission
+            select(func.count()).select_from(Admission).where(*conditions), Admission
         )
-        # Deleted rows are tombstones: hidden from the working list, and
-        # shown only when explicitly requested (admin read-only view).
-        deleted_filter = (
-            Admission.deleted_at.is_not(None) if deleted else Admission.deleted_at.is_(None)
-        )
-        stmt = stmt.where(deleted_filter)
-        count_stmt = count_stmt.where(deleted_filter)
-        if state:
-            stmt = stmt.where(Admission.state == state)
-            count_stmt = count_stmt.where(Admission.state == state)
-        if campus_id:
-            stmt = stmt.where(Admission.campus_id == campus_id)
-            count_stmt = count_stmt.where(Admission.campus_id == campus_id)
-        if section_id:
-            stmt = stmt.where(Admission.section_id == section_id)
-            count_stmt = count_stmt.where(Admission.section_id == section_id)
-        if academic_year:
-            stmt = stmt.where(Admission.academic_year == academic_year)
-            count_stmt = count_stmt.where(Admission.academic_year == academic_year)
-        if search:
-            # Search every identifying detail collected on the admission,
-            # not just the student name: office staff look people up by
-            # guardian name, phone, email, city and category too. Phone
-            # matching is digit-normalised so "+91 98..." finds "98...".
-            term = search.strip()
-            escaped = (
-                term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-            )
-            like = f"%{escaped}%"
-            conditions = [
-                Admission.student_name.ilike(like),
-                Admission.first_name.ilike(like),
-                Admission.middle_name.ilike(like),
-                Admission.last_name.ilike(like),
-                Admission.application_no.ilike(like),
-                Admission.admission_no.ilike(like),
-                Admission.guardian_name.ilike(like),
-                Admission.guardian_email.ilike(like),
-                Admission.student_mobile.ilike(like),
-                Admission.student_email.ilike(like),
-                Admission.city.ilike(like),
-                Admission.category.ilike(like),
-            ]
-            digits = "".join(ch for ch in term if ch.isdigit())
-            if digits:
-                digit_like = f"%{digits}%"
-                for column in (Admission.guardian_phone, Admission.student_mobile):
-                    conditions.append(
-                        func.regexp_replace(
-                            func.coalesce(column, ""), r"[^0-9]", "", "g"
-                        ).ilike(digit_like)
-                    )
-            search_filter = or_(*conditions)
-            stmt = stmt.where(search_filter)
-            count_stmt = count_stmt.where(search_filter)
-
         total = int((await session.execute(count_stmt)).scalar() or 0)
 
-        rows = (
-            await session.execute(
-                stmt.order_by(Admission.created_at.desc()).limit(limit).offset(offset)
-            )
-        ).scalars().all()
+        stmt = (
+            scope_select(select(Admission).where(*conditions), Admission)
+            .order_by(*AdmissionService._order_by(sort))
+            .limit(limit)
+            .offset(offset)
+        )
+        rows = (await session.execute(stmt)).scalars().all()
         progress = await AdmissionService._progress_map(session, rows)
         items = []
         for r in rows:
@@ -1383,6 +1443,151 @@ class AdmissionService:
             item.update(progress.get(r.id, {}))
             items.append(item)
         return items, total
+
+    @staticmethod
+    async def admission_state_counts(
+        session: AsyncSession,
+        *,
+        campus_id: str | None = None,
+        section_id: str | None = None,
+        academic_year: str | None = None,
+        admission_type: str | None = None,
+        gender: str | None = None,
+        class_level: str | None = None,
+        deleted: bool = False,
+        search: str | None = None,
+    ) -> dict[str, int]:
+        """Per-state counts under the active filters (state filter excluded)."""
+        conditions = AdmissionService._filter_conditions(
+            campus_id=campus_id,
+            section_id=section_id,
+            academic_year=academic_year,
+            admission_type=admission_type,
+            gender=gender,
+            class_level=class_level,
+            deleted=deleted,
+            search=search,
+            include_state=False,
+        )
+        stmt = (
+            scope_select(
+                select(Admission.state, func.count())
+                .select_from(Admission)
+                .where(*conditions),
+                Admission,
+            )
+            .group_by(Admission.state)
+        )
+        rows = (await session.execute(stmt)).all()
+        return {str(state or ""): int(count) for state, count in rows}
+
+    @staticmethod
+    async def admission_filter_options(session: AsyncSession) -> dict[str, Any]:
+        """Distinct filter values under the current campus scope (indexed paths)."""
+        base = [Admission.deleted_at.is_(None)]
+
+        year_rows = (
+            await session.execute(
+                scope_select(
+                    select(Admission.academic_year)
+                    .where(*base, Admission.academic_year.is_not(None))
+                    .distinct(),
+                    Admission,
+                )
+            )
+        ).scalars().all()
+        academic_years = {str(y) for y in year_rows}
+        try:
+            term_years = (
+                await session.execute(
+                    scope_select(select(AcademicTerm.academic_year), AcademicTerm)
+                )
+            ).scalars().all()
+            academic_years |= {str(y) for y in term_years if y}
+        except Exception:
+            pass
+
+        configured_types: list[str] = []
+        try:
+            raw_types = await get_setting("admission_types", session=session)
+            if isinstance(raw_types, (list, tuple)):
+                configured_types = [str(v) for v in raw_types if str(v).strip()]
+        except Exception:
+            configured_types = []
+        type_rows = (
+            await session.execute(
+                scope_select(
+                    select(Admission.admission_type)
+                    .where(*base, Admission.admission_type.is_not(None))
+                    .distinct(),
+                    Admission,
+                )
+            )
+        ).scalars().all()
+        admission_types = list(
+            dict.fromkeys([*configured_types, *sorted(str(t) for t in type_rows if t)])
+        )
+
+        gender_rows = (
+            await session.execute(
+                scope_select(
+                    select(Admission.gender)
+                    .where(*base, Admission.gender.is_not(None))
+                    .distinct(),
+                    Admission,
+                )
+            )
+        ).scalars().all()
+        canonical = {"male": "Male", "female": "Female", "other": "Other"}
+        seen_genders: list[str] = ["Male", "Female", "Other"]
+        extras: set[str] = set()
+        for raw in gender_rows:
+            key = str(raw).strip().lower()
+            if not key:
+                continue
+            label = canonical.get(key)
+            if label is None:
+                extras.add(str(raw).strip().title())
+        genders = [*seen_genders, *sorted(extras)]
+
+        class_rows = (
+            await session.execute(
+                scope_select(
+                    select(Admission.class_level)
+                    .where(*base, Admission.class_level.is_not(None))
+                    .distinct(),
+                    Admission,
+                )
+            )
+        ).scalars().all()
+        class_levels = sorted({str(c) for c in class_rows if c})
+
+        section_rows = (
+            await session.execute(
+                scope_select(
+                    select(Section.id, Section.name, Section.class_level)
+                    .join(Admission, Admission.section_id == Section.id)
+                    .where(*base, Section.deleted_at.is_(None))
+                    .distinct(),
+                    Section,
+                )
+            )
+        ).all()
+        sections = sorted(
+            (
+                {"id": row[0], "name": row[1], "class_level": row[2]}
+                for row in section_rows
+            ),
+            key=lambda s: (str(s["name"] or "")),
+        )
+
+        return {
+            "academic_years": sorted(academic_years, reverse=True),
+            "admission_types": admission_types,
+            "genders": genders,
+            "class_levels": class_levels,
+            "sections": sections,
+        }
 
     # ------------------------------------------------------------------
     # flow

@@ -100,6 +100,30 @@ async def provision_staff_credentials(
         raise HTTPException(status_code=code, detail=str(exc)) from exc
 
 
+@router.get("/users/{user_id}/campuses", response_model=list[str])
+async def get_user_campuses(
+    user_id: str,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.USER_VIEW])),
+):
+    return await AccessService.list_user_campuses(_tenant(ctx), user_id)
+
+
+@router.put("/users/{user_id}/campuses")
+async def set_user_campuses(
+    user_id: str,
+    body: schemas.UserCampusesRequest,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.USER_UPDATE])),
+):
+    try:
+        campus_ids = await AccessService.set_user_campuses(
+            _tenant(ctx), user_id, body.campus_ids, actor_id=ctx.user_id
+        )
+    except ValueError as exc:
+        code = 404 if str(exc) == "USER_NOT_FOUND" else 400
+        raise HTTPException(status_code=code, detail=str(exc)) from exc
+    return {"user_id": user_id, "campus_ids": campus_ids}
+
+
 @router.get("/me", response_model=schemas.MyAccessResponse)
 async def my_access(ctx: AuthContext = Depends(authorize())):
     # Keep the legacy projection during rollout: users without a contextual

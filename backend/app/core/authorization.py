@@ -821,6 +821,75 @@ def authorize(
             ) from None
         set_tenant_context(tenant_context)
 
+        # Branch/campus context.
+        #
+        # Accessible campuses: institution-wide roles (admin, principal,
+        # institution_admin) reach every active campus; every other role only
+        # the campuses assigned in user_campuses (empty = fail closed).
+        # X-Campus-ID selects one branch; it must be inside the accessible set.
+        # A branch-scoped user with no header is filtered to their accessible
+        # set (or auto-selected when there is exactly one).
+        if not getattr(request.state, "campus_access_loaded", False):
+            from app.core.database import get_session_factory
+            from app.core.tenancy.campus_scope import resolve_accessible_campuses
+
+            factory = get_session_factory()
+            async with factory() as session:
+                accessible = await resolve_accessible_campuses(
+                    session,
+                    institution_id=tenant_context.tenant_id,
+                    user_id=getattr(user, "id", "") or "",
+                    role=getattr(user, "role", "") or "",
+                )
+            request.state.campus_access_loaded = True
+            request.state.accessible_campus_ids = accessible
+        accessible = getattr(request.state, "accessible_campus_ids", None)
+
+        header_campus = (request.headers.get("x-campus-id") or "").strip() or None
+        selected_campus: str | None = None
+        if header_campus:
+            if not getattr(request.state, "campus_resolved", False):
+                if accessible is not None:
+                    found = header_campus in accessible
+                else:
+                    from app.core.database import get_session_factory
+                    from app.models.campus import Campus
+
+                    factory = get_session_factory()
+                    async with factory() as session:
+                        found = (
+                            await session.execute(
+                                select(Campus.id).where(
+                                    Campus.institution_id == tenant_context.tenant_id,
+                                    Campus.id == header_campus,
+                                    Campus.is_active.is_(True),
+                                )
+                            )
+                        ).scalar_one_or_none() is not None
+                if not found:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail={
+                            "error_code": "CAMPUS_MISMATCH",
+                            "message": "Selected branch is not available to this login.",
+                        },
+                    )
+                request.state.campus_resolved = True
+            selected_campus = header_campus
+        elif accessible is not None and len(accessible) == 1:
+            selected_campus = next(iter(accessible))
+
+        request.state.user_campus_id = selected_campus
+        if accessible is not None or selected_campus is not None:
+            from dataclasses import replace
+
+            tenant_context = replace(
+                tenant_context,
+                campus_id=selected_campus,
+                accessible_campus_ids=accessible,
+            )
+            set_tenant_context(tenant_context)
+
         # Step 3: Auth status check
         if require_active:
             if user.auth_status != "active":

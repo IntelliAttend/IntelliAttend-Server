@@ -31,7 +31,10 @@ class CampusCreate(BaseModel):
 @router.get("")
 async def list_campuses(
     active_only: bool = True,
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.DEPARTMENT_VIEW])),
+    # Any authenticated user may list their own accessible campuses (the
+    # header branch switcher reads this); the list is narrowed to assigned
+    # campuses inside CampusService for branch-scoped roles.
+    ctx: AuthContext = Depends(authorize()),
 ):
     factory = get_session_factory()
     async with factory() as session:

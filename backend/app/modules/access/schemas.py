@@ -9,6 +9,8 @@ class RoleAssignmentBase(BaseModel):
     persona: str = Field(..., description=f"One of {sorted(PERSONAS)}")
     hostel_id: str | None = None
     stock_location_id: str | None = None
+    #: Branch access for this person. None = leave existing assignments alone.
+    campus_ids: list[str] | None = None
 
 
 class CreateRoleAssignmentRequest(RoleAssignmentBase):
@@ -19,6 +21,11 @@ class UpdateRoleAssignmentRequest(BaseModel):
     persona: str | None = None
     hostel_id: str | None = None
     stock_location_id: str | None = None
+    campus_ids: list[str] | None = None
+
+
+class UserCampusesRequest(BaseModel):
+    campus_ids: list[str] = Field(default_factory=list)
 
 
 class RoleAssignmentResponse(BaseModel):
@@ -32,6 +39,7 @@ class RoleAssignmentResponse(BaseModel):
     hostel_name: str | None = None
     stock_location_id: str | None = None
     stock_location_name: str | None = None
+    campus_ids: list[str] = Field(default_factory=list)
     is_active: bool
     granted_by: str | None = None
     created_at: datetime
@@ -54,6 +62,8 @@ class ProvisionStaffRequest(BaseModel):
     email: str = Field(..., min_length=3, max_length=255)
     name: str = Field(..., min_length=1, max_length=120)
     role_key: str = "admission_clerk"
+    #: Branches this login may access. Required for branch-scoped roles.
+    campus_ids: list[str] = Field(default_factory=list)
 
 
 class ProvisionStaffResponse(BaseModel):
@@ -61,6 +71,7 @@ class ProvisionStaffResponse(BaseModel):
     email: str
     role_key: str
     temp_password: str
+    campus_ids: list[str] = Field(default_factory=list)
 
 
 class MyAccessResponse(BaseModel):

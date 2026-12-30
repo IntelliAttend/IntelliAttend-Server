@@ -602,16 +602,21 @@ async def parent_link_complete(token: str, body: dict, request: Request):
 
 @router.get("")
 async def list_admissions(
-    state: str | None = Query(None, max_length=40),
+    state: str | None = Query(None, max_length=200),
     campus_id: str | None = Query(None, max_length=50),
-    section_id: str | None = Query(None, max_length=50),
-    academic_year: str | None = Query(None, max_length=7),
+    section_id: str | None = Query(None, max_length=400),
+    academic_year: str | None = Query(None, max_length=200),
+    admission_type: str | None = Query(None, max_length=400),
+    gender: str | None = Query(None, max_length=100),
+    class_level: str | None = Query(None, max_length=400),
     deleted: bool = Query(False),
     search: str | None = Query(None, max_length=150),
+    sort: str = Query("newest", max_length=30),
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
     ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_VIEW])),
 ):
+    """Filtered, sorted, paginated admission list — all work happens in SQL."""
     factory = get_session_factory()
     async with factory() as session:
         items, total = await AdmissionService.list_admissions(
@@ -620,12 +625,40 @@ async def list_admissions(
             campus_id=campus_id,
             section_id=section_id,
             academic_year=academic_year,
+            admission_type=admission_type,
+            gender=gender,
+            class_level=class_level,
             deleted=deleted,
             search=search,
+            sort=sort,
             limit=limit,
             offset=offset,
         )
-    return {"items": items, "total": total, "limit": limit, "offset": offset}
+        state_counts = await AdmissionService.admission_state_counts(
+            session,
+            campus_id=campus_id,
+            section_id=section_id,
+            academic_year=academic_year,
+            admission_type=admission_type,
+            gender=gender,
+            class_level=class_level,
+            deleted=deleted,
+            search=search,
+        )
+    return {
+        "items": items, "total": total, "limit": limit, "offset": offset,
+        "state_counts": state_counts, "sort": sort,
+    }
+
+
+@router.get("/filter-options")
+async def admission_filter_options(
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_VIEW])),
+):
+    """Distinct values for the filter controls, scoped by tenant/campus."""
+    factory = get_session_factory()
+    async with factory() as session:
+        return await AdmissionService.admission_filter_options(session)
 
 
 @router.put("/{admission_id}")

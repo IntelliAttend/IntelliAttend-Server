@@ -3,24 +3,24 @@
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import or_, select
 from firebase_admin import auth as firebase_auth
+from sqlalchemy import or_, select
 
 from app.core.database import get_session_factory
 from app.core.rbac.permissions import Permission
+from app.core.tenancy.capabilities import PERSONAS, resolve_capabilities
 from app.core.tenancy.context import tenant_scope
+from app.core.tenancy.entitlements import effective_modules
 from app.core.tenancy.lifecycle_gate import assert_tenant_live
 from app.core.tenancy.versioning import bump_entitlement_version
-from app.models.institution_role import InstitutionRole, InstitutionRolePermission, UserRole
-from app.services.admin.board_admin_service import BoardAdminService
-from app.core.tenancy.capabilities import PERSONAS, resolve_capabilities
-from app.core.tenancy.entitlements import effective_modules
 from app.models.hostel import Hostel
 from app.models.institution_module import InstitutionModule
+from app.models.institution_role import InstitutionRole, InstitutionRolePermission, UserRole
 from app.models.inventory import StockLocation
 from app.models.role_capability import RoleCapability
 from app.models.user import User
 from app.models.user_role_assignment import UserRoleAssignment
+from app.services.admin.board_admin_service import BoardAdminService
 
 
 def _validate(persona: str, hostel_id: str | None, stock_location_id: str | None) -> None:
@@ -40,6 +40,96 @@ def _validate(persona: str, hostel_id: str | None, stock_location_id: str | None
 
 
 class AccessService:
+    @staticmethod
+    async def _validate_campuses(
+        session, institution_id: str, campus_ids: list[str] | None
+    ) -> list[str]:
+        from app.models.campus import Campus
+
+        ids = list(dict.fromkeys(str(c).strip() for c in (campus_ids or []) if str(c).strip()))
+        if not ids:
+            return []
+        rows = (
+            await session.execute(
+                select(Campus.id).where(
+                    Campus.institution_id == institution_id,
+                    Campus.id.in_(ids),
+                    Campus.is_active.is_(True),
+                )
+            )
+        ).scalars().all()
+        if len(rows) != len(ids):
+            raise ValueError("CAMPUS_NOT_FOUND")
+        return ids
+
+    @staticmethod
+    async def _replace_user_campuses(
+        session,
+        institution_id: str,
+        user_id: str,
+        campus_ids: list[str],
+        actor_id: str | None,
+    ) -> None:
+        from sqlalchemy import delete
+
+        from app.models.user_campus import UserCampus
+
+        await session.execute(
+            delete(UserCampus).where(
+                UserCampus.institution_id == institution_id,
+                UserCampus.user_id == user_id,
+            )
+        )
+        for idx, cid in enumerate(campus_ids):
+            session.add(
+                UserCampus(
+                    user_id=user_id,
+                    campus_id=cid,
+                    institution_id=institution_id,
+                    is_default=(idx == 0),
+                    created_by=actor_id,
+                )
+            )
+
+    @staticmethod
+    async def list_user_campuses(institution_id: str, user_id: str) -> list[str]:
+        from app.models.user_campus import UserCampus
+
+        factory = get_session_factory()
+        async with factory() as session:
+            rows = (
+                await session.execute(
+                    select(UserCampus.campus_id)
+                    .where(
+                        UserCampus.institution_id == institution_id,
+                        UserCampus.user_id == user_id,
+                    )
+                    .order_by(UserCampus.is_default.desc(), UserCampus.campus_id)
+                )
+            ).scalars().all()
+            return list(rows)
+
+    @staticmethod
+    async def set_user_campuses(
+        institution_id: str, user_id: str, campus_ids: list[str], actor_id: str | None
+    ) -> list[str]:
+        factory = get_session_factory()
+        async with factory() as session:
+            user = (
+                await session.execute(
+                    select(User.id).where(User.id == user_id, User.institution_id == institution_id)
+                )
+            ).scalar_one_or_none()
+            if user is None:
+                raise ValueError("USER_NOT_FOUND")
+            ids = await AccessService._validate_campuses(session, institution_id, campus_ids)
+            await AccessService._replace_user_campuses(
+                session, institution_id, user_id, ids, actor_id
+            )
+            await bump_entitlement_version(session, institution_id)
+            await session.commit()
+            return ids
+
     @staticmethod
     async def list_hostels(institution_id: str) -> list[dict]:
         factory = get_session_factory()
@@ -110,6 +200,23 @@ class AccessService:
                     .order_by(User.email, UserRoleAssignment.created_at.desc())
                 )
             ).all()
+            from app.models.user_campus import UserCampus
+
+            user_ids = {a.user_id for a, _, _, _ in rows}
+            campus_map: dict[str, list[str]] = {}
+            if user_ids:
+                uc_rows = (
+                    await session.execute(
+                        select(UserCampus.user_id, UserCampus.campus_id)
+                        .where(
+                            UserCampus.institution_id == institution_id,
+                            UserCampus.user_id.in_(user_ids),
+                        )
+                        .order_by(UserCampus.is_default.desc(), UserCampus.campus_id)
+                    )
+                ).all()
+                for uid, cid in uc_rows:
+                    campus_map.setdefault(uid, []).append(cid)
             return [
                 {
                     "id": a.id,
@@ -122,6 +229,7 @@ class AccessService:
                     "hostel_name": h.name if h else None,
                     "stock_location_id": a.stock_location_id,
                     "stock_location_name": sl.name if sl else None,
+                    "campus_ids": campus_map.get(a.user_id, []),
                     "is_active": a.is_active,
                     "granted_by": a.granted_by,
                     "created_at": a.created_at,
@@ -169,6 +277,12 @@ class AccessService:
                 if location is None:
                     raise ValueError("LOCATION_NOT_FOUND")
 
+            campus_ids = data.get("campus_ids")
+            if campus_ids is not None:
+                campus_ids = await AccessService._validate_campuses(
+                    session, institution_id, campus_ids
+                )
+
             now = datetime.now(UTC)
             previous = (
                 await session.execute(
@@ -196,6 +310,11 @@ class AccessService:
                 updated_at=now,
             )
             session.add(assignment)
+            if campus_ids is not None:
+                await AccessService._replace_user_campuses(
+                    session, institution_id, user_id, campus_ids, granted_by
+                )
+                await bump_entitlement_version(session, institution_id)
             await session.commit()
             return {
                 "id": assignment.id,
@@ -203,6 +322,7 @@ class AccessService:
                 "persona": persona,
                 "hostel_id": hostel_id,
                 "stock_location_id": stock_location_id,
+                "campus_ids": campus_ids,
                 "is_active": True,
             }
 
@@ -232,6 +352,14 @@ class AccessService:
             assignment.hostel_id = hostel_id
             assignment.stock_location_id = stock_location_id
             assignment.updated_at = datetime.now(UTC)
+            if "campus_ids" in data and data.get("campus_ids") is not None:
+                campus_ids = await AccessService._validate_campuses(
+                    session, institution_id, data["campus_ids"]
+                )
+                await AccessService._replace_user_campuses(
+                    session, institution_id, assignment.user_id, campus_ids, None
+                )
+                await bump_entitlement_version(session, institution_id)
             await session.commit()
             return {
                 "id": assignment.id,
@@ -350,6 +478,14 @@ class AccessService:
             ).scalar_one_or_none():
                 raise ValueError("EMAIL_EXISTS")
 
+            from app.core.tenancy.campus_scope import ALL_CAMPUS_ROLES
+
+            campus_ids = await AccessService._validate_campuses(
+                session, institution_id, data.get("campus_ids")
+            )
+            if role_key not in ALL_CAMPUS_ROLES and not campus_ids:
+                raise ValueError("CAMPUS_REQUIRED")
+
             # Ensure the role definition exists for institutions seeded before
             # admission_clerk was introduced.
             if (
@@ -391,6 +527,9 @@ class AccessService:
                     id=f"ur_{uuid.uuid4().hex[:20]}", institution_id=institution_id,
                     user_id=user_id, role_key=role_key, granted_by=actor_id,
                 ))
+                await AccessService._replace_user_campuses(
+                    session, institution_id, user_id, campus_ids, actor_id
+                )
                 await bump_entitlement_version(session, institution_id)
                 await session.commit()
             except Exception:
@@ -398,4 +537,10 @@ class AccessService:
                 firebase_auth.delete_user(fb_user.uid)
                 raise
 
-        return {"user_id": user_id, "email": email, "role_key": role_key, "temp_password": temp_password}
+        return {
+            "user_id": user_id,
+            "email": email,
+            "role_key": role_key,
+            "temp_password": temp_password,
+            "campus_ids": campus_ids,
+        }

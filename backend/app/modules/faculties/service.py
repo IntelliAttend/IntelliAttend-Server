@@ -43,10 +43,13 @@ class FacultyService:
                 .outerjoin(FacultyProfile, User.id == FacultyProfile.user_id)
                 .outerjoin(Department, FacultyProfile.department_id == Department.id)
                 .where(User.role == "faculty", User.is_active == True)
-                .order_by(User.name)
-                .offset(offset)
-                .limit(limit)
             )
+            from app.core.tenancy.campus_scope import staff_user_clause
+
+            campus_cond = staff_user_clause()
+            if campus_cond is not None:
+                stmt = stmt.where(campus_cond)
+            stmt = stmt.order_by(User.name).offset(offset).limit(limit)
             if department:
                 stmt = stmt.where(Department.name == department)
             if department_id:
@@ -103,6 +106,11 @@ class FacultyService:
                 .outerjoin(Department, FacultyProfile.department_id == Department.id)
                 .where(User.id == faculty_id, User.role == "faculty")
             )
+            from app.core.tenancy.campus_scope import staff_user_clause
+
+            campus_cond = staff_user_clause()
+            if campus_cond is not None:
+                stmt = stmt.where(campus_cond)
             row = (await session.execute(stmt)).one_or_none()
             if not row:
                 return None
