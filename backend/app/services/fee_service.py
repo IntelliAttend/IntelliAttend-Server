@@ -2014,7 +2014,7 @@ class FeeService:
             stmt = stmt.where(FeeReceipt.received_at <= _dt.fromisoformat(date_to))
         stmt = stmt.order_by(FeeReceipt.received_at.desc()).limit(limit)
         rows = list((await session.execute(stmt)).scalars().all())
-        return [{"id": r.id, "number": r.number, "student_id": r.student_id, "amount": r.amount, "mode": r.mode, "received_at": r.received_at.isoformat() if r.received_at else None, "academic_year": r.academic_year, "reference": r.reference} for r in rows]
+        return [{"id": r.id, "number": r.number, "student_id": r.student_id, "amount": r.amount, "mode": r.mode, "received_at": r.received_at.isoformat() if r.received_at else None, "academic_year": r.academic_year, "reference": r.reference, "received_by": r.received_by, "received_from": r.received_from} for r in rows]
 
     @staticmethod
     async def student_transactions(session: AsyncSession, student_id: str) -> dict[str, Any]:
@@ -2248,6 +2248,68 @@ class FeeService:
         return {
             "items": items, "total": total, "totals": totals,
             "limit": limit, "offset": offset,
+        }
+
+    @staticmethod
+    async def collection_board(
+        session: AsyncSession,
+        *,
+        academic_year: str | None = None,
+        limit: int = 200,
+        offset: int = 0,
+        receipt_limit: int = 500,
+    ) -> dict[str, Any]:
+        """Single batched payload for the Fees screen: dues, receipts, student context.
+
+        Avoids the frontend downloading the whole student directory just to
+        resolve admission numbers and class/section for the rows on screen.
+        """
+        from app.models.admission import Admission
+        from app.models.department import Section
+        from app.models.student_profile import StudentProfile
+
+        dues = await FeeService.due_students(
+            session, limit=limit, offset=offset, only_with_due=False, academic_year=academic_year
+        )
+        receipts = await FeeService.list_receipts(session, limit=receipt_limit)
+        year_options = sorted(
+            {r["academic_year"] for r in receipts if r.get("academic_year")}
+            | {s["academic_year"] for s in dues["items"] if s.get("academic_year")},
+            reverse=True,
+        )
+        needed_ids = {s["student_id"] for s in dues["items"]} | {r["student_id"] for r in receipts}
+        context: dict[str, dict[str, Any]] = {}
+        if needed_ids:
+            admission_no = (
+                select(Admission.admission_no)
+                .where(Admission.student_id == User.id, Admission.institution_id == User.institution_id, Admission.deleted_at.is_(None))
+                .order_by(Admission.enrolled_at.desc(), Admission.created_at.desc())
+                .limit(1)
+                .correlate(User)
+                .scalar_subquery()
+            )
+            stmt = (
+                scope_select(
+                    select(
+                        User.id, User.name, admission_no,
+                        StudentProfile.class_level, Section.name, StudentProfile.village,
+                        StudentProfile.father_name,
+                    ), User,
+                )
+                .join(StudentProfile, User.id == StudentProfile.user_id, isouter=True)
+                .join(Section, StudentProfile.section_id == Section.id, isouter=True)
+                .where(User.id.in_(needed_ids))
+            )
+            for row in (await session.execute(stmt)).all():
+                context[row[0]] = {
+                    "student_id": row[0], "name": row[1], "admission_no": row[2],
+                    "class_level": row[3], "section": row[4], "village": row[5],
+                    "father_name": row[6],
+                }
+        return {
+            "students": dues["items"], "total": dues["total"], "totals": dues["totals"],
+            "limit": dues["limit"], "offset": dues["offset"],
+            "receipts": receipts, "student_context": context, "year_options": year_options,
         }
 
     @staticmethod

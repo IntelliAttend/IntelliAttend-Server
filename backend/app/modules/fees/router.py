@@ -820,6 +820,21 @@ async def fee_changes(
         return {"items": items}
 
 
+@router.get("/collection-board")
+async def collection_board(
+    limit: int = Query(200, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+    receipt_limit: int = Query(500, ge=1, le=2000),
+    academic_year: str | None = Query(None),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW, Permission.REPORT_VIEW])),
+):
+    factory = get_session_factory()
+    async with factory() as session:
+        return await FeeService.collection_board(
+            session, limit=limit, offset=offset, receipt_limit=receipt_limit, academic_year=academic_year
+        )
+
+
 @router.get("/dues")
 async def dues(
     limit: int = Query(200, ge=1, le=1000),
