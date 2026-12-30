@@ -50,6 +50,19 @@ class AssignableUser(BaseModel):
     role: str
 
 
+class ProvisionStaffRequest(BaseModel):
+    email: str = Field(..., min_length=3, max_length=255)
+    name: str = Field(..., min_length=1, max_length=120)
+    role_key: str = "admission_clerk"
+
+
+class ProvisionStaffResponse(BaseModel):
+    user_id: str
+    email: str
+    role_key: str
+    temp_password: str
+
+
 class MyAccessResponse(BaseModel):
     tenant_id: str
     user_id: str

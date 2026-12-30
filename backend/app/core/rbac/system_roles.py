@@ -88,6 +88,7 @@ ROLE_AXIS: dict[str, str] = {
     UserRole.WATCHMAN: "operational",
     UserRole.INSTITUTION_ADMIN: "infra",
     "accountant": "academic",
+    "admission_clerk": "academic",
 }
 
 SYSTEM_ROLES: tuple[SystemRole, ...] = (
@@ -160,6 +161,14 @@ SYSTEM_ROLES: tuple[SystemRole, ...] = (
         ScopeClass.INSTITUTION,
         "Admissions and fees desk: enrolment, fee collection and daily reports.",
         rank=50,
+    ),
+    SystemRole(
+        key="admission_clerk",
+        name="Admission Clerk",
+        scope_class=ScopeClass.INSTITUTION,
+        permissions=(Permission.ADMISSION_VIEW, Permission.ADMISSION_SUBMIT),
+        description="Data-entry only: view and complete admission records. No approval, enrolment or fee access.",
+        rank=45,
     ),
 )
 
@@ -282,7 +291,7 @@ async def seed_institution_roles(
     )
 
     preset = next((p for p in ROLE_PRESETS if p.key == preset_key), None)
-    wanted = preset.roles if preset else tuple(SYSTEM_ROLE_KEYS)
+    wanted = tuple(dict.fromkeys((*preset.roles, "admission_clerk"))) if preset else tuple(SYSTEM_ROLE_KEYS)
 
     existing = {
         row.role_key
@@ -318,7 +327,7 @@ async def seed_institution_roles(
                 is_active=True,
                 # Least-privilege roles must not inherit the broader legacy
                 # static floor of the users.role column.
-                use_static_floor=(role.key != "accountant"),
+                use_static_floor=(role.key not in {"accountant", "admission_clerk"}),
                 created_by=actor,
                 updated_by=actor,
             )

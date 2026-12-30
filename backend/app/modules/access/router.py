@@ -86,6 +86,20 @@ async def deactivate_role_assignment(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
+@router.post("/staff-credentials", status_code=status.HTTP_201_CREATED, response_model=schemas.ProvisionStaffResponse)
+async def provision_staff_credentials(
+    body: schemas.ProvisionStaffRequest,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.USER_UPDATE])),
+):
+    try:
+        return await AccessService.provision_staff_credentials(
+            _tenant(ctx), body.model_dump(), actor_id=ctx.user_id
+        )
+    except ValueError as exc:
+        code = status.HTTP_409_CONFLICT if str(exc) == "EMAIL_EXISTS" else status.HTTP_400_BAD_REQUEST
+        raise HTTPException(status_code=code, detail=str(exc)) from exc
+
+
 @router.get("/me", response_model=schemas.MyAccessResponse)
 async def my_access(ctx: AuthContext = Depends(authorize())):
     # Keep the legacy projection during rollout: users without a contextual

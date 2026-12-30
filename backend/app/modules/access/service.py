@@ -4,8 +4,15 @@ import uuid
 from datetime import UTC, datetime
 
 from sqlalchemy import or_, select
+from firebase_admin import auth as firebase_auth
 
 from app.core.database import get_session_factory
+from app.core.rbac.permissions import Permission
+from app.core.tenancy.context import tenant_scope
+from app.core.tenancy.lifecycle_gate import assert_tenant_live
+from app.core.tenancy.versioning import bump_entitlement_version
+from app.models.institution_role import InstitutionRole, InstitutionRolePermission, UserRole
+from app.services.admin.board_admin_service import BoardAdminService
 from app.core.tenancy.capabilities import PERSONAS, resolve_capabilities
 from app.core.tenancy.entitlements import effective_modules
 from app.models.hostel import Hostel
@@ -315,3 +322,80 @@ class AccessService:
                 "modules": sorted(str(m) for m in modules),
                 "capabilities": sorted(str(c) for c in capabilities),
             }
+
+    PROVISIONABLE_ROLES = frozenset({"admission_clerk"})
+    # users.role has a legacy CHECK constraint; the real authority comes from
+    # UserRole + InstitutionRolePermission with use_static_floor=False.
+    PROVISION_LEGACY_ROLE = "faculty"
+
+    @staticmethod
+    async def provision_staff_credentials(
+        institution_id: str, data: dict, *, actor_id: str | None
+    ) -> dict:
+        """Create a least-privilege institutional login (Firebase + User + UserRole)."""
+        role_key = (data.get("role_key") or "admission_clerk").strip()
+        if role_key not in AccessService.PROVISIONABLE_ROLES:
+            raise ValueError("ROLE_NOT_ALLOWED")
+        email = (data.get("email") or "").strip().lower()
+        name = (data.get("name") or "").strip()
+        if not email or "@" not in email or not name:
+            raise ValueError("INVALID_CREDENTIALS")
+        await assert_tenant_live(institution_id)
+
+        factory = get_session_factory()
+        with tenant_scope(institution_id, role="admin", status="active"):
+          async with factory() as session:
+            if (
+                await session.execute(select(User.id).where(User.email == email))
+            ).scalar_one_or_none():
+                raise ValueError("EMAIL_EXISTS")
+
+            # Ensure the role definition exists for institutions seeded before
+            # admission_clerk was introduced.
+            if (
+                await session.get(InstitutionRole, (institution_id, role_key))
+            ) is None:
+                session.add(InstitutionRole(
+                    institution_id=institution_id, role_key=role_key,
+                    name="Admission Clerk",
+                    description="Data-entry only: admission:view + admission:submit.",
+                    scope_class="institution", axis="academic",
+                    use_static_floor=False, is_system=True, rank=45,
+                    created_by=actor_id, updated_by=actor_id,
+                ))
+                for perm in (Permission.ADMISSION_VIEW.value, Permission.ADMISSION_SUBMIT.value):
+                    session.add(InstitutionRolePermission(
+                        institution_id=institution_id, role_key=role_key,
+                        permission=perm, allowed=True, updated_by=actor_id,
+                    ))
+
+            temp_password = BoardAdminService._generate_temp_password()
+            try:
+                fb_user = firebase_auth.create_user(
+                    email=email, password=temp_password, display_name=name,
+                )
+            except firebase_auth.EmailAlreadyExistsError as exc:
+                raise ValueError("EMAIL_EXISTS") from exc
+            if not BoardAdminService._verify_firebase_credentials(email, temp_password):
+                firebase_auth.delete_user(fb_user.uid)
+                raise ValueError("CREDENTIAL_VERIFICATION_FAILED")
+
+            user_id = f"usr_{uuid.uuid4().hex[:16]}"
+            try:
+                session.add(User(
+                    id=user_id, institution_id=institution_id, email=email,
+                    name=name, role=AccessService.PROVISION_LEGACY_ROLE,
+                    firebase_uid=fb_user.uid, auth_status="active", is_active=True,
+                ))
+                session.add(UserRole(
+                    id=f"ur_{uuid.uuid4().hex[:20]}", institution_id=institution_id,
+                    user_id=user_id, role_key=role_key, granted_by=actor_id,
+                ))
+                await bump_entitlement_version(session, institution_id)
+                await session.commit()
+            except Exception:
+                await session.rollback()
+                firebase_auth.delete_user(fb_user.uid)
+                raise
+
+        return {"user_id": user_id, "email": email, "role_key": role_key, "temp_password": temp_password}
