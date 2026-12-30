@@ -693,6 +693,32 @@ class AdmissionService:
         if admission is None:
             raise AdmissionNotFoundError(f"No admission {admission_id!r}")
         AdmissionService._assert_not_deleted(admission)
+        if (
+            allow_any_state
+            and "application_no" in data
+            and data.get("application_no") != admission.application_no
+        ):
+            raise AdmissionError("Application number cannot be changed")
+        old_fee_programme = admission.programme_id
+        old_fee_campus = admission.campus_id
+        old_fee_year = admission.academic_year
+        old_fee_category = admission.category
+        old_fee_structure_id = admission.fee_structure_id
+        old_office = None
+        if allow_any_state:
+            old_office = (
+                await session.execute(
+                    scope_select(
+                        select(StudentOfficeUse).where(
+                            StudentOfficeUse.admission_id == admission.id,
+                            StudentOfficeUse.deleted_at.is_(None),
+                        ),
+                        StudentOfficeUse,
+                    )
+                )
+            ).scalar_one_or_none()
+        old_hostel = bool(old_office.hostel_allotted) if old_office is not None else False
+        old_transport = bool(old_office.transport_allotted) if old_office is not None else False
         previous_guardian_phone = admission.guardian_phone
         # Verified-identity lock: once the guardian phone is OTP-verified,
         # the student/guardian identity block is the onboarding source of
@@ -774,9 +800,27 @@ class AdmissionService:
                 else:
                     admission.roll_number = cleaned
 
+        placement_data = data
+        if allow_any_state:
+            office_data = data.get("office_use") if isinstance(data.get("office_use"), dict) else {}
+            hostel_flag = (
+                bool(office_data.get("hostel_allotted"))
+                if "hostel_allotted" in office_data
+                else old_hostel
+            )
+            transport_flag = (
+                bool(office_data.get("transport_allotted"))
+                if "transport_allotted" in office_data
+                else old_transport
+            )
+            placement_service = AdmissionService._fee_service_key(
+                data.get("category"), hostel_flag, transport_flag
+            )
+            if placement_service:
+                placement_data = {**data, "category": placement_service}
         await AdmissionService._validate_placement(
             session,
-            data,
+            placement_data,
             previous_type=admission.admission_type,
             previous_year=admission.academic_year,
             previous_quota=admission.quota,
@@ -909,6 +953,22 @@ class AdmissionService:
             if student_user is not None and admission.student_name:
                 student_user.name = admission.student_name
 
+        if allow_any_state:
+            await AdmissionService._sync_admin_fee_change(
+                session,
+                admission,
+                old_programme_id=old_fee_programme,
+                old_campus_id=old_fee_campus,
+                old_academic_year=old_fee_year,
+                old_category=old_fee_category,
+                old_fee_structure_id=old_fee_structure_id,
+                old_hostel=old_hostel,
+                old_transport=old_transport,
+                fee_structure_key_present="fee_structure_id" in data,
+                requested_fee_structure_id=data.get("fee_structure_id"),
+                actor_id=actor_id,
+            )
+
         # A changed guardian phone loses its verified stamp until the new
         # number is verified (and consumed) again.
         if admission.guardian_phone != previous_guardian_phone:
@@ -922,6 +982,162 @@ class AdmissionService:
         await session.flush()
         logger.info("admission enquiry updated: %s (%s)", admission.application_no, admission.id)
         return AdmissionService._serialize(admission)
+
+    @staticmethod
+    def _fee_service_key(
+        category: str | None,
+        hostel_allotted: bool,
+        transport_allotted: bool,
+    ) -> str | None:
+        """Fee service context: transport / hostel facilities outrank the label."""
+        if transport_allotted:
+            return "Transport"
+        if hostel_allotted:
+            return "Residential"
+        value = (category or "").strip()
+        return value or None
+
+    @staticmethod
+    async def _sync_admin_fee_change(
+        session: AsyncSession,
+        admission: Admission,
+        *,
+        old_programme_id: str | None,
+        old_campus_id: str | None,
+        old_academic_year: str | None,
+        old_category: str | None,
+        old_fee_structure_id: str | None,
+        old_hostel: bool,
+        old_transport: bool,
+        fee_structure_key_present: bool,
+        requested_fee_structure_id: str | None,
+        actor_id: str | None,
+    ) -> None:
+        """Recalculate the student's fee structure/agreement after an admin edit.
+
+        Changing course / year / campus / student type (hostel / transport) or
+        choosing another fee structure replaces the active agreement so the
+        ledger always reflects the new context.
+        """
+        from app.models.fee import FeeStructure
+        from app.services.fee_service import FeeError, FeeService
+
+        office = (
+            await session.execute(
+                scope_select(
+                    select(StudentOfficeUse).where(
+                        StudentOfficeUse.admission_id == admission.id,
+                        StudentOfficeUse.deleted_at.is_(None),
+                    ),
+                    StudentOfficeUse,
+                )
+            )
+        ).scalar_one_or_none()
+        new_hostel = bool(office.hostel_allotted) if office is not None else False
+        new_transport = bool(office.transport_allotted) if office is not None else False
+        new_service = AdmissionService._fee_service_key(admission.category, new_hostel, new_transport)
+        old_service = AdmissionService._fee_service_key(old_category, old_hostel, old_transport)
+
+        context_changed = (
+            admission.programme_id != old_programme_id
+            or admission.campus_id != old_campus_id
+            or admission.academic_year != old_academic_year
+            or new_service != old_service
+            or new_hostel != old_hostel
+            or new_transport != old_transport
+        )
+        explicit_requested = bool(
+            fee_structure_key_present and requested_fee_structure_id != old_fee_structure_id
+        )
+        if not context_changed and not explicit_requested:
+            return
+
+        if explicit_requested and not requested_fee_structure_id and not context_changed:
+            if admission.student_id:
+                raise AdmissionError("Fee structure is required for an enrolled student")
+            admission.fee_structure_id = None
+            admission.fee_selected_at = None
+            return
+
+        target: FeeStructure | None = None
+        if explicit_requested and requested_fee_structure_id:
+            target = (
+                await session.execute(
+                    scope_select(
+                        select(FeeStructure).where(
+                            or_(
+                                FeeStructure.id == requested_fee_structure_id,
+                                FeeStructure.code == requested_fee_structure_id,
+                            ),
+                            FeeStructure.is_active.is_(True),
+                        ),
+                        FeeStructure,
+                    )
+                )
+            ).scalar_one_or_none()
+            if target is None:
+                raise AdmissionError(
+                    f"Unknown or inactive fee structure {requested_fee_structure_id!r}"
+                )
+            if not FeeService.structure_fits_context(
+                target,
+                programme_id=admission.programme_id,
+                campus_id=admission.campus_id,
+                academic_year=admission.academic_year,
+                service=new_service,
+            ):
+                raise AdmissionError(
+                    f"Fee structure {target.code!r} does not match the selected course, year, campus or student type."
+                )
+        else:
+            target = await FeeService.resolve_structure_for_context(
+                session,
+                programme_id=admission.programme_id,
+                campus_id=admission.campus_id,
+                academic_year=admission.academic_year,
+                service=new_service,
+            )
+            if target is None:
+                bits = ", ".join(
+                    part
+                    for part in (
+                        f"course={admission.programme_id}" if admission.programme_id else None,
+                        f"class={admission.class_level}" if admission.class_level else None,
+                        f"year={admission.academic_year}" if admission.academic_year else None,
+                        f"campus={admission.campus_id}" if admission.campus_id else None,
+                        f"student type={new_service}" if new_service else None,
+                    )
+                    if part
+                )
+                raise AdmissionError(
+                    "No fee structure matches the new admission context"
+                    + (f" ({bits})" if bits else "")
+                    + ". Create or select a matching fee structure first."
+                )
+
+        if target is None:
+            return
+
+        admission.fee_structure_id = target.id
+        if admission.fee_selected_at is not None or admission.state in (
+            "fee_agreed",
+            "fee_selected",
+            "approved",
+        ):
+            admission.fee_selected_at = utc_now()
+
+        if admission.student_id:
+            try:
+                await FeeService.replace_agreement_for_student(
+                    session,
+                    student_id=admission.student_id,
+                    admission_id=admission.id,
+                    structure=target,
+                    academic_year=admission.academic_year,
+                    agreed_by=actor_id,
+                )
+            except FeeError as exc:
+                raise AdmissionError(str(exc)) from exc
 
     @staticmethod
     async def customize(
@@ -963,7 +1179,23 @@ class AdmissionService:
                 "quota": admission.quota,
                 "term_id": admission.term_id,
                 "category": admission.category,
+                "programme_id": admission.programme_id,
+                "campus_id": admission.campus_id,
+                "fee_structure_id": admission.fee_structure_id,
             }
+            old_office = (
+                await session.execute(
+                    scope_select(
+                        select(StudentOfficeUse).where(
+                            StudentOfficeUse.admission_id == admission.id,
+                            StudentOfficeUse.deleted_at.is_(None),
+                        ),
+                        StudentOfficeUse,
+                    )
+                )
+            ).scalar_one_or_none()
+            old_hostel = bool(old_office.hostel_allotted) if old_office is not None else False
+            old_transport = bool(old_office.transport_allotted) if old_office is not None else False
 
             if "admission_no" in data:
                 raw = data.get("admission_no")
@@ -1073,6 +1305,20 @@ class AdmissionService:
                 if program is None:
                     raise AdmissionError(f"Unknown programme {admission.programme_id!r} for this institution")
 
+            office_data = data.get("office_use") if isinstance(data.get("office_use"), dict) else {}
+            hostel_flag = (
+                bool(office_data.get("hostel_allotted"))
+                if "hostel_allotted" in office_data
+                else old_hostel
+            )
+            transport_flag = (
+                bool(office_data.get("transport_allotted"))
+                if "transport_allotted" in office_data
+                else old_transport
+            )
+            placement_service = AdmissionService._fee_service_key(
+                admission.category, hostel_flag, transport_flag
+            )
             await AdmissionService._validate_placement(
                 session,
                 {
@@ -1081,7 +1327,7 @@ class AdmissionService:
                     "quota": admission.quota,
                     "term_id": admission.term_id,
                     "fee_structure_id": admission.fee_structure_id,
-                    "category": admission.category,
+                    "category": placement_service or admission.category,
                 },
                 previous_type=prev["admission_type"],
                 previous_year=prev["academic_year"],
@@ -1173,6 +1419,21 @@ class AdmissionService:
                 elif "programme_id" in data and admission.programme_id is None:
                     profile.department_id = None
                 profile.updated_at = utc_now()
+
+            await AdmissionService._sync_admin_fee_change(
+                session,
+                admission,
+                old_programme_id=prev["programme_id"],
+                old_campus_id=prev["campus_id"],
+                old_academic_year=prev["academic_year"],
+                old_category=prev["category"],
+                old_fee_structure_id=prev["fee_structure_id"],
+                old_hostel=old_hostel,
+                old_transport=old_transport,
+                fee_structure_key_present="fee_structure_id" in data,
+                requested_fee_structure_id=data.get("fee_structure_id"),
+                actor_id=actor_id,
+            )
 
             await session.commit()
             logger.info(
