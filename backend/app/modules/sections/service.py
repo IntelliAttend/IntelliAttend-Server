@@ -44,11 +44,14 @@ class SectionService:
             sections = result.scalars().all()
 
             out = []
+            from app.core.tenancy.campus_scope import student_user_clause
+            from app.models.student_profile import StudentProfile
+            from app.models.user import User
+
+            campus_clause = student_user_clause()
             for sec in sections:
                 # ADMIN-003: roster counts use the same "active person"
                 # predicate as the other people surfaces.
-                from app.models.user import User
-
                 count_result = await session.execute(
                     scope_select(
                         select(func.count(func.distinct(Enrollment.student_id)))
@@ -64,6 +67,23 @@ class SectionService:
                     )
                 )
                 student_count = count_result.scalar() or 0
+                roster_stmt = (
+                    scope_select(
+                        select(func.count(func.distinct(StudentProfile.user_id)))
+                        .select_from(StudentProfile)
+                        .join(User, User.id == StudentProfile.user_id)
+                        .where(
+                            StudentProfile.section_id == sec.id,
+                            StudentProfile.deleted_at.is_(None),
+                            User.is_active.is_(True),
+                            User.deleted_at.is_(None),
+                        ),
+                        StudentProfile,
+                    )
+                )
+                if campus_clause is not None:
+                    roster_stmt = roster_stmt.where(campus_clause)
+                roster_count = int((await session.execute(roster_stmt)).scalar() or 0)
                 out.append(
                     {
                         "id": sec.id,
@@ -74,7 +94,10 @@ class SectionService:
                         "batch_id": sec.batch_id,
                         "academic_year": sec.academic_year,
                         "semester": sec.semester,
+                        "capacity": sec.capacity,
+                        "color": sec.color,
                         "student_count": student_count,
+                        "roster_count": roster_count,
                         "created_at": sec.created_at.isoformat() if sec.created_at else None,
                         "updated_at": sec.updated_at.isoformat() if sec.updated_at else None,
                     }
@@ -248,6 +271,8 @@ class SectionService:
                 class_level=data.get("class_level"),
                 academic_year=data["academic_year"],
                 semester=data["semester"],
+                capacity=data.get("capacity"),
+                color=data.get("color"),
                 created_at=now,
                 updated_at=now,
             )
@@ -272,7 +297,10 @@ class SectionService:
                 "batch_id": section.batch_id,
                 "academic_year": section.academic_year,
                 "semester": section.semester,
+                "capacity": section.capacity,
+                "color": section.color,
                 "student_count": 0,
+                "roster_count": 0,
             }
 
     @staticmethod
@@ -316,6 +344,24 @@ class SectionService:
             )
             if enroll_count.scalar() > 0:
                 raise ValueError("SECTION_HAS_ENROLLMENTS")
+
+            # A section that still owns student profiles or admissions cannot
+            # be removed (their FKs reference it and deleting would strand them).
+            from app.models.admission import Admission
+            from app.models.student_profile import StudentProfile
+
+            roster_count = await session.execute(
+                select(func.count()).select_from(StudentProfile).where(
+                    StudentProfile.section_id == section_id
+                )
+            )
+            admission_count = await session.execute(
+                select(func.count()).select_from(Admission).where(
+                    Admission.section_id == section_id
+                )
+            )
+            if (roster_count.scalar() or 0) > 0 or (admission_count.scalar() or 0) > 0:
+                raise ValueError("SECTION_IN_USE")
 
             await session.delete(section)
             await session.commit()

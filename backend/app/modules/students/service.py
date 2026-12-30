@@ -32,6 +32,8 @@ class StudentService:
                     Admission.admission_no,
                     Admission.guardian_name,
                     Admission.guardian_phone,
+                    Admission.gender,
+                    Admission.dob,
                 )
                 .where(
                     Admission.student_id == User.id,
@@ -46,6 +48,8 @@ class StudentService:
             admission_no = admission_context.with_only_columns(Admission.admission_no).scalar_subquery()
             guardian_name = admission_context.with_only_columns(Admission.guardian_name).scalar_subquery()
             guardian_phone = admission_context.with_only_columns(Admission.guardian_phone).scalar_subquery()
+            admission_gender = admission_context.with_only_columns(Admission.gender).scalar_subquery()
+            admission_dob = admission_context.with_only_columns(Admission.dob).scalar_subquery()
             stmt = (
                 scope_select(select(
                     User.id.label("student_id"),
@@ -57,6 +61,8 @@ class StudentService:
                     guardian_name.label("guardian_name"),
                     guardian_phone.label("guardian_phone"),
                     StudentProfile.class_level,
+                    func.coalesce(StudentProfile.dob, admission_dob).label("dob"),
+                    func.coalesce(StudentProfile.gender, admission_gender).label("gender"),
                     StudentProfile.roll_number,
                     StudentProfile.section_id,
                     StudentProfile.department_id,
@@ -110,6 +116,8 @@ class StudentService:
                     "guardian_name": row.guardian_name,
                     "guardian_phone": row.guardian_phone,
                     "class_level": row.class_level,
+                    "dob": row.dob.isoformat() if row.dob else None,
+                    "gender": row.gender,
                     "roll_number": row.roll_number or "",
                     "department_id": row.department_id,
                     "department": row.department_name,
@@ -553,28 +561,145 @@ class StudentService:
         logger.info("Updated student %s: %s", student_id, data)
 
     @staticmethod
+    async def _accessible_student_ids(session, student_ids: list[str]) -> set[str]:
+        """Student ids that exist in this tenant and the active campus scope."""
+        from app.core.tenancy.campus_scope import campus_filter_ids
+        from app.models.admission import Admission
+        from app.models.student_profile import StudentProfile
+
+        ids = list(dict.fromkeys(s for s in student_ids if s))
+        if not ids:
+            return set()
+        rows = set(
+            (
+                await session.execute(
+                    scope_select(
+                        select(StudentProfile.user_id).where(StudentProfile.user_id.in_(ids)),
+                        StudentProfile,
+                    )
+                )
+            ).scalars().all()
+        )
+        campus_ids = campus_filter_ids()
+        if campus_ids is not None:
+            # Admission reads are campus-scoped by the session hook.
+            admitted = set(
+                (
+                    await session.execute(
+                        select(Admission.student_id).where(
+                            Admission.student_id.in_(ids),
+                            Admission.deleted_at.is_(None),
+                        )
+                    )
+                ).scalars().all()
+            )
+            rows &= admitted
+        return rows
+
+    @staticmethod
+    async def _accessible_section(session, section_id: str):
+        from app.models.department import Section
+
+        return (
+            await session.execute(
+                scope_select(select(Section).where(Section.id == section_id), Section)
+            )
+        ).scalar_one_or_none()
+
+    @staticmethod
     async def allot_section(student_ids: list[str], section_id: str) -> int:
         factory = get_session_factory()
         async with factory() as session:
-            from sqlalchemy import select, update
+            from sqlalchemy import update
 
-            from app.core.tenancy.repository import scope_select
             from app.models.admission import Admission
             from app.models.student_profile import StudentProfile
 
-            stmt = update(StudentProfile).where(
-                StudentProfile.user_id.in_(student_ids)
-            ).values(section_id=section_id)
+            section = await StudentService._accessible_section(session, section_id)
+            if section is None:
+                raise ValueError("SECTION_NOT_FOUND")
+            accessible = await StudentService._accessible_student_ids(session, student_ids)
+            if len(accessible) != len(set(student_ids)):
+                raise ValueError("STUDENT_NOT_FOUND")
+            target = list(accessible)
+            stmt = (
+                update(StudentProfile)
+                .where(StudentProfile.user_id.in_(target))
+                .values(section_id=section.id)
+            )
             result = await session.execute(stmt)
             # Keep the admission mirror in step with the student profile.
             await session.execute(
                 update(Admission).where(
-                    Admission.student_id.in_(student_ids),
+                    Admission.student_id.in_(target),
+                    Admission.institution_id == section.institution_id,
                     Admission.state == "student",
-                ).values(section_id=section_id)
+                ).values(section_id=section.id)
             )
             await session.commit()
             return result.rowcount
+
+    @staticmethod
+    async def swap_sections(student_id: str, other_student_id: str) -> None:
+        """Swap two students' sections (profiles + admission mirror) atomically."""
+        if student_id == other_student_id:
+            raise ValueError("SAME_STUDENT")
+        factory = get_session_factory()
+        async with factory() as session:
+            from sqlalchemy import update
+
+            from app.models.admission import Admission
+            from app.models.student_profile import StudentProfile
+
+            accessible = await StudentService._accessible_student_ids(
+                session, [student_id, other_student_id]
+            )
+            if accessible != {student_id, other_student_id}:
+                raise ValueError("STUDENT_NOT_FOUND")
+            profiles = {
+                row.user_id: row
+                for row in (
+                    await session.execute(
+                        scope_select(
+                            select(StudentProfile).where(
+                                StudentProfile.user_id.in_([student_id, other_student_id])
+                            ),
+                            StudentProfile,
+                        )
+                    )
+                ).scalars().all()
+            }
+            first = profiles.get(student_id)
+            second = profiles.get(other_student_id)
+            if first is None or second is None:
+                raise ValueError("STUDENT_NOT_FOUND")
+            if not first.section_id or not second.section_id:
+                raise ValueError("SECTION_NOT_FOUND")
+            if first.section_id == second.section_id:
+                raise ValueError("SAME_SECTION")
+            sec_one = await StudentService._accessible_section(session, first.section_id)
+            sec_two = await StudentService._accessible_section(session, second.section_id)
+            if sec_one is None or sec_two is None:
+                raise ValueError("SECTION_NOT_FOUND")
+            if sec_one.academic_year != sec_two.academic_year:
+                raise ValueError("SECTION_MISMATCH")
+            if sec_one.class_level and sec_two.class_level and sec_one.class_level != sec_two.class_level:
+                raise ValueError("SECTION_MISMATCH")
+
+            first.section_id, second.section_id = sec_two.id, sec_one.id
+            institution_id = sec_one.institution_id
+            for sid, target_section_id in (
+                (student_id, sec_two.id),
+                (other_student_id, sec_one.id),
+            ):
+                await session.execute(
+                    update(Admission).where(
+                        Admission.student_id == sid,
+                        Admission.institution_id == institution_id,
+                        Admission.state == "student",
+                    ).values(section_id=target_section_id)
+                )
+            await session.commit()
 
     @staticmethod
     async def allot_roll_numbers(assignments: list[dict]) -> int:

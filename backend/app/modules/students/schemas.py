@@ -164,6 +164,11 @@ class AllotSectionRequest(BaseModel):
     section_id: str = Field(..., min_length=1)
 
 
+class SwapSectionsRequest(BaseModel):
+    student_id: str = Field(..., min_length=1)
+    other_student_id: str = Field(..., min_length=1)
+
+
 class AllotRollNumbersRequest(BaseModel):
     assignments: list[dict] = Field(..., min_length=1)
 

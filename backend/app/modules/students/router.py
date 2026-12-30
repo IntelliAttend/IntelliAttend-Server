@@ -161,11 +161,23 @@ async def reset_student_device(
 @router.post("/allot-section", status_code=status.HTTP_200_OK)
 async def allot_section(
     body: schemas.AllotSectionRequest,
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.STUDENT_UPDATE])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_SUBMIT])),
 ):
     try:
         count = await StudentService.allot_section(body.student_ids, body.section_id)
         return {"success": True, "allotted": count}
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+
+@router.post("/swap-sections", status_code=status.HTTP_200_OK)
+async def swap_sections(
+    body: schemas.SwapSectionsRequest,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_SUBMIT])),
+):
+    try:
+        await StudentService.swap_sections(body.student_id, body.other_student_id)
+        return {"success": True, "swapped": 2}
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
