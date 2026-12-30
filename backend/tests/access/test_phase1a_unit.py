@@ -7,7 +7,7 @@ import re
 import pytest
 
 from app.core.rbac.permissions import Permission
-from app.core.tenancy.capabilities import PERMISSION_TO_CAPABILITIES, CAPABILITY_PERMISSION
+from app.core.tenancy.capabilities import CAPABILITY_PERMISSION, PERMISSION_TO_CAPABILITIES
 
 
 def test_anti_escalation_permission_subset():
@@ -37,8 +37,9 @@ def test_group_and_user_override_anti_escalation():
     """Threat: group role + user override blocked on escalation."""
     # Verified by code: _check_anti_escalation called in change_group_role
     # and UserCapabilityOverride writes (when endpoint exists)
-    from app.modules.platform.groups_service import change_group_role
     import inspect
+
+    from app.modules.platform.groups_service import change_group_role
     src = inspect.getsource(change_group_role)
     assert "_check_anti_escalation" in src
 
@@ -53,7 +54,7 @@ def test_permission_to_capabilities_reverse_map():
 
 def test_permission_accounting_197():
     """100% permission accounting: 197 total (195 + 2 new)."""
-    from app.core.rbac.permissions import Permission, PERMISSION_MODULE
+    from app.core.rbac.permissions import PERMISSION_MODULE
     real_perms = [p for p in Permission if p.value not in ("academic", "infra", "operational", "platform")]
     assert len(real_perms) == 197
     # All mapped
@@ -83,6 +84,7 @@ def test_campus_filter_intersects_role_scopes():
 def test_my_access_unions_institution_role_capabilities_and_scopes():
     """my_access derives capabilities from institution roles."""
     import inspect
+
     from app.modules.access.service import AccessService
     src = inspect.getsource(AccessService.my_access)
     assert "PERMISSION_TO_CAPABILITIES" in src

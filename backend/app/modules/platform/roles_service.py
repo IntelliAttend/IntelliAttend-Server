@@ -601,7 +601,7 @@ async def assign_role(
         )
         await bump_entitlement_version(session, institution_id)
         await session.commit()
-    return {"user_id": user_id, "role_key": role_key, "assigned": True}
+    return {"id": row.id, "user_id": user_id, "role_key": role_key, "assigned": True}
 
 
 async def unassign_role(

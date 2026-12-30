@@ -24,7 +24,7 @@ from app.models.user import User
 from app.modules.platform.service import record_audit
 
 KEY_PATTERN = re.compile(r"^[a-z][a-z0-9_]{2,39}$")
-SCOPE_TYPES = {"department", "section", "program", "campus"}
+from app.core.rbac.scope_class import ASSIGNMENT_SCOPE_TYPES as SCOPE_TYPES
 
 
 def _new_id(prefix: str) -> str:

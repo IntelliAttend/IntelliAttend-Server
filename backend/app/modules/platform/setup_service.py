@@ -623,8 +623,8 @@ async def reset_operator_password(
             raise HTTPException(status_code=409, detail={"error_code": "SHARED_ACCOUNT"})
 
         password = BoardAdminService._generate_temp_password()
-        firebase_auth.update_user(user.firebase_uid, password=password)
-        if not BoardAdminService._verify_firebase_credentials(user.email, password):
+        await asyncio.to_thread(firebase_auth.update_user, user.firebase_uid, password=password)
+        if not await asyncio.to_thread(BoardAdminService._verify_firebase_credentials, user.email, password):
             raise HTTPException(status_code=502, detail={"error_code": "CREDENTIAL_VERIFICATION_FAILED"})
         await record_audit(
             session, actor_id=actor_id, actor_email=actor_email,
