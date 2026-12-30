@@ -1,0 +1,138 @@
+"""Admission customizer: change admission number, placement and service context."""
+
+from __future__ import annotations
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import StaticPool
+
+from app.models.base import Base
+
+TENANT_ID = "tenant_a"
+
+
+@pytest.fixture(autouse=True)
+def _tenant_context():
+    from app.core.tenancy.context import TenantContext, clear_tenant_context, set_tenant_context
+
+    set_tenant_context(TenantContext(tenant_id=TENANT_ID, user_id="u-1", role="admin"))
+    yield
+    clear_tenant_context()
+
+
+async def _seed(monkeypatch):
+    engine = create_async_engine(
+        "sqlite+aiosqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    monkeypatch.setattr("app.services.admission_service.get_session_factory", lambda: factory)
+
+    from app.models.academic_term import AcademicTerm
+    from app.models.admission import Admission
+    from app.models.department import Department, Program, Section
+    from app.models.office_use import StudentOfficeUse
+    from app.models.student_profile import StudentProfile
+    from app.models.user import User
+
+    async with factory() as session:
+        session.add(Department(id="dept-1", institution_id=TENANT_ID, name="School", code="SCH"))
+        session.add(Program(id="prog-1", institution_id=TENANT_ID, department_id="dept-1", name="Grade 1", code="G1", duration_years=1))
+        session.add(AcademicTerm(
+            id="term-1", institution_id=TENANT_ID, code="T1", name="2027-28 Term 1",
+            academic_year="2027-28", semester="Term 1", term_scheme="semester",
+            source="confirmed", status="active",
+        ))
+        session.add_all([
+            Section(id="sec-1", institution_id=TENANT_ID, program_id="prog-1", name="A", class_level="Grade 1", academic_year="2027-28", semester="Term 1", term_id="term-1"),
+            Section(id="sec-2", institution_id=TENANT_ID, program_id="prog-1", name="B", class_level="Grade 1", academic_year="2027-28", semester="Term 1", term_id="term-1"),
+            Section(id="sec-3", institution_id=TENANT_ID, program_id="prog-1", name="C", class_level="Grade 2", academic_year="2027-28", semester="Term 1", term_id="term-1"),
+        ])
+        session.add(User(
+            id="stu-1", institution_id=TENANT_ID, email="asha@example.com", role="student",
+            name="Asha Rao", auth_status="active", is_active=True,
+        ))
+        session.add(StudentProfile(
+            user_id="stu-1", institution_id=TENANT_ID, roll_number="ADM-1",
+            class_level="Grade 1", section_id="sec-1", program_id="prog-1",
+            department_id="dept-1", admission_type="Regular", category="DayScholar",
+        ))
+        session.add(Admission(
+            id="adm-1", institution_id=TENANT_ID, application_no="APP-1",
+            admission_no="ADM-1", state="student", student_name="Asha Rao",
+            programme_id="prog-1", section_id="sec-1", class_level="Grade 1",
+            academic_year="2027-28", term_id="term-1", admission_type="Regular",
+            category="DayScholar", roll_number="ADM-1", student_id="stu-1",
+        ))
+        session.add(Admission(
+            id="adm-2", institution_id=TENANT_ID, application_no="APP-2",
+            admission_no="ADM-2", state="student", student_name="Other Student",
+            programme_id="prog-1", section_id="sec-1", class_level="Grade 1",
+            academic_year="2027-28", admission_type="Regular", category="DayScholar",
+            roll_number="ADM-2",
+        ))
+        session.add(StudentOfficeUse(
+            admission_id="adm-1", institution_id=TENANT_ID, student_id="stu-1",
+            hostel_allotted=False, transport_allotted=False,
+        ))
+        await session.commit()
+    return engine, factory
+
+
+@pytest.mark.asyncio
+async def test_customize_enrolled_admission_syncs_profile_and_facilities(monkeypatch):
+    engine, factory = await _seed(monkeypatch)
+    from app.models.admission import Admission
+    from app.models.office_use import StudentOfficeUse
+    from app.models.student_profile import StudentProfile
+    from app.services.admission_service import AdmissionError, AdmissionService
+
+    try:
+        updated = await AdmissionService.customize(
+            "adm-1",
+            {
+                "admission_no": "ADM-9",
+                "section_id": "sec-2",
+                "category": "Transport",
+                "office_use": {
+                    "hostel_allotted": False,
+                    "transport_allotted": True,
+                    "bus_route": "Route 4",
+                    "stage": "Stage 2",
+                },
+            },
+            actor_id="u-1",
+        )
+        assert updated["admission_no"] == "ADM-9"
+        assert updated["roll_number"] == "ADM-9"  # followed the admission number
+        assert updated["section_id"] == "sec-2"
+        assert updated["category"] == "Transport"
+        assert updated["office_use"]["transport_allotted"] is True
+        assert updated["office_use"]["bus_route"] == "Route 4"
+
+        async with factory() as session:
+            admission = (await session.execute(select(Admission).where(Admission.id == "adm-1"))).scalar_one()
+            profile = (await session.execute(select(StudentProfile).where(StudentProfile.user_id == "stu-1"))).scalar_one()
+            office = (await session.execute(select(StudentOfficeUse).where(StudentOfficeUse.admission_id == "adm-1"))).scalar_one()
+            assert admission.admission_no == "ADM-9"
+            assert admission.roll_number == "ADM-9"
+            assert profile.roll_number == "ADM-9"
+            assert profile.section_id == "sec-2"
+            assert profile.category == "Transport"
+            assert office.transport_allotted is True
+            assert office.hostel_allotted is False
+            assert office.stage == "Stage 2"
+
+        # duplicate admission number is refused
+        with pytest.raises(AdmissionError, match="already in use"):
+            await AdmissionService.customize("adm-1", {"admission_no": "ADM-2"})
+
+        # a section from another class is refused
+        with pytest.raises(AdmissionError, match="is for class"):
+            await AdmissionService.customize("adm-1", {"section_id": "sec-3"})
+    finally:
+        await engine.dispose()

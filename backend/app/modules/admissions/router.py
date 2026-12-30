@@ -46,6 +46,7 @@ from app.modules.admissions.schemas import (
     AdmissionAct,
     AdmissionCommit,
     AdmissionCreate,
+    AdmissionCustomize,
     AdmissionEnrol,
     AdmissionGuardianOtpVerifyRequest,
     AttestRequest,
@@ -782,6 +783,29 @@ async def merit_list(
             session, programme_id=programme_id, academic_year=academic_year,
             state=state, limit=limit,
         )}
+
+
+@router.put("/{admission_id}/customize")
+async def customize_admission(
+    admission_id: str,
+    body: AdmissionCustomize,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_SUBMIT])),
+):
+    """Change admission number, placement (course/year/class/programme/section)
+    and service context/facilities for any existing admission, including
+    already-enrolled students."""
+    try:
+        return await AdmissionService.customize(
+            admission_id,
+            body.model_dump(exclude_unset=True),
+            actor_id=ctx.user_id,
+        )
+    except AdmissionNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except AdmissionStateError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except AdmissionError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 @router.get("/{admission_id}")

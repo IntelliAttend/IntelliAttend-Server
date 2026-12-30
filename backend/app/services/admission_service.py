@@ -819,6 +819,271 @@ class AdmissionService:
         logger.info("admission enquiry updated: %s (%s)", admission.application_no, admission.id)
         return AdmissionService._serialize(admission)
 
+    @staticmethod
+    async def customize(
+        admission_id: str,
+        data: dict[str, Any],
+        *,
+        actor_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Administrative customization of an existing admission.
+
+        Unlike ``update_enquiry`` this works for enrolled students and keeps
+        the StudentProfile, admission mirror and facility flags in step.
+        """
+        from app.models.department import Program
+        from app.models.student_profile import StudentProfile
+
+        def _clean(value: Any) -> Any:
+            if isinstance(value, str):
+                stripped = value.strip()
+                return stripped or None
+            return value
+
+        factory = get_session_factory()
+        async with factory() as session:
+            admission = (
+                await session.execute(
+                    scope_select(select(Admission).where(Admission.id == admission_id), Admission)
+                )
+            ).scalar_one_or_none()
+            if admission is None:
+                raise AdmissionNotFoundError(f"No admission {admission_id!r}")
+            AdmissionService._assert_not_deleted(admission)
+
+            old_admission_no = admission.admission_no
+            old_roll_number = admission.roll_number
+            prev = {
+                "admission_type": admission.admission_type,
+                "academic_year": admission.academic_year,
+                "quota": admission.quota,
+                "term_id": admission.term_id,
+                "category": admission.category,
+            }
+
+            if "admission_no" in data:
+                raw = data.get("admission_no")
+                cleaned = raw.strip().upper() if isinstance(raw, str) else ""
+                if not cleaned:
+                    if admission.state == "student":
+                        raise AdmissionError("Admission number is required for an enrolled student")
+                    admission.admission_no = None
+                else:
+                    if not re.fullmatch(r"[A-Z0-9][A-Z0-9\-/]{0,39}", cleaned):
+                        raise AdmissionError(
+                            "Admission number must be 1-40 letters, digits, '-' or '/'"
+                        )
+                    clash = await session.scalar(
+                        select(Admission.id).where(
+                            Admission.institution_id == admission.institution_id,
+                            Admission.admission_no == cleaned,
+                            Admission.id != admission.id,
+                            Admission.deleted_at.is_(None),
+                        )
+                    )
+                    if clash is not None:
+                        raise AdmissionError(f"Admission number {cleaned!r} is already in use")
+                    admission.admission_no = cleaned
+
+            if "roll_number" in data:
+                raw = data.get("roll_number")
+                cleaned = raw.strip() if isinstance(raw, str) else ""
+                if not cleaned:
+                    if admission.state == "student" or admission.student_id:
+                        raise AdmissionError("Roll number is required for an enrolled student")
+                    admission.roll_number = None
+                else:
+                    admission.roll_number = cleaned
+            elif (
+                admission.student_id
+                and "admission_no" in data
+                and admission.admission_no
+                and (old_roll_number == old_admission_no or old_roll_number is None)
+            ):
+                # Keep the roll number following the admission number when the
+                # two were in sync before the change.
+                admission.roll_number = admission.admission_no
+
+            for field in (
+                "academic_year",
+                "class_level",
+                "programme_id",
+                "section_id",
+                "term_id",
+                "campus_id",
+                "admission_type",
+                "category",
+                "quota",
+                "branch",
+                "study_session",
+                "fee_structure_id",
+            ):
+                if field in data:
+                    setattr(admission, field, _clean(data.get(field)))
+            if "batch_year" in data:
+                admission.batch_year = data.get("batch_year")
+            if "admission_date" in data:
+                admission.admission_date = AdmissionService._coerce_date(data.get("admission_date"))
+            if "date_of_joining" in data:
+                admission.date_of_joining = AdmissionService._coerce_date(data.get("date_of_joining"))
+
+            if admission.campus_id:
+                campus = (
+                    await session.execute(
+                        scope_select(select(Campus).where(Campus.id == admission.campus_id), Campus)
+                    )
+                ).scalar_one_or_none()
+                if campus is None:
+                    raise AdmissionError(f"Unknown campus {admission.campus_id!r} for this institution")
+
+            section = None
+            if admission.section_id:
+                section = (
+                    await session.execute(
+                        scope_select(select(Section).where(Section.id == admission.section_id), Section)
+                    )
+                ).scalar_one_or_none()
+                if section is None:
+                    raise AdmissionError(f"Unknown section {admission.section_id!r} for this institution")
+                if admission.academic_year and section.academic_year and section.academic_year != admission.academic_year:
+                    raise AdmissionError(
+                        f"Section {section.name!r} belongs to academic year {section.academic_year}, not {admission.academic_year}"
+                    )
+                if admission.class_level and section.class_level and section.class_level != admission.class_level:
+                    raise AdmissionError(
+                        f"Section {section.name!r} is for class {section.class_level}, not {admission.class_level}"
+                    )
+                if admission.programme_id and section.program_id and section.program_id != admission.programme_id:
+                    raise AdmissionError(f"Section {section.name!r} belongs to a different programme")
+                admission.academic_year = admission.academic_year or section.academic_year
+                admission.class_level = admission.class_level or section.class_level
+                admission.programme_id = admission.programme_id or section.program_id
+
+            program = None
+            if admission.programme_id:
+                program = (
+                    await session.execute(
+                        scope_select(select(Program).where(Program.id == admission.programme_id), Program)
+                    )
+                ).scalar_one_or_none()
+                if program is None:
+                    raise AdmissionError(f"Unknown programme {admission.programme_id!r} for this institution")
+
+            await AdmissionService._validate_placement(
+                session,
+                {
+                    "admission_type": admission.admission_type,
+                    "academic_year": admission.academic_year,
+                    "quota": admission.quota,
+                    "term_id": admission.term_id,
+                    "fee_structure_id": admission.fee_structure_id,
+                    "category": admission.category,
+                },
+                previous_type=prev["admission_type"],
+                previous_year=prev["academic_year"],
+                previous_quota=prev["quota"],
+                previous_term=prev["term_id"],
+            )
+
+            if admission.category and admission.category != prev["category"]:
+                enabled_services = await get_setting("admission_services", session=session) or []
+                if enabled_services and admission.category not in enabled_services:
+                    raise AdmissionError(
+                        f"Admission service {admission.category!r} is not offered by this institution. "
+                        f"Enabled services: {', '.join(enabled_services) or 'none'}."
+                    )
+
+            if admission.term_id:
+                term = (
+                    await session.execute(
+                        scope_select(select(AcademicTerm).where(AcademicTerm.id == admission.term_id), AcademicTerm)
+                    )
+                ).scalar_one_or_none()
+                if term is None:
+                    raise AdmissionError(f"Unknown academic term {admission.term_id!r}")
+                if admission.academic_year and term.academic_year != admission.academic_year:
+                    raise AdmissionError(
+                        f"Term {admission.term_id!r} belongs to {term.academic_year}, not academic year {admission.academic_year}"
+                    )
+
+            office_payload = data.get("office_use")
+            if isinstance(office_payload, dict):
+                office = (
+                    await session.execute(
+                        scope_select(
+                            select(StudentOfficeUse).where(
+                                StudentOfficeUse.admission_id == admission.id,
+                                StudentOfficeUse.deleted_at.is_(None),
+                            ),
+                            StudentOfficeUse,
+                        )
+                    )
+                ).scalar_one_or_none()
+                if office is None:
+                    office = StudentOfficeUse(
+                        admission_id=admission.id,
+                        institution_id=admission.institution_id,
+                        student_id=admission.student_id,
+                    )
+                    session.add(office)
+                if office_payload.get("hostel_allotted") is not None:
+                    office.hostel_allotted = bool(office_payload.get("hostel_allotted"))
+                if office_payload.get("transport_allotted") is not None:
+                    office.transport_allotted = bool(office_payload.get("transport_allotted"))
+                if "bus_route" in office_payload:
+                    office.bus_route = _clean(office_payload.get("bus_route"))
+                if "stage" in office_payload:
+                    office.stage = _clean(office_payload.get("stage"))
+                if admission.student_id:
+                    office.student_id = admission.student_id
+                office.updated_at = utc_now()
+
+            if admission.student_id:
+                profile = (
+                    await session.execute(
+                        scope_select(
+                            select(StudentProfile).where(StudentProfile.user_id == admission.student_id),
+                            StudentProfile,
+                        )
+                    )
+                ).scalar_one_or_none()
+                if profile is None:
+                    raise AdmissionError("Student profile not found for this admission")
+                if admission.roll_number:
+                    clash = await session.scalar(
+                        select(StudentProfile.user_id).where(
+                            StudentProfile.roll_number == admission.roll_number,
+                            StudentProfile.user_id != admission.student_id,
+                        )
+                    )
+                    if clash is not None:
+                        raise AdmissionError(f"Roll number {admission.roll_number!r} is already in use")
+                    profile.roll_number = admission.roll_number
+                profile.class_level = admission.class_level
+                profile.section_id = admission.section_id
+                profile.program_id = admission.programme_id
+                profile.admission_type = admission.admission_type
+                profile.category = admission.category
+                if program is not None:
+                    profile.department_id = program.department_id
+                elif "programme_id" in data and admission.programme_id is None:
+                    profile.department_id = None
+                profile.updated_at = utc_now()
+
+            await session.commit()
+            logger.info(
+                "admission customized: %s (%s) by %s",
+                admission.admission_no or admission.application_no,
+                admission.id,
+                actor_id or "system",
+            )
+
+        async with factory() as session:
+            out = await AdmissionService.get(session, admission_id)
+            if out is None:
+                raise AdmissionNotFoundError(f"No admission {admission_id!r}")
+            return out
+
     # ------------------------------------------------------------------
     # reads
     # ------------------------------------------------------------------

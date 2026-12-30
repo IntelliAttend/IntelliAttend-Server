@@ -555,6 +555,38 @@ class AdmissionEnrol(BaseModel):
     semester: str = Field("1", max_length=20)
 
 
+class AdmissionFacilityCustomize(BaseModel):
+    """Service-context facilities (hostel / transport) changed from the customizer."""
+
+    hostel_allotted: bool | None = None
+    transport_allotted: bool | None = None
+    bus_route: str | None = Field(None, max_length=120)
+    stage: str | None = Field(None, max_length=80)
+
+
+class AdmissionCustomize(BaseModel):
+    """Administrative changes to an existing admission (draft or enrolled)."""
+
+    admission_no: str | None = Field(None, max_length=40)
+    roll_number: str | None = Field(None, max_length=30)
+    admission_date: date | None = None
+    date_of_joining: date | None = None
+    academic_year: str | None = Field(None, max_length=7)
+    class_level: str | None = Field(None, max_length=60)
+    programme_id: str | None = Field(None, max_length=20)
+    section_id: str | None = Field(None, max_length=50)
+    term_id: str | None = Field(None, max_length=40)
+    campus_id: str | None = Field(None, max_length=50)
+    batch_year: int | None = None
+    admission_type: str | None = Field(None, max_length=30)
+    category: str | None = Field(None, max_length=20)
+    quota: str | None = Field(None, max_length=30)
+    branch: str | None = Field(None, max_length=80)
+    study_session: str | None = Field(None, max_length=10)
+    fee_structure_id: str | None = Field(None, max_length=40)
+    office_use: AdmissionFacilityCustomize | None = None
+
+
 class AdmissionOut(BaseModel):
     id: str
     application_no: str
