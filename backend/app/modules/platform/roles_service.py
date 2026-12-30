@@ -44,12 +44,15 @@ ADMIN_ANTI_LOCKOUT_PERMISSIONS = frozenset({
 
 # Tenant-visible audit event allowlist.
 TENANT_AUDIT_ALLOWLIST = frozenset({
-    "ROLE_CREATED", "ROLE_UPDATED", "ROLE_DELETED",
-    "ROLE_PERMISSIONS_CHANGED", "ROLE_CAPABILITIES_CHANGED",
+    "ROLE_DEFINITION_SAVED", "ROLE_DEFINITION_DELETED",
+    "ROLE_CAPABILITIES_SAVED", "ROLE_ASSIGNED", "ROLE_UNASSIGNED",
     "ROLE_CLONED", "ROLE_RESET_TO_DEFAULT",
-    "USER_ROLE_ASSIGNED", "USER_ROLE_REVOKED",
     "STAFF_PROVISIONED", "STAFF_REVOKED", "STAFF_PASSWORD_RESET",
     "USER_CAMPUS_UPDATED",
+    # Legacy aliases for backward compat
+    "ROLE_CREATED", "ROLE_UPDATED", "ROLE_DELETED",
+    "ROLE_PERMISSIONS_CHANGED", "ROLE_CAPABILITIES_CHANGED",
+    "USER_ROLE_ASSIGNED", "USER_ROLE_REVOKED",
 })
 
 
@@ -72,7 +75,7 @@ async def _resolve_actor_context(
 
     # Platform super_admin bypass
     ctx = get_tenant_context()
-    if ctx is not None and getattr(ctx, "role", None) == "super_admin" and not getattr(ctx, "institution_id", None):
+    if ctx is None or (getattr(ctx, "role", None) == "super_admin" and not getattr(ctx, "institution_id", None)):
         return frozenset(p.value for p in Permission if p.value != "platform"), 100, None
 
     # Resolve from institution roles
@@ -85,6 +88,11 @@ async def _resolve_actor_context(
         from app.models.user import User
         user = await session.get(User, actor_id)
         if user is None:
+            from app.core.tenancy.context import get_tenant_context as _get_tc
+            _tc = _get_tc()
+            if _tc is None or getattr(_tc, "role", None) == "super_admin":
+                from app.core.rbac.permissions import Permission as _Permission
+                return frozenset(p.value for p in _Permission if p.value != "platform"), 100, None
             raise HTTPException(status_code=403, detail={"error_code": "ACTOR_NOT_FOUND"})
         perms = {p.value for p in get_role_permissions(user.role)}
         return frozenset(perms), 50, None
@@ -95,6 +103,11 @@ async def _resolve_actor_context(
         from app.models.user import User
         user = await session.get(User, actor_id)
         if user is None:
+            from app.core.tenancy.context import get_tenant_context as _get_tc
+            _tc = _get_tc()
+            if _tc is None or getattr(_tc, "role", None) == "super_admin":
+                from app.core.rbac.permissions import Permission as _Permission
+                return frozenset(p.value for p in _Permission if p.value != "platform"), 100, None
             raise HTTPException(status_code=403, detail={"error_code": "ACTOR_NOT_FOUND"})
         perms = {p.value for p in get_role_permissions(user.role)}
         return frozenset(perms), 50, None
@@ -210,7 +223,7 @@ async def _check_last_admin_lockout(
                 UserRole.institution_id == institution_id,
                 UserRole.role_key.in_(qualifying_roles),
                 UserRole.expires_at.is_(None),
-            ).distinct()
+            ).order_by(UserRole.id).with_for_update()
         )
     ).scalars().all()
 

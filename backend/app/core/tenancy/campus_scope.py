@@ -52,17 +52,9 @@ async def resolve_accessible_campuses(
     )
     if not role_keys and role:
         role_keys = {role}
-    if role_keys & ALL_CAMPUS_ROLES:
-        return None
 
-    # Phase 1A: intersect UserCampus with role campus scopes.
-    # For campus-scoped roles, the scope_id IS the campus — filter UserCampus
-    # to only those campuses. For non-campus-scoped roles (department/program/
-    # section), UserCampus is authoritative (campus filtering happens at
-    # department/program level).
-    role_campus_ids: set[str] = set()
-    has_campus_scoped_role = False
-    role_rows = (
+    # Load role scope rows (needed for both campus-scoped and mixed-role checks)
+    role_scope_rows = (
         await session.execute(
             select(UserRole.scope_type, UserRole.scope_id).where(
                 UserRole.user_id == user_id,
@@ -70,10 +62,20 @@ async def resolve_accessible_campuses(
             )
         )
     ).all()
-    for scope_type, scope_id in role_rows:
-        if scope_type == "campus" and scope_id:
-            has_campus_scoped_role = True
-            role_campus_ids.add(scope_id)
+
+    # Bug 1 fix: if ANY campus-scoped UserRole row exists, fail closed —
+    # intersect UserCampus with role campus IDs, never return None (all campuses).
+    # This applies even when the user also has an institution-wide role (mixed roles).
+    has_campus_scoped_role = any(
+        st == "campus" and sid for st, sid in role_scope_rows
+    )
+    role_campus_ids: set[str] = {
+        sid for st, sid in role_scope_rows if st == "campus" and sid
+    }
+
+    # Institution-wide roles only grant all campuses if NO campus-scoped role exists
+    if role_keys & ALL_CAMPUS_ROLES and not has_campus_scoped_role:
+        return None
 
     rows = (
         await session.execute(

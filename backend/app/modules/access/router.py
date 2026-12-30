@@ -537,12 +537,14 @@ async def get_access_audit_log(
 
         from app.models.platform_audit import PlatformAuditEvent
         ALLOWED_ACTIONS = {
-            "ROLE_CREATED", "ROLE_UPDATED", "ROLE_DELETED",
-            "ROLE_PERMISSIONS_CHANGED", "ROLE_CAPABILITIES_CHANGED",
+            "ROLE_DEFINITION_SAVED", "ROLE_DEFINITION_DELETED",
+            "ROLE_CAPABILITIES_SAVED", "ROLE_ASSIGNED", "ROLE_UNASSIGNED",
             "ROLE_CLONED", "ROLE_RESET_TO_DEFAULT",
-            "USER_ROLE_ASSIGNED", "USER_ROLE_REVOKED",
             "STAFF_PROVISIONED", "STAFF_REVOKED", "STAFF_PASSWORD_RESET",
             "USER_CAMPUS_UPDATED",
+            "ROLE_CREATED", "ROLE_UPDATED", "ROLE_DELETED",
+            "ROLE_PERMISSIONS_CHANGED", "ROLE_CAPABILITIES_CHANGED",
+            "USER_ROLE_ASSIGNED", "USER_ROLE_REVOKED",
         }
         rows = (await session.execute(
             select(PlatformAuditEvent).where(

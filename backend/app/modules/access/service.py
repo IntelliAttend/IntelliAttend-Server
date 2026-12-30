@@ -1,5 +1,6 @@
 """Data-access and capability resolution for contextual roles."""
 
+import asyncio
 import uuid
 from datetime import UTC, datetime
 
@@ -554,7 +555,7 @@ class AccessService:
     PROVISIONABLE_ROLES = frozenset({"admission_clerk"})
     # users.role has a legacy CHECK constraint; the real authority comes from
     # UserRole + InstitutionRolePermission with use_static_floor=False.
-    PROVISION_LEGACY_ROLE = "faculty"
+    PROVISION_LEGACY_ROLE = "staff"
 
     @staticmethod
     async def provision_staff_credentials(
@@ -623,13 +624,16 @@ class AccessService:
 
             temp_password = BoardAdminService._generate_temp_password()
             try:
-                fb_user = firebase_auth.create_user(
+                fb_user = await asyncio.to_thread(
+                    firebase_auth.create_user,
                     email=email, password=temp_password, display_name=name,
                 )
             except firebase_auth.EmailAlreadyExistsError as exc:
                 raise ValueError("EMAIL_EXISTS") from exc
-            if not BoardAdminService._verify_firebase_credentials(email, temp_password):
-                firebase_auth.delete_user(fb_user.uid)
+            if not await asyncio.to_thread(
+                BoardAdminService._verify_firebase_credentials, email, temp_password
+            ):
+                await asyncio.to_thread(firebase_auth.delete_user, fb_user.uid)
                 raise ValueError("CREDENTIAL_VERIFICATION_FAILED")
 
             user_id = f"usr_{uuid.uuid4().hex[:16]}"
@@ -650,7 +654,7 @@ class AccessService:
                 await session.commit()
             except Exception:
                 await session.rollback()
-                firebase_auth.delete_user(fb_user.uid)
+                await asyncio.to_thread(firebase_auth.delete_user, fb_user.uid)
                 raise
 
         return {

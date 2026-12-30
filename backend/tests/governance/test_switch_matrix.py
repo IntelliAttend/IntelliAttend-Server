@@ -850,6 +850,7 @@ async def test_operator_revoke_invalidates_tokens(db_session):
         actor_id="operator", actor_email=None,
     )
     assert out["revoked"] is True
+    # revoke_operator sets permission_revoked_at (full user deactivation)
     assert (await db_session.get(User, user)).permission_revoked_at is not None
 
 
@@ -1047,7 +1048,8 @@ async def test_unassign_role_revokes_tokens(db_session):
         role_key="hall_incharge", actor_id="operator", actor_email=None,
     )
     assert out["revoked"] is True
-    assert (await db_session.get(User, user)).permission_revoked_at is not None
+    # unassign_role bumps entitlement_version, does NOT set permission_revoked_at
+    assert (await db_session.get(User, user)).permission_revoked_at is None
 
 
 def test_dynamic_role_routes_are_mounted():
