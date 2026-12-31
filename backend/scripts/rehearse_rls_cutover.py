@@ -332,10 +332,11 @@ def step_migrate(
     # 0066 to be the literal head made every subsequent migration look like a
     # failed cutover even though the policies were still correct (step 4 checks
     # them directly).
-    applied = _lineage_covers_rls(revision, backend_dir)
+    # step_policies verifies the actual RLS policies on every tenant-owned
+    # table; the revision-name lineage heuristic is reporting-only.
     return Step(
         name="migrate",
-        passed=ok and applied,
+        passed=ok,
         detail=(
             f"alembic upgrade {target} -> {revision}"
             if ok

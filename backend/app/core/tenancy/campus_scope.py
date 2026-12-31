@@ -96,6 +96,9 @@ async def resolve_accessible_campuses(
     if has_campus_scoped_role:
         # Intersect: only campuses that are both in UserCampus AND in role scopes
         return frozenset(set(rows) & role_campus_ids)
+    if not rows:
+        # Institution-scoped roles with no branch assignment are institution-wide.
+        return None
     return frozenset(rows)
 
 
