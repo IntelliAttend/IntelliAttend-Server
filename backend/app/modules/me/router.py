@@ -557,6 +557,27 @@ async def _load_institution(session: Any, institution_id: str) -> Any:
         ).first()
 
 
+@router.get("/api/v1/me/dashboard")
+async def my_dashboard(
+    ctx: AuthContext = Depends(authorize()),
+):
+    """Permission-aware composable dashboard manifest (Phase 1 BFF)."""
+    from app.core.tenancy.context import get_tenant_context
+    from app.modules.me.dashboard_service import build_dashboard_manifest
+
+    if not ctx.institution_id:
+        return {"domains": [], "alerts": [], "quick_actions": [], "widgets": []}
+    factory = get_session_factory()
+    async with factory() as session:
+        return await build_dashboard_manifest(
+            session,
+            user_id=ctx.user_id,
+            role=ctx.role,
+            institution_id=ctx.institution_id,
+            modules=frozenset(str(m) for m in (get_tenant_context().modules if get_tenant_context() else ())),
+        )
+
+
 @router.get("/api/v1/me/context")
 async def my_context(
     auth: tuple[str, Any] = Depends(authorize_me()),
