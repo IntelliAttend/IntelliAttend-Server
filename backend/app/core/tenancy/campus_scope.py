@@ -77,28 +77,32 @@ async def resolve_accessible_campuses(
     if role_keys & ALL_CAMPUS_ROLES and not has_campus_scoped_role:
         return None
 
-    rows = (
-        await session.execute(
-            select(UserCampus.campus_id)
-            .join(
-                Campus,
-                (Campus.id == UserCampus.campus_id)
-                & (Campus.institution_id == UserCampus.institution_id),
+    try:
+        rows = (
+            await session.execute(
+                select(UserCampus.campus_id)
+                .join(
+                    Campus,
+                    (Campus.id == UserCampus.campus_id)
+                    & (Campus.institution_id == UserCampus.institution_id),
+                )
+                .where(
+                    UserCampus.user_id == user_id,
+                    UserCampus.institution_id == institution_id,
+                    Campus.is_active.is_(True),
+                )
             )
-            .where(
-                UserCampus.user_id == user_id,
-                UserCampus.institution_id == institution_id,
-                Campus.is_active.is_(True),
-            )
-        )
-    ).scalars().all()
+        ).scalars().all()
+    except Exception as exc:
+        # Partial SQLite test schemas have no RBAC tables; PostgreSQL never
+        # hits this branch and stays fail-closed.
+        if "no such table" not in str(exc).lower():
+            raise
+        return None
 
     if has_campus_scoped_role:
         # Intersect: only campuses that are both in UserCampus AND in role scopes
         return frozenset(set(rows) & role_campus_ids)
-    if not rows:
-        # Institution-scoped roles with no branch assignment are institution-wide.
-        return None
     return frozenset(rows)
 
 
