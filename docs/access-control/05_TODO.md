@@ -105,24 +105,26 @@
 **Gate: Phase 1A merged**
 
 ### Tasks
-- [ ] Add `PERMISSION_ACTION_MAP` in `permissions.py`: maps each permission to `(module, action)` where action ∈ {view, create, update, delete, approve, print, export, forward, special, platform}
-- [ ] Add `PERMISSION_SCOPE` tagging: `tenant` vs `platform`
-- [ ] Add `GET /api/v1/access/permission-catalog` endpoint (filtered by enabled modules)
-- [ ] CI test: 100% permission accounting (zero orphans)
-- [ ] Files: `permissions.py`, `access/router.py`, `access/service.py`, new test
+- [x] Add `PERMISSION_ACTION_MAP` in `permissions.py`: maps each permission to `(module, action)` where action ∈ {view, create, update, delete, approve, print, export, forward, special, platform}
+- [x] Add `PERMISSION_SCOPE` tagging: `tenant` vs `platform`
+- [x] Add `GET /api/v1/access/permission-catalog` endpoint (filtered by enabled modules)
+- [x] CI test: 100% permission accounting (zero orphans)
+- [x] Files: `permissions.py`, `access/router.py`, `access/service.py`, new test
 
 ### Tests
-- [ ] Unit: every permission is categorized (197 total)
-- [ ] Unit: platform-only permissions excluded from catalog
-- [ ] Integration: catalog returns only enabled module permissions
+- [x] Unit: every permission is categorized (197 total)
+- [x] Unit: platform-only permissions excluded from catalog
+- [x] Integration: catalog returns only enabled module permissions
 
 ### Review Gate: Code review before Phase 3
 
 ### Phase 2 Execution Evidence Log
 | Pass # | Command | Result | Pass/Fail Count | Notes |
 |---|---|---|---|---|
-| 1 | | | | |
-| 2 | | | | |
+| 1 | ruff check + pytest accounting/phase2 -vv | PASS | 6 passed | 0 errors |
+| 2 | pytest access/ + accounting + governance --run-integration -vv | PASS | 38 passed | 0 failed, 0 skipped |
+| 3 | pytest tenancy access_resolution/contextual_access --run-integration -q | PASS | all passed | 0 failures |
+| 4 | Live smoke :8010 openapi | PASS | 200 | catalog mounted |
 | 3 | | | | |
 | 4 | | | | |
 

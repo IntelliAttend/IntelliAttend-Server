@@ -433,15 +433,20 @@ async def update_access_role_capabilities(
         return result
 
 
-@router.get("/permission-catalog")
+@router.get("/permission-catalog", response_model=schemas.PermissionCatalogResponse)
 async def get_permission_catalog(
     ctx: AuthContext = Depends(authorize(permissions=[Permission.ROLE_MANAGE])),
 ):
     tid = _tenant(ctx)
     from datetime import UTC, datetime
 
-    from app.core.rbac.permissions import PERMISSION_MODULE
-    from app.core.tenancy.context import get_tenant_context
+    from app.core.rbac.permissions import (
+        PERMISSION_ACTION_MAP,
+        PERMISSION_MODULE,
+        PERMISSION_SCOPE,
+        Permission,
+    )
+    from app.core.tenancy.capabilities import PERMISSION_TO_CAPABILITIES
     from app.core.tenancy.entitlements import effective_modules
 
     factory = get_session_factory()
@@ -453,47 +458,58 @@ async def get_permission_catalog(
                 InstitutionModule.expires_at,
             ).where(InstitutionModule.institution_id == tid)
         )).all()
-        modules = effective_modules(
-            [(code, bool(enabled), expires) for code, enabled, expires in module_rows],
-            now=datetime.now(UTC),
-        )
-        bought = {str(m) for m in modules}
-        # Build catalog: module -> {action: [permission_codes]}
-        catalog = {}
-        for perm, module in PERMISSION_MODULE.items():
-            if module not in bought:
-                continue
-            if module not in catalog:
-                catalog[module] = {
-                    "view": [], "create": [], "update": [], "delete": [],
-                    "approve": [], "print": [], "export": [], "forward": [],
-                    "special": [],
-                }
-            # Classify action (simplified — full classification in PERMISSION_ACTION_MAP)
-            code = perm.value
-            if code.endswith(":view") or code.endswith(":lookup"):
-                action = "view"
-            elif any(code.endswith(s) for s in [":create", ":submit", ":issue", ":send", ":schedule", ":conduct", ":publish", ":evaluate", ":post", ":assign", ":invite", ":review", ":contribute", ":sync", ":scan"]):
-                action = "create"
-            elif code.endswith(":update") or code.endswith(":edit"):
-                action = "update"
-            elif any(code.endswith(s) for s in [":delete", ":cancel", ":deactivate", ":retire", ":suspend", ":clear"]):
-                action = "delete"
-            elif code.endswith(":approve"):
-                action = "approve"
-            elif code.endswith(":print"):
-                action = "print"
-            elif code.endswith(":export"):
-                action = "export"
-            elif code.endswith(":forward"):
-                action = "forward"
+    modules = effective_modules(
+        [(code, bool(enabled), expires) for code, enabled, expires in module_rows],
+        now=datetime.now(UTC),
+    )
+    bought = {str(m) for m in modules}
+
+    standard_actions = ["view", "create", "update", "delete", "approve", "print", "export", "forward"]
+
+    # Group tenant permissions by module.
+    by_module: dict[str, list[Permission]] = {}
+    for perm in Permission:
+        if PERMISSION_SCOPE.get(perm) != "tenant":
+            continue
+        module = PERMISSION_MODULE.get(perm)
+        if module not in bought:
+            continue
+        by_module.setdefault(module, []).append(perm)
+
+    module_sections = []
+    for module_key in sorted(by_module.keys()):
+        perms = by_module[module_key]
+        matrix: dict[str, list] = {}
+        domain_actions: list = []
+        for perm in sorted(perms, key=lambda p: p.value):
+            action = PERMISSION_ACTION_MAP[perm][1]
+            item = schemas.PermissionCatalogItem(
+                permission=perm.value,
+                module=module_key,
+                action=action,
+                label=perm.value,
+                capabilities=sorted(PERMISSION_TO_CAPABILITIES.get(perm.value, [])),
+                grantable_by_actor=(perm.value in (ctx.permissions or [])),
+            )
+            if action in standard_actions:
+                matrix.setdefault(action, []).append(item)
             else:
-                action = "special"
-            catalog[module][action].append(code)
-        # Remove empty action buckets
-        for mod in catalog:
-            catalog[mod] = {k: v for k, v in catalog[mod].items() if v}
-        return catalog
+                domain_actions.append(item)
+        # Ensure all standard actions present as keys only if non-empty? Keep mapping of action->list (empty omitted by spec? spec says mapping; keep present with empty list for UI stability)
+        for a in standard_actions:
+            matrix.setdefault(a, [])
+        # Remove empty standard action buckets to match "matrix mapping" cleanliness? Keep all for UI. We'll keep non-empty only to avoid noise? Spec: mapping of standard action -> metadata. Keep all present.
+        module_sections.append(schemas.PermissionCatalogModule(
+            module_key=module_key,
+            label=module_key,
+            matrix=matrix,
+            domain_actions=domain_actions,
+        ))
+
+    return schemas.PermissionCatalogResponse(
+        standard_actions=standard_actions,
+        modules=module_sections,
+    )
 
 
 @router.get("/effective-access")

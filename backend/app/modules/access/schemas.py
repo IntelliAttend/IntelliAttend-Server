@@ -145,3 +145,27 @@ class DeactivateUserRequest(BaseModel):
 
 class ResetPasswordRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+class PermissionCatalogItem(BaseModel):
+    model_config = ConfigDict(frozen=True)
+    permission: str
+    module: str
+    action: str
+    label: str
+    capabilities: list[str] = Field(default_factory=list)
+    grantable_by_actor: bool = False
+
+
+class PermissionCatalogModule(BaseModel):
+    model_config = ConfigDict(frozen=True)
+    module_key: str
+    label: str
+    matrix: dict[str, list[PermissionCatalogItem]] = Field(default_factory=dict)
+    domain_actions: list[PermissionCatalogItem] = Field(default_factory=list)
+
+
+class PermissionCatalogResponse(BaseModel):
+    model_config = ConfigDict(frozen=True)
+    standard_actions: list[str]
+    modules: list[PermissionCatalogModule]

@@ -483,3 +483,41 @@ PERMISSION_MODULE: dict[Permission, str] = {
     Permission.EXAM_PAPER_REVIEW: "examinations",
     Permission.EXAM_PAPER_CONTRIBUTE: "examinations",
 }
+
+
+# ── Phase 2: Permission action + scope normalization ──────────────────────
+from typing import Literal
+
+PermissionAction = Literal[
+    "view", "create", "update", "delete", "approve",
+    "print", "export", "forward", "special", "platform",
+]
+
+_STANDARD_ACTION_SUFFIXES: tuple[tuple[str, str], ...] = (
+    ("_VIEW", "view"),
+    ("_CREATE", "create"),
+    ("_UPDATE", "update"),
+    ("_DELETE", "delete"),
+    ("_APPROVE", "approve"),
+    ("_PRINT", "print"),
+    ("_EXPORT", "export"),
+    ("_FORWARD", "forward"),
+)
+
+
+def _derive_permission_action(permission: Permission) -> str:
+    if permission.name.startswith("TENANT_"):
+        return "platform"
+    for suffix, action in _STANDARD_ACTION_SUFFIXES:
+        if permission.name.endswith(suffix):
+            return action
+    return "special"
+
+
+PERMISSION_ACTION_MAP: dict[Permission, tuple[str, str]] = {}
+PERMISSION_SCOPE: dict[Permission, str] = {}
+for _perm in Permission:
+    _action = _derive_permission_action(_perm)
+    _scope = "platform" if _action == "platform" else "tenant"
+    PERMISSION_ACTION_MAP[_perm] = (PERMISSION_MODULE[_perm], _action)
+    PERMISSION_SCOPE[_perm] = _scope
