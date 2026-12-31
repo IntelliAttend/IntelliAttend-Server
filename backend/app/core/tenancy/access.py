@@ -134,6 +134,8 @@ def scope_class_for_role(role: str) -> str:
     """The platform's default reach for a role, from the system catalogue."""
     from app.core.rbac.system_roles import SYSTEM_ROLES
 
+    if role == "super_admin":
+        return "platform"
     for definition in SYSTEM_ROLES:
         if definition.key == role:
             return definition.scope_class.value

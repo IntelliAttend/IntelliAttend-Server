@@ -64,7 +64,8 @@ async def test_super_admin_platform_routes_still_work(pg_session):
     role = (await session.execute(
         text("SELECT role_key FROM institution_roles WHERE institution_id='shantiniketan' AND role_key='super_admin'")
     )).scalar()
-    assert role == "super_admin"
+    # Two-plane separation: super_admin is NOT a tenant role row.
+    assert role is None
 
 
 @pytest.mark.asyncio

@@ -300,6 +300,24 @@ async def save_role_capabilities(
 
 
 async def list_roles(session: AsyncSession, institution_id: str) -> list[dict[str, Any]]:
+    from datetime import UTC, datetime
+
+    from app.core.tenancy.access import module_ceiling
+    from app.core.tenancy.entitlements import effective_modules
+    from app.models.institution_module import InstitutionModule
+
+    module_rows = (
+        await session.execute(
+            select(
+                InstitutionModule.module_code,
+                InstitutionModule.enabled,
+                InstitutionModule.expires_at,
+            ).where(InstitutionModule.institution_id == institution_id)
+        )
+    ).all()
+    modules = effective_modules(module_rows, now=datetime.now(UTC))
+    ceiling = module_ceiling(frozenset(str(m) for m in modules))
+
     rows = (
         await session.execute(
             select(InstitutionRole)
@@ -351,7 +369,7 @@ async def list_roles(session: AsyncSession, institution_id: str) -> list[dict[st
             "is_system": bool(r.is_system),
             "is_active": bool(r.is_active),
             "use_static_floor": bool(r.use_static_floor),
-            "permissions": by_role.get(r.role_key, {}),
+            "permissions": {k: v for k, v in by_role.get(r.role_key, {}).items() if k in ceiling},
             "capabilities": caps_by_role.get(r.role_key, {}),
             "holders": holders.get(r.role_key, 0),
         }
@@ -384,6 +402,28 @@ async def save_role(
             ) from exc
         if not isinstance(allowed, bool):
             raise HTTPException(status_code=400, detail={"error_code": "INVALID_GRANT"})
+
+    # Module ceiling: cannot grant permissions from disabled modules.
+    from datetime import UTC, datetime
+
+    from app.core.tenancy.access import module_ceiling
+    from app.core.tenancy.entitlements import effective_modules
+    from app.models.institution_module import InstitutionModule
+
+    module_rows = (
+        await session.execute(
+            select(
+                InstitutionModule.module_code,
+                InstitutionModule.enabled,
+                InstitutionModule.expires_at,
+            ).where(InstitutionModule.institution_id == institution_id)
+        )
+    ).all()
+    modules = effective_modules(module_rows, now=datetime.now(UTC))
+    ceiling = module_ceiling(frozenset(str(m) for m in modules))
+    for code, allowed in permissions.items():
+        if allowed and code not in ceiling:
+            raise HTTPException(status_code=403, detail={"error_code": "MODULE_NOT_ENABLED"})
 
     # Resolve actor context for anti-escalation (platform super_admin bypasses)
     actor_perms, actor_max_rank, actor_scope = await _resolve_actor_context(

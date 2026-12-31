@@ -122,3 +122,9 @@ Tenant-facing audit log (`GET /api/v1/access/audit-log`) filters `platform_audit
 2. Explicit action allowlist: `ROLE_DEFINITION_SAVED`, `ROLE_DEFINITION_DELETED`, `ROLE_CAPABILITIES_SAVED`, `ROLE_ASSIGNED`, `ROLE_UNASSIGNED`, `ROLE_CLONED`, `ROLE_RESET_TO_DEFAULT`, `STAFF_PROVISIONED`, `STAFF_REVOKED`, `STAFF_PASSWORD_RESET`, `STAFF_INVITED`, `STAFF_INVITATION_REVOKED`, `STAFF_INVITATION_ACCEPTED`, `USER_CAMPUS_UPDATED` (plus legacy aliases `ROLE_CREATED`, `ROLE_UPDATED`, `ROLE_DELETED`, `ROLE_PERMISSIONS_CHANGED`, `ROLE_CAPABILITIES_CHANGED`, `USER_ROLE_ASSIGNED`, `USER_ROLE_REVOKED`)
 
 Never expose: `MODULE_ACTIVATED`, `TENANT_CREATED`, `OPERATOR_PROVISIONED`, `TENANT_TRANSITION`, `API_TOKEN_CREATED`, or any platform-only event.
+
+## 12. Two-Plane Separation
+
+- `ck_institution_roles_no_platform_roles` on `institution_roles`.
+- `institutions` is a platform registry table (readable for login/slug resolution).
+- Module ceiling enforced on role save (`MODULE_NOT_ENABLED`) and list (`module_ceiling`).

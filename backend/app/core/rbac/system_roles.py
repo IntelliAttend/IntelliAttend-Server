@@ -104,13 +104,6 @@ ROLE_AXIS: dict[str, str] = {
 
 SYSTEM_ROLES: tuple[SystemRole, ...] = (
     _from_static(
-        UserRole.SUPER_ADMIN,
-        "Super Admin",
-        ScopeClass.PLATFORM,
-        "Platform operator. The only cross-campus role (I5).",
-        rank=100,
-    ),
-    _from_static(
         UserRole.PRINCIPAL,
         "Principal",
         ScopeClass.INSTITUTION,

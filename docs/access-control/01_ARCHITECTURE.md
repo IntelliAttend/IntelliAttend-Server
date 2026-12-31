@@ -2,14 +2,16 @@
 
 ## 1. 3-Tier Governance Boundary
 
+> **Live hierarchy (v1):** Platform Super Admin → Module Entitlement Ceiling → Institution Admin → Staff. Tier 2 (Organization Owner) is deferred/future roadmap. `institutions` table carries `organization_id` for future org scoping but runtime tenant isolation keys on `institution_id`.
+
 ```mermaid
 graph TB
     subgraph Platform["Tier 1 — Platform Super Admin (HQ)"]
         PA["/api/v1/platform/institutions/{id}/roles"]
         PS["seed_institution_roles()"]
     end
-    subgraph Org["Tier 2 — Organization Owner"]
-        OA["Org-level oversight"]
+    subgraph Org["Tier 2 — Organization Owner (Deferred / Future Roadmap)"]
+        OA["Org-level oversight (not live in v1)"]
     end
     subgraph Institution["Tier 3 — Institution Admin (School/College)"]
         IA["/api/v1/access/* (tenant-axis)"]
