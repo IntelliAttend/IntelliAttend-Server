@@ -94,24 +94,19 @@ def assert_authority(ctx: Any, category_code: str, scope_type: str, scope_id: st
     """Category-specific authority. Reads are never gated by this function."""
     from app.core.rbac.permissions import Permission
 
-    role = (getattr(ctx, "role", "") or "").lower()
     perms = getattr(ctx, "permissions", []) or []
     is_admin_level = Permission.CONFIG_UPDATE in perms
-    if is_admin_level:
+    # Non-admin callers need a relevant academic permission to declare days.
+    has_academic = Permission.CURRICULUM_UPDATE in perms or Permission.TIMETABLE_PUBLISH in perms
+    if is_admin_level or has_academic:
         allowed = True
     else:
-        allowed = authority_for(category_code, role)
+        allowed = False
     if not allowed:
-        raise PermissionError(
-            f"Role {role!r} may not declare {category_code!r} calendar days"
-        )
-    # HOD authority is limited to their own department; admin/principal/exam_cell
-    # may declare at any scope their category allows.
-    # Only enforce hod-style department restriction for genuine hod callers.
-    if role == "hod" and not (
-        scope_type == "department" and scope_id and scope_id == getattr(ctx, "department_id", None)
-    ):
-        raise PermissionError("HOD may only declare department-scoped days")
+        raise PermissionError("Insufficient permissions to declare calendar days")
+    # Department-scoped callers (non-admin) may only declare for their own department.
+    if not is_admin_level and scope_type == "department" and scope_id and scope_id != getattr(ctx, "department_id", None):
+        raise PermissionError("May only declare department-scoped days for own department")
 
 
 class CalendarAdminService:

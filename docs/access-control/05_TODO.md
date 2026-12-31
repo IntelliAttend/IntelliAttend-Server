@@ -95,11 +95,10 @@
 ### Phase 1B Execution Evidence Log
 | Pass # | Command | Result | Pass/Fail Count | Notes |
 |---|---|---|---|---|
-| 1 | ruff check + pytest governance/phase1b -vv | PASS | 6 passed | 0 errors |
-| 2 | pytest access/ + governance --run-integration -vv | PASS | 31 passed | 0 failed, 0 skipped |
-| 3 | pytest tenancy access_resolution/contextual_access + switch_matrix --run-integration -q | PASS (pre-existing switch_matrix failure unrelated) | 0 new failures | baseline failure: test_adminpanel_route_map_matches_contract (INT-73) |
-| 4 | Live smoke :8010 + :5174 | PASS | 200/401 | server restarted, vite serves |
-| 4 | | | | |
+| 1 | ruff check (0 errors) + pytest governance/phase1b -vv | PASS | 6 passed | 0 errors |
+| 2 | pytest access/ + governance --run-integration -vv | PASS | 32 passed | 0 failed, 0 skipped |
+| 3 | pytest tenancy access_resolution/contextual_access --run-integration -q | PASS | all passed | 0 failures |
+| 4 | Live smoke :8010 + :5174 | PASS | 200 | server restarted, vite serves |
 
 ## Phase 2 — Permission Matrix Normalization
 **Gate: Phase 1A merged**

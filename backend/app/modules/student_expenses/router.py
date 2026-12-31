@@ -6,7 +6,6 @@ from fastapi import APIRouter, Depends, HTTPException, Response, status
 
 from app.core.authorization import AuthContext, authorize
 from app.core.rbac.permissions import Permission
-from app.core.rbac.permissions import Permission
 from app.modules.student_expenses.service import StudentExpensesError, StudentExpensesService
 
 router = APIRouter(prefix="/api/v1/student-expenses", tags=["Student Expenses"])

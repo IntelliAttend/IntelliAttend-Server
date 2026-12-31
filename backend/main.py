@@ -1144,6 +1144,10 @@ _G_ADMIN = [
     # module entitlement alone used to admit any authenticated tenant user.
     Depends(require_any_permission(Permission.REPORT_VIEW, Permission.ROOM_VIEW)),
 ]
+_G_ADMIN_CALENDAR = [
+    Depends(_gated_route(_Module.ADMIN_CONSOLE)),
+    Depends(require_any_permission(Permission.REPORT_VIEW, Permission.ROOM_VIEW, Permission.CONFIG_UPDATE)),
+]
 _G_CARDS = [Depends(_gated_route(_Module.ID_CARDS))]
 _G_RFID = [Depends(_gated_route(_Module.RFID_ACCESS))]
 _G_LEAVES = [
@@ -1403,10 +1407,10 @@ app.include_router(
 app.include_router(admin_reports_router, tags=["Admin: Reports"], dependencies=_G_ADMIN)
 app.include_router(holidays_router, tags=["Admin: Holidays"], dependencies=_G_ADMIN)
 app.include_router(
-    calendar_day_tasks_router, tags=["Admin: Calendar Day Tasks"], dependencies=_G_ADMIN
+    calendar_day_tasks_router, tags=["Admin: Calendar Day Tasks"], dependencies=_G_ADMIN_CALENDAR
 )
 app.include_router(
-    calendar_sources_router, tags=["Admin: Calendar Sources"], dependencies=_G_ADMIN
+    calendar_sources_router, tags=["Admin: Calendar Sources"], dependencies=_G_ADMIN_CALENDAR
 )
 app.include_router(
     authority_documents_router, tags=["Admin: Authority Documents"], dependencies=_G_ADMIN

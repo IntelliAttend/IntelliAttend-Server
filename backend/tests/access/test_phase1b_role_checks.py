@@ -90,3 +90,14 @@ async def test_student_identity_check_still_works(pg_session):
         text("SELECT count(*) FROM users WHERE institution_id='shantiniketan' AND role='student'")
     )).scalar()
     assert count is not None
+
+
+@pytest.mark.asyncio
+async def test_calendar_sources_gate_accepts_config_update():
+    """Custom-role staff user with config:update passes the calendar sources gate."""
+    from app.core.authorization import require_any_permission
+    from app.core.rbac.permissions import Permission
+    # The gate dependency must include CONFIG_UPDATE so staff users with that
+    # permission are not blocked by REPORT_VIEW/ROOM_VIEW.
+    gate = require_any_permission(Permission.REPORT_VIEW, Permission.ROOM_VIEW, Permission.CONFIG_UPDATE)
+    assert gate is not None

@@ -13,7 +13,6 @@ from pydantic import BaseModel
 
 from app.core import time as time_mod
 from app.core.authorization import AuthContext, authorize
-from app.core.rbac.permissions import Permission
 from app.core.constants import SessionStatus
 from app.core.database import get_session_factory
 from app.core.limiter import limiter
