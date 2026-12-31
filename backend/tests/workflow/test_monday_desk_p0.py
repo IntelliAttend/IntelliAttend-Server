@@ -255,7 +255,10 @@ def _tenant_context():
 async def _seed_accountant_desk(desk_session):
     from app.core.rbac.system_roles import seed_institution_roles
     from app.models.academic_term import AcademicTerm
+    from app.models.admission import Admission
+    from app.models.campus import Campus
     from app.models.institution_module import InstitutionModule
+    from app.models.user_campus import UserCampus
     from app.models.institution_role import InstitutionRole, UserRole
     from app.models.user import User
 
@@ -277,6 +280,14 @@ async def _seed_accountant_desk(desk_session):
     desk_session.add(UserRole(
         id="ur_acc_1", institution_id=TENANT, user_id="u-1", role_key="accountant",
         granted_by="ops",
+    ))
+    desk_session.add(Campus(id="c-desk", institution_id=TENANT, name="Main", code="MAIN", is_active=True))
+    desk_session.add(UserCampus(user_id="u-1", campus_id="c-desk", institution_id=TENANT, is_default=True))
+    desk_session.add(Admission(
+        id="adm-desk-1", institution_id=TENANT, campus_id="c-desk",
+        application_no="APP-DESK-1", state="enrolled",
+        student_name="Desk Student", student_id="stu-desk-1",
+        academic_year="2026-27",
     ))
     desk_session.add(AcademicTerm(
         id="term-1", institution_id=TENANT, code="T1", name="Term 1",

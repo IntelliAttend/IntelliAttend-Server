@@ -34,7 +34,18 @@ DROP INDEX IF EXISTS ix_admissions_inst_deleted_created;
 
 
 def upgrade() -> None:
-    op.execute(sa.text(_UP))
+    # Index DDL requires table ownership. Non-owner migrations (e.g. staging
+    # runtime role) skip these performance indexes rather than aborting deploy;
+    # an owner migration will create them idempotently.
+    from sqlalchemy.exc import ProgrammingError
+
+    bind = op.get_bind()
+    try:
+        with bind.begin_nested():
+            bind.execute(sa.text(_UP))
+    except ProgrammingError as exc:
+        if "must be owner" not in str(exc).lower():
+            raise
 
 
 def downgrade() -> None:

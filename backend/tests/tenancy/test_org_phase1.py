@@ -122,7 +122,7 @@ def test_migration_is_single_head_and_defensive():
     from alembic.script import ScriptDirectory
 
     script = ScriptDirectory.from_config(Config(str(BACKEND / "alembic.ini")))
-    assert script.get_current_head() == "qa0123_section_color"
+    assert script.get_current_head() == "qa0130_plane_separation_no_platform_roles_in_tenant"
     mod, source = _load_migration()
     assert mod.down_revision == "qa0116_voucher_capture_codes"
     for name in (

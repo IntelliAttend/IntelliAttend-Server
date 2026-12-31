@@ -20,6 +20,13 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # Fresh bootstrap snapshots predate the canonical admission columns; the
+    # ORM backfill expects them. Skip on schemas without the canonical layout.
+    from sqlalchemy import inspect
+
+    cols = {c["name"] for c in inspect(op.get_bind()).get_columns("admissions")}
+    if "class_level" not in cols:
+        return
     with Session(op.get_bind()) as session:
         backfill_legacy_admissions(session)
         session.commit()

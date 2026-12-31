@@ -13,6 +13,7 @@ def _ctx(role: str) -> AuthContext:
     return AuthContext(
         uid="uid-1", user_id="board-1", email="b@example.com",
         name="Board", role=role, institution_id="tenant-1",
+        permissions=["session:view"] if role in (UserRole.BOARD, UserRole.FACULTY, "admin") else [],
     )
 
 

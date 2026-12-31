@@ -170,7 +170,11 @@ jobs:
             # DuplicateTable. Restore any lineage row the schema proves is
             # applied, then let Alembic own the schema.
             docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging run -T --rm api-staging python scripts/reconcile_migration_state.py </dev/null
-            docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging run -T --rm api-staging alembic upgrade head </dev/null
+            # DDL migrations require table ownership; runtime uses the
+            # non-superuser NOBYPASSRLS role. Derive the owner URL from the
+            # staging env file for migration steps only.
+            MIGRATION_DATABASE_URL=$(sed 's#://intelliattend_app:#://intelliattend:#' ${{ env.APP_DIR }}/backend/.env.staging | grep '^DATABASE_URL=' | head -1 | cut -d= -f2-)
+            docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging run -T --rm -e DATABASE_URL="$MIGRATION_DATABASE_URL" -e MIGRATION_PLATFORM_BYPASS=1 api-staging alembic upgrade head </dev/null
             # Gate on ground truth: refuse a deploy that leaves staging behind head.
             # Use the freshly built image (not the still-running old container)
             # so the new revision is visible to `alembic current`.

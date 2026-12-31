@@ -163,8 +163,8 @@ async def create_access_assignment(
     factory = get_session_factory()
     async with factory() as session:
         from app.models.user import User
-        target = await session.get(User, body.user_id)
-        if target is None or target.institution_id != tid or target.role == "super_admin":
+        target = (await session.execute(select(User).where(User.id == body.user_id, User.institution_id == tid))).scalar_one_or_none()
+        if target is None or target.role == "super_admin":
             raise HTTPException(status_code=404, detail={"error_code": "USER_NOT_FOUND"})
         result = await roles_service.assign_role(
             session, institution_id=tid,
@@ -196,8 +196,8 @@ async def deactivate_access_assignment(
     async with factory() as session:
         # Look up the assignment to get user_id and role_key
         from app.models.institution_role import UserRole
-        assignment = await session.get(UserRole, assignment_id)
-        if assignment is None or assignment.institution_id != tid:
+        assignment = (await session.execute(select(UserRole).where(UserRole.id == assignment_id, UserRole.institution_id == tid))).scalar_one_or_none()
+        if assignment is None:
             raise HTTPException(status_code=404, detail={"error_code": "ASSIGNMENT_NOT_FOUND"})
         await roles_service.unassign_role(
             session, institution_id=tid,
@@ -308,7 +308,8 @@ async def update_access_role(
     factory = get_session_factory()
     async with factory() as session:
         # block platform roles
-        existing = await session.get(__import__("app.models.institution_role", fromlist=["InstitutionRole"]).InstitutionRole, (tid, role_key))
+        from app.models.institution_role import InstitutionRole as _Role
+        existing = (await session.execute(select(_Role).where(_Role.institution_id == tid, _Role.role_key == role_key))).scalar_one_or_none()
         if existing is not None and (existing.scope_class == "platform"):
             raise HTTPException(status_code=403, detail={"error_code": "SUPER_ADMIN_NOT_ALLOWED"})
         if body.scope_class == "platform":
@@ -340,7 +341,7 @@ async def delete_access_role(
     factory = get_session_factory()
     async with factory() as session:
         from app.models.institution_role import InstitutionRole
-        existing = await session.get(InstitutionRole, (tid, role_key))
+        existing = (await session.execute(select(InstitutionRole).where(InstitutionRole.institution_id == tid, InstitutionRole.role_key == role_key))).scalar_one_or_none()
         if existing is not None and existing.scope_class == "platform":
             raise HTTPException(status_code=403, detail={"error_code": "SUPER_ADMIN_NOT_ALLOWED"})
         result = await roles_service.delete_role(
@@ -360,7 +361,7 @@ async def clone_access_role(
     factory = get_session_factory()
     async with factory() as session:
         # Load source role
-        source = await session.get(InstitutionRole, (tid, role_key))
+        source = (await session.execute(select(InstitutionRole).where(InstitutionRole.institution_id == tid, InstitutionRole.role_key == role_key))).scalar_one_or_none()
         if source is None:
             raise HTTPException(status_code=404, detail={"error_code": "ROLE_NOT_FOUND"})
         if role_key == "super_admin" or source.scope_class == "platform":
@@ -461,7 +462,7 @@ async def update_access_role_capabilities(
     factory = get_session_factory()
     async with factory() as session:
         from app.models.institution_role import InstitutionRole
-        existing = await session.get(InstitutionRole, (tid, role_key))
+        existing = (await session.execute(select(InstitutionRole).where(InstitutionRole.institution_id == tid, InstitutionRole.role_key == role_key))).scalar_one_or_none()
         if existing is not None and existing.scope_class == "platform":
             raise HTTPException(status_code=403, detail={"error_code": "SUPER_ADMIN_NOT_ALLOWED"})
         result = await roles_service.save_role_capabilities(
@@ -562,8 +563,8 @@ async def get_effective_access(
     factory = get_session_factory()
     async with factory() as session:
         from app.models.user import User
-        target = await session.get(User, user_id)
-        if target is None or target.institution_id != tid or target.role == "super_admin":
+        target = (await session.execute(select(User).where(User.id == user_id, User.institution_id == tid))).scalar_one_or_none()
+        if target is None or target.role == "super_admin":
             raise HTTPException(status_code=404, detail={"error_code": "USER_NOT_FOUND"})
         from app.core.tenancy.access import resolve_access
         from app.core.tenancy.context import get_tenant_context
@@ -643,8 +644,8 @@ async def deactivate_access_user(
         from datetime import UTC, datetime
 
         from app.models.user import User
-        user = await session.get(User, user_id)
-        if user is None or user.institution_id != tid:
+        user = (await session.execute(select(User).where(User.id == user_id, User.institution_id == tid))).scalar_one_or_none()
+        if user is None:
             raise HTTPException(status_code=404, detail={"error_code": "USER_NOT_FOUND"})
         user.is_active = False
         user.permission_revoked_at = datetime.now(UTC)
@@ -672,13 +673,14 @@ async def reset_access_user_password(
         from app.models.user import User
         from app.services.admin.board_admin_service import BoardAdminService
 
-        user = await session.get(User, user_id)
-        if user is None or user.institution_id != tid or not user.firebase_uid:
+        user = (await session.execute(select(User).where(User.id == user_id, User.institution_id == tid))).scalar_one_or_none()
+        if user is None or not user.firebase_uid:
             raise HTTPException(status_code=404, detail={"error_code": "USER_NOT_FOUND"})
 
         # Cross-tenant firebase_uid check
+        from sqlalchemy import func
         count = (await session.execute(
-            text("SELECT count_users_by_firebase_uid(:uid)"), {"uid": user.firebase_uid}
+            select(func.count_users_by_firebase_uid(user.firebase_uid))
         )).scalar()
         if count and count > 1:
             raise HTTPException(status_code=409, detail={"error_code": "SHARED_ACCOUNT"})

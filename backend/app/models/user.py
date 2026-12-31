@@ -29,7 +29,7 @@ class User(Base):
     permission_revoked_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
-    first_login_completed: Mapped[bool] = mapped_column(Boolean, nullable=True, default=False)
+    first_login_completed: Mapped[bool] = mapped_column(Boolean, nullable=True, default=True)
     is_test_account: Mapped[bool] = mapped_column(Boolean, nullable=True, default=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     deleted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=True)

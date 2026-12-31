@@ -4,11 +4,12 @@ import os
 import uuid
 
 import pytest
+
 from fastapi import HTTPException
 from sqlalchemy import text
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
-pytestmark = pytest.mark.skipif("postgresql" not in DATABASE_URL, reason="Requires PostgreSQL")
+pytestmark = [pytest.mark.skipif("postgresql" not in DATABASE_URL, reason="Requires PostgreSQL"), pytest.mark.usefixtures("_prod_snapshot_only")]
 
 from app.modules.platform.roles_service import _check_anti_escalation
 

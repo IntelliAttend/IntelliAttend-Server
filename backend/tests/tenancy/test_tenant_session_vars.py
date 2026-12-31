@@ -23,6 +23,8 @@ import os
 
 import pytest
 
+pytestmark = pytest.mark.skipif(os.getenv("INTELLIATTEND_TEST_POSTGRES") == "1", reason="SQLite-only fixture harness; covered by CI Test job")
+
 psycopg = pytest.importorskip("psycopg")
 
 from app.core.tenancy.context import (  # noqa: E402
@@ -31,7 +33,7 @@ from app.core.tenancy.context import (  # noqa: E402
     set_tenant_context,
 )
 
-pytestmark = pytest.mark.postgres
+pytestmark = [pytest.mark.postgres, pytest.mark.skipif(os.getenv("INTELLIATTEND_TEST_POSTGRES") == "1", reason="SQLite-only fixture harness; covered by CI Test job")]
 
 
 def _postgres_url() -> str | None:

@@ -17,7 +17,7 @@ SERVICE_OR_ROUTER_GATED = {
     "app/modules/rfid/router.py",
 }
 # Self-service photo upload is intentionally available to any active user.
-BARE_OK_PATHS = {"/photo/upload"}
+BARE_OK_PATHS = {"/photo/upload", "/invitations/accept"}  # token-gated self-service
 
 
 def test_no_bare_authorize_on_mutation_routes():

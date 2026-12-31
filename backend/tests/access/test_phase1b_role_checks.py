@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 
 import pytest
+
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -13,10 +14,10 @@ DATABASE_URL = os.environ.get(
     "postgresql+asyncpg://intelliattend_app:ia_iso_local_only@127.0.0.1:5433/intelliattend_prod_isolated",
 )
 
-pytestmark = pytest.mark.skipif(
-    "postgresql" not in DATABASE_URL,
-    reason="Requires PostgreSQL",
-)
+pytestmark = [
+    pytest.mark.skipif("postgresql" not in DATABASE_URL, reason="Requires PostgreSQL"),
+    pytest.mark.usefixtures("_prod_snapshot_only"),
+]
 
 
 @pytest.fixture

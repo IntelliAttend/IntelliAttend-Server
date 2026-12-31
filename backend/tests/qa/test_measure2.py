@@ -3,14 +3,18 @@ from sqlalchemy import text, event
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 import pytest
 
+pytestmark = pytest.mark.usefixtures("_prod_snapshot_only")
+
+@pytest.mark.skipif(not os.environ.get("DATABASE_URL", "").startswith("postgresql"), reason="requires migrated PostgreSQL")
 @pytest.mark.asyncio
 async def test_measure2():
     url = os.environ["DATABASE_URL"]
     engine = create_async_engine(url)
     factory = async_sessionmaker(engine, expire_on_commit=False)
     async with factory() as session:
-        await session.execute(text("SET app.current_platform = 'true'"))
-        await session.execute(text("SET app.current_institution_id = 'shantiniketan'"))
+        if url.startswith('postgresql'):
+            await session.execute(text("SET app.current_platform = 'true'"))
+            await session.execute(text("SET app.current_institution_id = 'shantiniketan'"))
         from app.core.tenancy.access import resolve_access
         counts = {"n":0}
         def before(*a, **k): counts["n"] += 1

@@ -47,6 +47,12 @@ def _reset_firebase():
     fa.create_user.side_effect = None
     fa.create_user.return_value = SimpleNamespace(uid="uid_default")
     fa.EmailAlreadyExistsError = Exception
+    # Service binds firebase_auth at import time; a sibling conftest may have
+    # replaced sys.modules afterwards. Patch that binding too.
+    from app.modules.access import service as access_service
+    access_service.firebase_auth.create_user.side_effect = None
+    access_service.firebase_auth.create_user.return_value = SimpleNamespace(uid="uid_default")
+    access_service.firebase_auth.EmailAlreadyExistsError = Exception
     yield
 
 
@@ -157,6 +163,8 @@ async def test_provision_existing_firebase_email_returns_409_no_mutation(pg_asyn
     import firebase_admin.auth as fa
     fa.EmailAlreadyExistsError = Exception
     fa.create_user.side_effect = Exception("exists")
+    from app.modules.access import service as access_service
+    access_service.firebase_auth.create_user.side_effect = Exception("exists")
     from app.modules.access import schemas
     from app.modules.access.router import provision_staff_credentials
     body = schemas.ProvisionStaffRequest(

@@ -45,7 +45,13 @@ def upgrade() -> None:
         RETURNS INTEGER AS $$
             SELECT count(*)::integer FROM users WHERE firebase_uid = p_uid;
         $$ LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp;
-        GRANT EXECUTE ON FUNCTION count_users_by_firebase_uid(TEXT) TO intelliattend_app;
+        DO $grant$
+        BEGIN
+            IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'intelliattend_app') THEN
+                GRANT EXECUTE ON FUNCTION count_users_by_firebase_uid(TEXT) TO intelliattend_app;
+            END IF;
+        END
+        $grant$;
     """))
 
     # 1d. Update existing institution_roles: admin rank 90, principal rank 80, institution_admin display name

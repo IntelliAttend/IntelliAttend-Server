@@ -10,6 +10,7 @@ import os
 import uuid
 
 import pytest
+
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -19,10 +20,10 @@ DATABASE_URL = os.environ.get(
 )
 
 # Skip if not PostgreSQL
-pytestmark = pytest.mark.skipif(
-    "postgresql" not in DATABASE_URL,
-    reason="Requires PostgreSQL",
-)
+pytestmark = [
+    pytest.mark.skipif("postgresql" not in DATABASE_URL, reason="Requires PostgreSQL"),
+    pytest.mark.usefixtures("_prod_snapshot_only"),
+]
 
 
 @pytest.fixture

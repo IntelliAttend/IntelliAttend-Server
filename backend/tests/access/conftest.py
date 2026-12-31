@@ -60,3 +60,5 @@ def pg_session():
     with psycopg.connect(url, autocommit=False) as conn:
         yield conn
         conn.rollback()
+
+
