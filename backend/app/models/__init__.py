@@ -230,6 +230,7 @@ from app.models.role_capability import RoleCapability
 from app.models.role_capability_override import RoleCapabilityOverride
 from app.models.sibling import StudentSibling
 from app.models.slot_definition import SlotDefinition
+from app.models.staff_invitation import StaffInvitation
 from app.models.stores import (
     ItemCategory,
     StockBalance,
@@ -253,7 +254,6 @@ from app.models.student_expenses import (
     StudentExpenseTransaction,
     StudentPayback,
 )
-from app.models.staff_invitation import StaffInvitation
 from app.models.student_note import StudentNote
 from app.models.student_profile import StudentProfile
 from app.models.support_session import PlatformSupportSession
