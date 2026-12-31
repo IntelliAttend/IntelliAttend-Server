@@ -96,9 +96,12 @@ def assert_authority(ctx: Any, category_code: str, scope_type: str, scope_id: st
 
     perms = getattr(ctx, "permissions", []) or []
     is_admin_level = Permission.CONFIG_UPDATE in perms
-    # Non-admin callers need a relevant academic permission to declare days.
-    has_academic = Permission.CURRICULUM_UPDATE in perms or Permission.TIMETABLE_PUBLISH in perms
-    if is_admin_level or has_academic:
+    # Permission-driven category authority (no role fallback).
+    if is_admin_level:
+        allowed = True
+    elif category_code == "exam" and Permission.TIMETABLE_PUBLISH in perms:
+        allowed = True
+    elif category_code == "academic_plan" and Permission.CURRICULUM_UPDATE in perms:
         allowed = True
     else:
         allowed = False

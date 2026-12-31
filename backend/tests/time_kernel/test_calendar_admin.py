@@ -28,9 +28,10 @@ from app.services.academic.calendar_day_task_service import (
 
 
 class FakeCtx:
-    def __init__(self, role: str, department_id: str | None = None) -> None:
+    def __init__(self, role: str, department_id: str | None = None, permissions=None) -> None:
         self.role = role
         self.department_id = department_id
+        self.permissions = permissions if permissions is not None else frozenset()
 
 
 @pytest.fixture
@@ -230,18 +231,19 @@ async def test_update_and_list_are_tenant_scoped(calendar_db):
 @pytest.mark.parametrize(
     "ctx,category,scope_type,scope_id,allowed",
     [
-        (FakeCtx("principal"), "exam", "institution", None, True),
-        (FakeCtx("exam_cell"), "exam", "institution", None, True),
-        (FakeCtx("admin"), "exam", "institution", None, True),
-        (FakeCtx("exam_cell"), "holiday", "institution", None, False),
-        (FakeCtx("hod", "cse"), "exam", "department", "cse", False),
-        (FakeCtx("admin"), "holiday", "institution", None, True),
-        (FakeCtx("principal"), "working", "campus", "main", True),
-        (FakeCtx("hod", "cse"), "department", "department", "cse", False),
-        (FakeCtx("hod", "cse"), "academic_plan", "department", "cse", True),
-        (FakeCtx("hod", "cse"), "academic_plan", "department", "ece", False),
-        (FakeCtx("faculty"), "holiday", "institution", None, False),
-        (FakeCtx("super_admin"), "holiday", "institution", None, False),
+        (FakeCtx("principal", permissions=frozenset({"config:update"})), "exam", "institution", None, True),
+        (FakeCtx("exam_cell", permissions=frozenset({"timetable:publish"})), "exam", "institution", None, True),
+        (FakeCtx("admin", permissions=frozenset({"config:update"})), "exam", "institution", None, True),
+        (FakeCtx("exam_cell", permissions=frozenset({"timetable:publish"})), "holiday", "institution", None, False),
+        (FakeCtx("hod", "cse", permissions=frozenset()), "exam", "department", "cse", False),
+        (FakeCtx("admin", permissions=frozenset({"config:update"})), "holiday", "institution", None, True),
+        (FakeCtx("principal", permissions=frozenset({"config:update"})), "working", "campus", "main", True),
+        (FakeCtx("hod", "cse", permissions=frozenset()), "department", "department", "cse", False),
+        (FakeCtx("hod", "cse", permissions=frozenset({"curriculum:update"})), "academic_plan", "department", "cse", True),
+        (FakeCtx("hod", "cse", permissions=frozenset({"curriculum:update"})), "academic_plan", "department", "ece", False),
+        (FakeCtx("faculty", permissions=frozenset()), "holiday", "institution", None, False),
+        (FakeCtx("super_admin", permissions=frozenset()), "holiday", "institution", None, False),
+        (FakeCtx("admin", permissions=frozenset()), "holiday", "institution", None, False),
     ],
 )
 def test_authority_is_category_specific(ctx, category, scope_type, scope_id, allowed):
