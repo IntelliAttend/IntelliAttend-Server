@@ -178,6 +178,65 @@ def enforce_platform_audit(session) -> None:
         raise RuntimeError("PLATFORM_AUDIT_REQUIRED")
 
 
+def filter_by_campus(execute_state) -> None:
+    """Scope reads of campus-aware tables to the active branch / assignments.
+
+    Applied at the session level so every ORM query in a request honours the
+    branch context without each service having to remember it. No campus scope
+    on the context = institution-wide reads, unchanged.
+    """
+    if not execute_state.is_select or not hasattr(execute_state.statement, "options"):
+        return
+    if execute_state.is_column_load or execute_state.is_relationship_load:
+        return
+    from hashlib import md5
+
+    from sqlalchemy import bindparam
+    from sqlalchemy.orm import with_loader_criteria
+
+    from app.core.tenancy.campus_scope import (
+        campus_criteria_expr,
+        campus_filter_ids,
+        campus_scoped_models,
+    )
+
+    ids = campus_filter_ids()
+    if ids is None:
+        return
+    sorted_ids = tuple(sorted(ids))
+    bind = None
+    if sorted_ids:
+        # A named expanding bindparam is a cacheable SQL expression; the name
+        # is derived from the id set so different campus lists never share a
+        # cached statement.
+        key = "campus_ids_" + md5("|".join(sorted_ids).encode()).hexdigest()[:12]
+        bind = bindparam(key, value=sorted_ids, expanding=True)
+    execute_state.statement = execute_state.statement.options(
+        *[
+            with_loader_criteria(model, campus_criteria_expr(model, kind, bind))
+            for model, kind in campus_scoped_models()
+        ]
+    )
+
+
+def stamp_campus_on_write(session, flush_context, instances) -> None:
+    """Stamp the active branch on new campus-aware rows that left it unset."""
+    from app.core.tenancy.campus_scope import (
+        active_campus_for_write,
+        campus_scoped_models,
+    )
+
+    campus_id = active_campus_for_write()
+    if not campus_id:
+        return
+    direct_models = tuple(
+        m for m, kind in campus_scoped_models() if kind in {"direct", "fee_receipt"}
+    )
+    for obj in session.new:
+        if isinstance(obj, direct_models) and getattr(obj, "campus_id", None) is None:
+            obj.campus_id = campus_id
+
+
 def install_tenant_session_hooks() -> None:
     """Attach the hook to the async session class.
 
@@ -188,6 +247,8 @@ def install_tenant_session_hooks() -> None:
         return
     event.listen(sync_class, "after_begin", set_tenant_on_begin)
     event.listen(sync_class, "before_commit", enforce_platform_audit)
+    event.listen(sync_class, "do_orm_execute", filter_by_campus)
+    event.listen(sync_class, "before_flush", stamp_campus_on_write)
     sync_class._ia_tenant_hook_installed = True  # type: ignore[attr-defined]
     logger.info("tenant session hook installed")
 

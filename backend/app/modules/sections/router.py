@@ -95,4 +95,9 @@ async def delete_section(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Cannot delete section with active enrollments",
             )
+        if str(e) == "SECTION_IN_USE":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Move the students and admissions out of this section before deleting it.",
+            )
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))

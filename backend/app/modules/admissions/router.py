@@ -46,6 +46,8 @@ from app.modules.admissions.schemas import (
     AdmissionAct,
     AdmissionCommit,
     AdmissionCreate,
+    AdmissionCustomize,
+    AdmissionEdit,
     AdmissionEnrol,
     AdmissionGuardianOtpVerifyRequest,
     AttestRequest,
@@ -602,16 +604,21 @@ async def parent_link_complete(token: str, body: dict, request: Request):
 
 @router.get("")
 async def list_admissions(
-    state: str | None = Query(None, max_length=40),
+    state: str | None = Query(None, max_length=200),
     campus_id: str | None = Query(None, max_length=50),
-    section_id: str | None = Query(None, max_length=50),
-    academic_year: str | None = Query(None, max_length=7),
+    section_id: str | None = Query(None, max_length=400),
+    academic_year: str | None = Query(None, max_length=200),
+    admission_type: str | None = Query(None, max_length=400),
+    gender: str | None = Query(None, max_length=100),
+    class_level: str | None = Query(None, max_length=400),
     deleted: bool = Query(False),
     search: str | None = Query(None, max_length=150),
+    sort: str = Query("newest", max_length=30),
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
     ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_VIEW])),
 ):
+    """Filtered, sorted, paginated admission list — all work happens in SQL."""
     factory = get_session_factory()
     async with factory() as session:
         items, total = await AdmissionService.list_admissions(
@@ -620,12 +627,50 @@ async def list_admissions(
             campus_id=campus_id,
             section_id=section_id,
             academic_year=academic_year,
+            admission_type=admission_type,
+            gender=gender,
+            class_level=class_level,
             deleted=deleted,
             search=search,
+            sort=sort,
             limit=limit,
             offset=offset,
         )
-    return {"items": items, "total": total, "limit": limit, "offset": offset}
+        state_counts = await AdmissionService.admission_state_counts(
+            session,
+            campus_id=campus_id,
+            section_id=section_id,
+            academic_year=academic_year,
+            admission_type=admission_type,
+            gender=gender,
+            class_level=class_level,
+            deleted=deleted,
+            search=search,
+        )
+    return {
+        "items": items, "total": total, "limit": limit, "offset": offset,
+        "state_counts": state_counts, "sort": sort,
+    }
+
+
+@router.get("/filter-options")
+async def admission_filter_options(
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_VIEW])),
+):
+    """Distinct values for the filter controls, scoped by tenant/campus."""
+    factory = get_session_factory()
+    async with factory() as session:
+        return await AdmissionService.admission_filter_options(session)
+
+
+@router.get("/form-options")
+async def admission_form_options(
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_VIEW])),
+):
+    """Consolidated dropdown options for the admission edit screen."""
+    factory = get_session_factory()
+    async with factory() as session:
+        return await AdmissionService.form_options(session)
 
 
 @router.put("/{admission_id}")
@@ -749,6 +794,51 @@ async def merit_list(
             session, programme_id=programme_id, academic_year=academic_year,
             state=state, limit=limit,
         )}
+
+
+@router.put("/{admission_id}/edit")
+async def edit_admission_full(
+    admission_id: str,
+    body: AdmissionEdit,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_SUBMIT])),
+):
+    """Full editor for an existing admission: every field and record tab is
+    editable regardless of workflow state (for administrative corrections)."""
+    try:
+        return await AdmissionService.edit_existing(
+            admission_id,
+            body.model_dump(),
+            actor_id=ctx.user_id,
+        )
+    except AdmissionNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except AdmissionStateError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except AdmissionError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@router.put("/{admission_id}/customize")
+async def customize_admission(
+    admission_id: str,
+    body: AdmissionCustomize,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_SUBMIT])),
+):
+    """Change admission number, placement (course/year/class/programme/section)
+    and service context/facilities for any existing admission, including
+    already-enrolled students."""
+    try:
+        return await AdmissionService.customize(
+            admission_id,
+            body.model_dump(exclude_unset=True),
+            actor_id=ctx.user_id,
+        )
+    except AdmissionNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except AdmissionStateError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except AdmissionError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 @router.get("/{admission_id}")
@@ -875,34 +965,24 @@ async def get_admission_subjects(
         from sqlalchemy import select
 
         from app.core.tenancy.repository import scope_select
-        from app.models.department import Course, Program, Section
+        from app.models.admission import Admission
         from app.services.admission_service import AdmissionService
-        try:
-            adm = await AdmissionService.get(session, admission_id)
-        except Exception:
-            adm = None
-        if adm is None:
+
+        row = (
+            await session.execute(
+                scope_select(
+                    select(Admission.section_id, Admission.programme_id).where(
+                        Admission.id == admission_id
+                    ),
+                    Admission,
+                )
+            )
+        ).first()
+        if row is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Admission not found")
-        items: list[dict] = []
-        section_id = adm.get("section_id")
-        program_id = adm.get("programme_id") or adm.get("program_id")
-        department_id = None
-
-        if section_id:
-            sec = (await session.execute(scope_select(select(Section).where(Section.id == section_id), Section))).scalar_one_or_none()
-            if sec is not None:
-                program_id = program_id or sec.program_id
-        if program_id:
-            prog = (await session.execute(scope_select(select(Program).where(Program.id == program_id), Program))).scalar_one_or_none()
-            if prog is not None:
-                department_id = prog.department_id
-
-        if department_id:
-            courses = (await session.execute(
-                scope_select(select(Course).where(Course.department_id == department_id), Course).order_by(Course.code)
-            )).scalars().all()
-            for c in courses:
-                items.append({"code": c.code, "name": c.name, "type": "Compulsory", "credits": c.credits})
+        items = await AdmissionService.subjects_for_context(
+            session, section_id=row.section_id, programme_id=row.programme_id
+        )
         return {"items": items}
 
 @router.post("/{admission_id}/documents/upload")

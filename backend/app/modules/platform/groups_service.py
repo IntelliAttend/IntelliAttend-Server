@@ -24,7 +24,7 @@ from app.models.user import User
 from app.modules.platform.service import record_audit
 
 KEY_PATTERN = re.compile(r"^[a-z][a-z0-9_]{2,39}$")
-SCOPE_TYPES = {"department", "section", "program", "campus"}
+from app.core.rbac.scope_class import ASSIGNMENT_SCOPE_TYPES as SCOPE_TYPES
 
 
 def _new_id(prefix: str) -> str:
@@ -176,10 +176,41 @@ async def change_group_role(
 ) -> dict[str, Any]:
     if scope_type is not None and scope_type not in SCOPE_TYPES:
         raise HTTPException(status_code=400, detail={"error_code": "INVALID_SCOPE_TYPE"})
+    # Anti-escalation (resolved outside platform tenant_scope so the actor's
+    # real permissions are used, not the platform bypass).
+    from app.models.institution_role import InstitutionRole, InstitutionRolePermission
+    from app.modules.platform.roles_service import (
+        _check_anti_escalation,
+        _resolve_actor_context,
+    )
+    role = await session.get(InstitutionRole, (institution_id, role_key))
+    if role is not None:
+        actor_perms, actor_max_rank, actor_scope = await _resolve_actor_context(
+            session, institution_id, actor_id
+        )
+        role_perms = {
+            r.permission: r.allowed
+            for r in (await session.execute(
+                select(InstitutionRolePermission).where(
+                    InstitutionRolePermission.institution_id == institution_id,
+                    InstitutionRolePermission.role_key == role_key,
+                )
+            )).scalars().all()
+        }
+        _check_anti_escalation(
+            actor_perms=actor_perms,
+            actor_max_rank=actor_max_rank,
+            actor_scope=actor_scope,
+            granted_permissions=role_perms,
+            target_rank=role.rank,
+            target_scope_class=role.scope_class,
+        )
+
     with tenant_scope(institution_id, role="super_admin", status="platform"):
         group = await session.get(InstitutionUserGroup, group_id)
         if group is None or group.institution_id != institution_id:
             raise HTTPException(status_code=404, detail={"error_code": "GROUP_NOT_FOUND"})
+
         row = (
             await session.execute(
                 select(InstitutionUserGroupRole).where(

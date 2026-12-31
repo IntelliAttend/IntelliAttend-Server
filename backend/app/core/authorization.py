@@ -24,8 +24,10 @@ Usage in repositories:
     query = ScopeBuilder.apply_to_query(query, ctx, AttendanceRecord)
 """
 
+import hashlib
 import logging
 import os
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -90,8 +92,11 @@ class AuthContext(BaseModel):
     #: authentication. Used for recent-authentication checks (e.g. reopening a
     #: submitted paper). Never derived from ``iat``.
     auth_time: int | None = None
+    first_login_completed: bool = True
+    must_change_password: bool = False
+    permission_scopes: dict[str, frozenset] = Field(default_factory=dict)
 
-    model_config = {"from_attributes": True}
+    model_config = {"from_attributes": True, "arbitrary_types_allowed": True}
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -582,6 +587,7 @@ def authorize(
     permissions: list[Permission] | None = None,
     require_active: bool = True,
     platform_admin: bool = False,
+    target_scope: Any = None,
 ) -> Callable:
     """Unified authorization dependency.
 
@@ -821,6 +827,75 @@ def authorize(
             ) from None
         set_tenant_context(tenant_context)
 
+        # Branch/campus context.
+        #
+        # Accessible campuses: institution-wide roles (admin, principal,
+        # institution_admin) reach every active campus; every other role only
+        # the campuses assigned in user_campuses (empty = fail closed).
+        # X-Campus-ID selects one branch; it must be inside the accessible set.
+        # A branch-scoped user with no header is filtered to their accessible
+        # set (or auto-selected when there is exactly one).
+        if not getattr(request.state, "campus_access_loaded", False):
+            from app.core.database import get_session_factory
+            from app.core.tenancy.campus_scope import resolve_accessible_campuses
+
+            factory = get_session_factory()
+            async with factory() as session:
+                accessible = await resolve_accessible_campuses(
+                    session,
+                    institution_id=tenant_context.tenant_id,
+                    user_id=getattr(user, "id", "") or "",
+                    role=getattr(user, "role", "") or "",
+                )
+            request.state.campus_access_loaded = True
+            request.state.accessible_campus_ids = accessible
+        accessible = getattr(request.state, "accessible_campus_ids", None)
+
+        header_campus = (request.headers.get("x-campus-id") or "").strip() or None
+        selected_campus: str | None = None
+        if header_campus:
+            if not getattr(request.state, "campus_resolved", False):
+                if accessible is not None:
+                    found = header_campus in accessible
+                else:
+                    from app.core.database import get_session_factory
+                    from app.models.campus import Campus
+
+                    factory = get_session_factory()
+                    async with factory() as session:
+                        found = (
+                            await session.execute(
+                                select(Campus.id).where(
+                                    Campus.institution_id == tenant_context.tenant_id,
+                                    Campus.id == header_campus,
+                                    Campus.is_active.is_(True),
+                                )
+                            )
+                        ).scalar_one_or_none() is not None
+                if not found:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail={
+                            "error_code": "CAMPUS_MISMATCH",
+                            "message": "Selected branch is not available to this login.",
+                        },
+                    )
+                request.state.campus_resolved = True
+            selected_campus = header_campus
+        elif accessible is not None and len(accessible) == 1:
+            selected_campus = next(iter(accessible))
+
+        request.state.user_campus_id = selected_campus
+        if accessible is not None or selected_campus is not None:
+            from dataclasses import replace
+
+            tenant_context = replace(
+                tenant_context,
+                campus_id=selected_campus,
+                accessible_campus_ids=accessible,
+            )
+            set_tenant_context(tenant_context)
+
         # Step 3: Auth status check
         if require_active:
             if user.auth_status != "active":
@@ -879,6 +954,49 @@ def authorize(
                         "message": f"Missing required permissions: {[p.value for p in permissions]}",
                     },
                 )
+
+        # Forced first-login password change gate.
+        first_login_completed = bool(getattr(user, "first_login_completed", True))
+        ctx.first_login_completed = first_login_completed
+        ctx.must_change_password = not first_login_completed
+        if not first_login_completed:
+            _allowed = {
+                "/api/v1/auth/change-password",
+                "/api/v1/me",
+                "/api/v1/me/context",
+                "/api/v1/auth/logout",
+            }
+            if request.url.path not in _allowed:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail={"error_code": "PASSWORD_CHANGE_REQUIRED"},
+                )
+
+        # Scope-bound enforcement (Phase 6 Option A).
+        if target_scope is not None and permissions:
+            from app.core.tenancy.access import PermissionScope
+
+            resolved_target = target_scope
+            if callable(resolved_target):
+                try:
+                    resolved_target = resolved_target(request)
+                except TypeError:
+                    resolved_target = resolved_target()
+            if isinstance(resolved_target, dict):
+                resolved_target = PermissionScope(
+                    resolved_target.get("scope_type", "institution"),
+                    resolved_target.get("scope_id"),
+                )
+            for perm in permissions:
+                scopes = ctx.permission_scopes.get(perm.value, frozenset())
+                # institution-wide always ok
+                if PermissionScope("institution", None) in scopes:
+                    continue
+                if resolved_target not in scopes:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail={"error_code": "SCOPE_VIOLATION"},
+                    )
 
         # Attach to request state, for the observability and audit layers.
         request.state.user_id = ctx.user_id
@@ -1001,13 +1119,11 @@ async def _resolve_permissions(
             )
         if ctx is not None and access.roles:
             ctx.scope_class = access.roles[0].scope_class
-            # The resolved institution role is the authority, so its persona
-            # (e.g. "exam_cell") drives persona capabilities — not the legacy
-            # users.role. Left None when the tenant has not defined its own
-            # roles, so legacy behaviour is unchanged.
             first_role = access.roles[0].role_key
             if first_role:
                 ctx.persona = first_role
+        if ctx is not None:
+            ctx.permission_scopes = access.permission_scopes
         return sorted(access.permissions)
     except Exception:
         # Fail closed. A resolver failure must never widen access.
@@ -1048,6 +1164,7 @@ async def _build_auth_context(user: Any, decoded: dict) -> AuthContext:
         name=user.name,
         role=user.role,
         institution_id=user.institution_id,
+        first_login_completed=bool(getattr(user, "first_login_completed", True)),
         organization_id=getattr(get_tenant_context(), "organization_id", None),
         org_role=getattr(get_tenant_context(), "org_role", None),
         department_id=getattr(user, "department_id", None),
@@ -1116,50 +1233,81 @@ async def _build_auth_context(user: Any, decoded: dict) -> AuthContext:
     return ctx
 
 
+_REVOCATION_TTL_SECONDS = 60.0
+_REVOCATION_CACHE_MAX = 2048
+
+
 async def _verify_firebase_token(token: str) -> dict[str, Any]:
-    """Verify Firebase ID token in a thread pool (SDK is synchronous)."""
+    """Verify Firebase ID token in a thread pool (SDK is synchronous).
+
+    Firebase signature/expiry verification is local, but ``check_revoked``
+    makes a remote Identity Toolkit call. Cache successful revocation checks
+    for a short window (keyed by token hash) so every API request does not
+    pay a network round-trip; the server-side ``permission_revoked_at``
+    stamp stays authoritative and immediate.
+    """
     import anyio
 
-    try:
-        # check_revoked makes Firebase-side sign-out/password changes usable,
-        # but the Auth emulator implements neither revocation nor real signing;
-        # the server-side stamp still revokes tokens there. Clock skew is the
-        # institution's own setting (from school-dev).
-        from app.core.config import settings
+    from app.core.config import settings
 
-        emulator = bool(
-            os.getenv("FIREBASE_AUTH_EMULATOR_HOST") or settings.FIREBASE_AUTH_EMULATOR_HOST
-        )
+    emulator = bool(
+        os.getenv("FIREBASE_AUTH_EMULATOR_HOST") or settings.FIREBASE_AUTH_EMULATOR_HOST
+    )
+    cache_key = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    try:
         if emulator:
+            # The Auth emulator implements neither revocation nor real signing;
+            # the server-side stamp still revokes tokens there.
             return await anyio.to_thread.run_sync(firebase_auth.verify_id_token, token)
-        return await anyio.to_thread.run_sync(
+
+        cached_at = _REVOCATION_CACHE.get(cache_key)
+        now = time.monotonic()
+        if cached_at is not None and now - cached_at <= _REVOCATION_TTL_SECONDS:
+            # Signature/expiry are re-checked locally; the revocation result is fresh enough.
+            return await anyio.to_thread.run_sync(firebase_auth.verify_id_token, token)
+
+        decoded = await anyio.to_thread.run_sync(
             lambda: firebase_auth.verify_id_token(
                 token,
                 check_revoked=True,
                 clock_skew_seconds=settings.FIREBASE_CLOCK_SKEW_SECONDS,
             )
         )
+        _REVOCATION_CACHE[cache_key] = time.monotonic()
+        if len(_REVOCATION_CACHE) > _REVOCATION_CACHE_MAX:
+            cutoff = time.monotonic() - _REVOCATION_TTL_SECONDS
+            for key, stamped in list(_REVOCATION_CACHE.items()):
+                if stamped < cutoff:
+                    _REVOCATION_CACHE.pop(key, None)
+        return decoded
     except ValueError as exc:
+        _REVOCATION_CACHE.pop(cache_key, None)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=f"Invalid Firebase token: {exc}",
         )
     except firebase_auth.ExpiredIdTokenError:
+        _REVOCATION_CACHE.pop(cache_key, None)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Firebase token has expired",
         )
     except firebase_auth.RevokedIdTokenError:
+        _REVOCATION_CACHE.pop(cache_key, None)
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Firebase token has been revoked",
         )
     except firebase_auth.UserDisabledError:
+        _REVOCATION_CACHE.pop(cache_key, None)
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="User account has been disabled",
         )
+    except HTTPException:
+        raise
     except Exception as exc:  # noqa: BLE001 - identity provider outage must fail closed
+        _REVOCATION_CACHE.pop(cache_key, None)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Identity provider unavailable",

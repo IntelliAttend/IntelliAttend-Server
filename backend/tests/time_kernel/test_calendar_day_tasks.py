@@ -19,8 +19,9 @@ from app.services.academic.calendar_day_task_service import (
 
 
 class FakeCtx:
-    def __init__(self, role: str) -> None:
+    def __init__(self, role: str, permissions=None) -> None:
         self.role = role
+        self.permissions = permissions if permissions is not None else frozenset()
 
 
 @pytest.fixture
@@ -94,10 +95,13 @@ async def test_all_task_types_are_supported(task_db):
 
 
 def test_day_task_authority_is_admin_only():
-    assert_day_task_authority(FakeCtx("admin"))
+    assert_day_task_authority(FakeCtx("admin", permissions=frozenset({"config:update"})))
     for role in ("principal", "exam_cell", "hod", "faculty"):
         with pytest.raises(PermissionError):
-            assert_day_task_authority(FakeCtx(role))
+            assert_day_task_authority(FakeCtx(role, permissions=frozenset()))
+    # fail-closed: admin role with empty permissions is denied
+    with pytest.raises(PermissionError):
+        assert_day_task_authority(FakeCtx("admin", permissions=frozenset()))
 
 
 @pytest.mark.parametrize(

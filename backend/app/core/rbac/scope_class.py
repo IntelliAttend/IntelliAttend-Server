@@ -63,7 +63,7 @@ SCOPED_CLASSES: frozenset[ScopeClass] = frozenset(
 #: The scope types an assignment may point at, matching the scope chain in
 #: INSTITUTION_MODEL.md §4.
 ASSIGNMENT_SCOPE_TYPES: frozenset[str] = frozenset(
-    {"department", "section", "program", "campus"}
+    {"department", "section", "program", "campus", "hostel", "stock_location"}
 )
 
 __all__ = [

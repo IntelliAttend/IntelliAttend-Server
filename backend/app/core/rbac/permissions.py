@@ -121,6 +121,8 @@ class Permission(str, Enum):
     ACADEMIC_VIEW = "academic:view"
     ACADEMIC_MANAGE = "academic:manage"
     ACCESS_ASSIGN = "access:assign"
+    ROLE_MANAGE = "role:manage"
+    USER_MANAGE = "user:manage"
 
     # ── Hostel Management ───────────────────────────────────────────
     HOSTEL_VIEW = "hostel:view"
@@ -363,6 +365,8 @@ PERMISSION_MODULE: dict[Permission, str] = {
     Permission.PERIMETER_MANUAL_EXIT: "campus_perimeter",
     # ── administration alias ──
     Permission.ACCESS_ASSIGN: "admin_console",
+    Permission.ROLE_MANAGE: "admin_console",
+    Permission.USER_MANAGE: "admin_console",
     # ── hostel management ──
     Permission.HOSTEL_VIEW: "hostel_seats",
     Permission.HOSTEL_SEAT_MANAGE: "hostel_seats",
@@ -479,3 +483,41 @@ PERMISSION_MODULE: dict[Permission, str] = {
     Permission.EXAM_PAPER_REVIEW: "examinations",
     Permission.EXAM_PAPER_CONTRIBUTE: "examinations",
 }
+
+
+# ── Phase 2: Permission action + scope normalization ──────────────────────
+from typing import Literal
+
+PermissionAction = Literal[
+    "view", "create", "update", "delete", "approve",
+    "print", "export", "forward", "special", "platform",
+]
+
+_STANDARD_ACTION_SUFFIXES: tuple[tuple[str, str], ...] = (
+    ("_VIEW", "view"),
+    ("_CREATE", "create"),
+    ("_UPDATE", "update"),
+    ("_DELETE", "delete"),
+    ("_APPROVE", "approve"),
+    ("_PRINT", "print"),
+    ("_EXPORT", "export"),
+    ("_FORWARD", "forward"),
+)
+
+
+def _derive_permission_action(permission: Permission) -> str:
+    if permission.name.startswith("TENANT_"):
+        return "platform"
+    for suffix, action in _STANDARD_ACTION_SUFFIXES:
+        if permission.name.endswith(suffix):
+            return action
+    return "special"
+
+
+PERMISSION_ACTION_MAP: dict[Permission, tuple[str, str]] = {}
+PERMISSION_SCOPE: dict[Permission, str] = {}
+for _perm in Permission:
+    _action = _derive_permission_action(_perm)
+    _scope = "platform" if _action == "platform" else "tenant"
+    PERMISSION_ACTION_MAP[_perm] = (PERMISSION_MODULE[_perm], _action)
+    PERMISSION_SCOPE[_perm] = _scope

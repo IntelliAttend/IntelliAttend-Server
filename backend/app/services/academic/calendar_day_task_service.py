@@ -46,8 +46,10 @@ class DayTaskInput:
 
 
 def assert_day_task_authority(ctx: Any) -> None:
-    """Only the tenant admin may author day tasks; reads remain open."""
-    if (getattr(ctx, "role", "") or "").lower() != "admin":
+    """Only a caller with config:update may author day tasks; reads remain open."""
+    from app.core.rbac.permissions import Permission
+
+    if Permission.CONFIG_UPDATE not in getattr(ctx, "permissions", []):
         raise PermissionError("Only an administrator may manage day tasks")
 
 

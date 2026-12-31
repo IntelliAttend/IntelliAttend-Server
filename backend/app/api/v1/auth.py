@@ -15,7 +15,7 @@ from the application ones.
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.core.authorization import AuthContext, authorize
 from app.core.limiter import auth_limiter, get_auth_key, get_ip_key, limiter
@@ -333,3 +333,45 @@ async def check_account(request: Request, body: CheckAccountRequest):
 # deleted. The two former 501 endpoints pretended otherwise. Real revocation
 # is the server-side stamp written by /logout and enforced by authorize();
 # callers should use that instead.
+
+
+class ChangePasswordRequest(BaseModel):
+    new_password: str = Field(..., min_length=8, max_length=128)
+
+
+@router.post("/change-password")
+async def change_password(
+    body: ChangePasswordRequest,
+    ctx: AuthContext = Depends(authorize()),
+):
+    """Set a new password and clear the forced first-login flag."""
+    import anyio
+    from firebase_admin import auth as firebase_auth
+
+    from app.core.database import get_session_factory
+    from app.core.tenancy.versioning import bump_entitlement_version
+    from app.models.user import User
+
+    if not ctx.uid:
+        raise HTTPException(status_code=400, detail={"error_code": "INVALID_USER"})
+
+    await anyio.to_thread.run_sync(
+        lambda: firebase_auth.update_user(ctx.uid, password=body.new_password)
+    )
+
+    factory = get_session_factory()
+    async with factory() as session:
+        # update all rows for this firebase uid
+        from sqlalchemy import select
+
+        from app.core.tenancy.context import TenantContext, get_tenant_context, set_tenant_context
+        rows = (await session.execute(
+            select(User).where(User.firebase_uid == ctx.uid)
+        )).scalars().all()
+        for u in rows:
+            u.first_login_completed = True
+        tid = ctx.institution_id
+        if tid:
+            await bump_entitlement_version(session, tid)
+        await session.commit()
+    return {"success": True, "message": "Password changed"}

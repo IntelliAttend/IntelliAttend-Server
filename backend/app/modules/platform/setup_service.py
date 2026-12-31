@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_session_factory
@@ -614,9 +614,17 @@ async def reset_operator_password(
         user = await session.get(User, user_id)
         if user is None or user.institution_id != institution_id or not user.firebase_uid:
             raise HTTPException(status_code=404, detail={"error_code": "OPERATOR_NOT_FOUND"})
+
+        # Cross-tenant firebase_uid check (SECURITY DEFINER bypasses RLS)
+        uid_count = (await session.execute(
+            text("SELECT count_users_by_firebase_uid(:uid)"), {"uid": user.firebase_uid}
+        )).scalar()
+        if uid_count and uid_count > 1:
+            raise HTTPException(status_code=409, detail={"error_code": "SHARED_ACCOUNT"})
+
         password = BoardAdminService._generate_temp_password()
-        firebase_auth.update_user(user.firebase_uid, password=password)
-        if not BoardAdminService._verify_firebase_credentials(user.email, password):
+        await asyncio.to_thread(firebase_auth.update_user, user.firebase_uid, password=password)
+        if not await asyncio.to_thread(BoardAdminService._verify_firebase_credentials, user.email, password):
             raise HTTPException(status_code=502, detail={"error_code": "CREDENTIAL_VERIFICATION_FAILED"})
         await record_audit(
             session, actor_id=actor_id, actor_email=actor_email,

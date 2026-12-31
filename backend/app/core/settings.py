@@ -514,6 +514,42 @@ def _validate_admission_types(value: Any) -> list[str]:
     return cleaned
 
 
+ADMISSION_EDIT_LOCK_AREAS: tuple[str, ...] = (
+    "admission_number",
+    "roll_number",
+    "admission_dates",
+    "student_contact",
+    "course_placement",
+    "hostel_transport",
+    "guardians",
+    "addresses",
+    "additional_info",
+    "medical",
+    "siblings",
+    "office_use",
+    "documents",
+    "family_photos",
+    "notes",
+    "fee_record",
+)
+
+
+def _validate_admission_edit_locks(value: Any) -> dict[str, bool]:
+    if not isinstance(value, dict):
+        raise InvalidSettingValueError("admission_edit_locks must be an object")
+    unknown = set(value) - set(ADMISSION_EDIT_LOCK_AREAS)
+    if unknown:
+        raise InvalidSettingValueError(
+            f"Unknown admission edit lock areas: {', '.join(sorted(unknown))}"
+        )
+    out: dict[str, bool] = {}
+    for key, locked in value.items():
+        if not isinstance(locked, bool):
+            raise InvalidSettingValueError(f"admission_edit_locks.{key} must be a boolean")
+        out[key] = locked
+    return out
+
+
 def _validate_admission_services(value: Any) -> list[str]:
     """Enabled admission categories/services (e.g. DayScholar, Residential).
 
@@ -837,6 +873,16 @@ REGISTRY: dict[str, SettingSpec] = {
                 "the office can pick."
             ),
             validator=_validate_admission_services,
+        ),
+        SettingSpec(
+            key="admission_edit_locks",
+            value_type=SettingType.JSON,
+            default={},
+            description=(
+                "Admin-controlled read-only areas on the admission edit screen. "
+                "A true value locks that area (direct text display, backend refuses changes)."
+            ),
+            validator=_validate_admission_edit_locks,
         ),
     )
 }

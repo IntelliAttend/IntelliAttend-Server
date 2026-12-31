@@ -432,7 +432,7 @@ def _portal_tenant(ctx: AuthContext, institution_id: str | None) -> str:
     tenant = _tenant(ctx)
     if institution_id and institution_id != tenant:
         raise HTTPException(status_code=403, detail={"error_code": "TENANT_MISMATCH"})
-    if ctx.role not in ("admin", "principal", "super_admin"):
+    if Permission.STUDENT_EXPENSES_MANAGE not in ctx.permissions:
         raise HTTPException(status_code=403, detail={"error_code": "PORTAL_ADMIN_REQUIRED"})
     return tenant
 

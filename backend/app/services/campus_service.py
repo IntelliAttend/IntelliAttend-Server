@@ -97,6 +97,16 @@ class CampusService:
         stmt = scope_select(select(Campus), Campus)
         if active_only:
             stmt = stmt.where(Campus.is_active.is_(True))
+        # Branch-scoped users only see the campuses assigned to them; an
+        # institution-wide role has accessible_campus_ids = None (all).
+        from sqlalchemy import false
+
+        from app.core.tenancy.context import get_tenant_context
+
+        ctx = get_tenant_context()
+        accessible = getattr(ctx, "accessible_campus_ids", None) if ctx else None
+        if accessible is not None:
+            stmt = stmt.where(Campus.id.in_(accessible) if accessible else false())
         rows = (await session.execute(stmt.order_by(Campus.code))).scalars().all()
         return [
             {

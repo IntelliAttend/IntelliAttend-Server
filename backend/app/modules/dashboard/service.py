@@ -29,29 +29,33 @@ class DashboardService:
             # ADMIN-001: every headline count must be scoped to the caller's
             # institution. These were the only dashboard queries still using
             # bare selects, so two tenants saw each other's totals.
-            total_students = (
-                await session.scalar(
-                    scope_select(
-                        select(func.count(User.id)).where(
-                            User.role == "student", User.is_active == True
-                        ),
-                        User,
-                    )
-                )
-                or 0
+            from app.core.tenancy.campus_scope import (
+                staff_user_clause,
+                student_user_clause,
             )
 
-            total_faculty = (
-                await session.scalar(
-                    scope_select(
-                        select(func.count(User.id)).where(
-                            User.role == "faculty", User.is_active == True
-                        ),
-                        User,
-                    )
-                )
-                or 0
+            student_cond = student_user_clause()
+            faculty_cond = staff_user_clause()
+
+            student_stmt = scope_select(
+                select(func.count(User.id)).where(
+                    User.role == "student", User.is_active == True
+                ),
+                User,
             )
+            if student_cond is not None:
+                student_stmt = student_stmt.where(student_cond)
+            total_students = (await session.scalar(student_stmt)) or 0
+
+            faculty_stmt = scope_select(
+                select(func.count(User.id)).where(
+                    User.role == "faculty", User.is_active == True
+                ),
+                User,
+            )
+            if faculty_cond is not None:
+                faculty_stmt = faculty_stmt.where(faculty_cond)
+            total_faculty = (await session.scalar(faculty_stmt)) or 0
 
             active_sessions = (
                 await session.scalar(

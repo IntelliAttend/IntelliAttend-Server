@@ -12,6 +12,8 @@ class CreateSectionRequest(BaseModel):
     program_id: str | None = None
     academic_year: str = Field(..., min_length=4, max_length=9)
     semester: str = Field(..., min_length=1, max_length=20)
+    capacity: int | None = Field(None, ge=0)
+    color: str | None = Field(None, pattern=r"^#[0-9a-fA-F]{6}$")
 
 
 class UpdateSectionRequest(BaseModel):
@@ -23,6 +25,8 @@ class UpdateSectionRequest(BaseModel):
     program_id: str | None = None
     academic_year: str | None = Field(None, min_length=4, max_length=9)
     semester: str | None = Field(None, min_length=1, max_length=20)
+    capacity: int | None = Field(None, ge=0)
+    color: str | None = Field(None, pattern=r"^#[0-9a-fA-F]{6}$")
 
 
 class SectionResponse(BaseModel):
@@ -34,6 +38,10 @@ class SectionResponse(BaseModel):
     batch_id: int | None = None
     academic_year: str
     semester: str
+    capacity: int | None = None
+    color: str | None = None
     student_count: int = 0
+    #: Active students whose profile is currently allotted to this section.
+    roster_count: int = 0
     created_at: str | None = None
     updated_at: str | None = None

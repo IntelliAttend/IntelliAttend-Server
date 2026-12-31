@@ -77,6 +77,8 @@ class Section(Base):
         Integer, ForeignKey("admission_batches.id", ondelete="SET NULL"), nullable=True
     )
     capacity: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Accent colour shown on the section allotment box (hex like #0d9488).
+    color: Mapped[str | None] = mapped_column(String(20), nullable=True)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
