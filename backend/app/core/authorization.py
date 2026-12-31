@@ -92,6 +92,8 @@ class AuthContext(BaseModel):
     #: authentication. Used for recent-authentication checks (e.g. reopening a
     #: submitted paper). Never derived from ``iat``.
     auth_time: int | None = None
+    first_login_completed: bool = True
+    must_change_password: bool = False
 
     model_config = {"from_attributes": True}
 
@@ -951,6 +953,23 @@ def authorize(
                     },
                 )
 
+        # Forced first-login password change gate.
+        first_login_completed = bool(getattr(user, "first_login_completed", True))
+        ctx.first_login_completed = first_login_completed
+        ctx.must_change_password = not first_login_completed
+        if not first_login_completed:
+            _allowed = {
+                "/api/v1/auth/change-password",
+                "/api/v1/me",
+                "/api/v1/me/context",
+                "/api/v1/auth/logout",
+            }
+            if request.url.path not in _allowed:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail={"error_code": "PASSWORD_CHANGE_REQUIRED"},
+                )
+
         # Attach to request state, for the observability and audit layers.
         request.state.user_id = ctx.user_id
         request.state.user_role = ctx.role
@@ -1119,6 +1138,7 @@ async def _build_auth_context(user: Any, decoded: dict) -> AuthContext:
         name=user.name,
         role=user.role,
         institution_id=user.institution_id,
+        first_login_completed=bool(getattr(user, "first_login_completed", True)),
         organization_id=getattr(get_tenant_context(), "organization_id", None),
         org_role=getattr(get_tenant_context(), "org_role", None),
         department_id=getattr(user, "department_id", None),

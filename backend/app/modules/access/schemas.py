@@ -84,6 +84,8 @@ class MyAccessResponse(BaseModel):
     stock_location_id: str | None = None
     modules: list[str] = Field(default_factory=list)
     capabilities: list[str] = Field(default_factory=list)
+    first_login_completed: bool = True
+    must_change_password: bool = False
 
 
 class SaveRoleRequest(BaseModel):
@@ -197,3 +199,41 @@ class RoleTemplateResponse(BaseModel):
 class RoleTemplateListResponse(BaseModel):
     model_config = ConfigDict(frozen=True)
     templates: list[RoleTemplateResponse]
+
+
+class CreateInvitationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: str = Field(..., min_length=3, max_length=255)
+    name: str | None = Field(None, max_length=120)
+    role_key: str = Field(..., min_length=3, max_length=40, pattern=r"^[a-z][a-z0-9_]{2,39}$")
+    scope_type: str | None = Field(None, pattern=r"^(department|section|program|campus|hostel|stock_location)$")
+    scope_id: str | None = Field(None, max_length=64)
+    campus_ids: list[str] = Field(default_factory=list)
+    confirm_high_privilege: bool = False
+    expires_in_hours: int = Field(72, ge=1, le=168)
+
+
+class InvitationResponse(BaseModel):
+    id: str
+    institution_id: str
+    email: str
+    name: str | None = None
+    role_key: str
+    scope_type: str | None = None
+    scope_id: str | None = None
+    campus_ids: list[str] = Field(default_factory=list)
+    expires_at: datetime
+    accepted_at: datetime | None = None
+    revoked_at: datetime | None = None
+    created_at: datetime
+    invite_token: str | None = None
+
+
+class AcceptInvitationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    token: str = Field(..., min_length=10)
+
+
+class InvitationListResponse(BaseModel):
+    items: list[InvitationResponse]
+    total: int

@@ -179,10 +179,10 @@
 ### Phase 4 Execution Evidence Log
 | Pass # | Command | Result | Pass/Fail Count | Notes |
 |---|---|---|---|---|
-| 1 | | | | |
-| 2 | | | | |
-| 3 | | | | |
-| 4 | | | | |
+| 1 | npx vitest run | PASS | 357 passed | AdminPanel 39ce869c |
+| 2 | npm run check:roles | PASS | 0 violations | /dashboard/access |
+| 3 | live :8010 contract verification | PASS | 200 | OpenAPI routes |
+| 4 | live smoke :8010 + :5174 | PASS | 200 | AdminPanel served |
 
 ## Phase 5 — Provisioning Any Role
 **Gate: Phase 4 merged**
@@ -206,13 +206,13 @@
 
 ### Review Gate: Security review before Phase 6
 
-### Phase 5 Execution Evidence Log
+### Phase 5A Execution Evidence Log
 | Pass # | Command | Result | Pass/Fail Count | Notes |
 |---|---|---|---|---|
-| 1 | | | | |
-| 2 | | | | |
-| 3 | | | | |
-| 4 | | | | |
+| 1 | ruff check + pytest phase2/phase3/phase5 -vv | PASS | 22 passed | 0 errors |
+| 2 | alembic round-trip + pytest access/ --run-integration -vv | PASS | 47 passed | 0 failed, 0 skipped |
+| 3 | pytest time_kernel/test_calendar_admin.py --run-integration -q | PASS | 31 passed | 0 failures |
+| 4 | live smoke :8010 OpenAPI + health | PASS | 200 | invitations + change-password exposed |
 
 ## Phase 6 — Safety & Polish
 **Gate: Phase 5 merged**

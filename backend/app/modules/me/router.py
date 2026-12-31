@@ -808,6 +808,8 @@ async def my_context(
         "organization": organization,
         "active_institution_id": active_institution_id,
         "active_unit_type": active_unit_type,
+        "first_login_completed": getattr(ctx, "first_login_completed", True),
+        "must_change_password": getattr(ctx, "must_change_password", False),
         "accessible_institutions": accessible_institutions,
     }
 

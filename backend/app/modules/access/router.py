@@ -13,6 +13,7 @@ from app.models.platform_audit import PlatformAuditEvent
 from app.models.user import User
 from app.modules.access import schemas
 from app.modules.access.dependencies import LEGACY_PERSONA
+from app.modules.access.invitations_service import InvitationsService
 from app.modules.access.service import AccessService
 from app.modules.platform import roles_service
 from app.modules.platform.service import record_audit
@@ -212,7 +213,14 @@ async def provision_staff_credentials(
             _tenant(ctx), body.model_dump(), actor_id=ctx.user_id
         )
     except ValueError as exc:
-        code = status.HTTP_409_CONFLICT if str(exc) == "EMAIL_EXISTS" else status.HTTP_400_BAD_REQUEST
+        if str(exc) in ("EMAIL_EXISTS", "CONFIRMATION_REQUIRED", "HIGH_PRIVILEGE_CONFIRMATION_REQUIRED"):
+            code = status.HTTP_409_CONFLICT
+        elif str(exc) == "ROLE_NOT_FOUND":
+            code = status.HTTP_404_NOT_FOUND
+        elif str(exc) in ("SUPER_ADMIN_NOT_ALLOWED", "INSUFFICIENT_PRIVILEGES"):
+            code = status.HTTP_403_FORBIDDEN
+        else:
+            code = status.HTTP_400_BAD_REQUEST
         raise HTTPException(status_code=code, detail=str(exc)) from exc
 
 
@@ -557,6 +565,7 @@ async def get_access_audit_log(
             "ROLE_CAPABILITIES_SAVED", "ROLE_ASSIGNED", "ROLE_UNASSIGNED",
             "ROLE_CLONED", "ROLE_RESET_TO_DEFAULT",
             "STAFF_PROVISIONED", "STAFF_REVOKED", "STAFF_PASSWORD_RESET",
+            "STAFF_INVITED", "STAFF_INVITATION_REVOKED", "STAFF_INVITATION_ACCEPTED",
             "USER_CAMPUS_UPDATED",
             "ROLE_CREATED", "ROLE_UPDATED", "ROLE_DELETED",
             "ROLE_PERMISSIONS_CHANGED", "ROLE_CAPABILITIES_CHANGED",
@@ -638,6 +647,9 @@ async def reset_access_user_password(
         if not await asyncio.to_thread(BoardAdminService._verify_firebase_credentials, user.email, password):
             raise HTTPException(status_code=502, detail={"error_code": "CREDENTIAL_VERIFICATION_FAILED"})
 
+        user.first_login_completed = False
+        await bump_entitlement_version(session, tid)
+
         await record_audit(
             session, actor_id=ctx.user_id, actor_email=ctx.email,
             institution_id=tid, action="STAFF_PASSWORD_RESET",
@@ -645,6 +657,73 @@ async def reset_access_user_password(
         )
         await session.commit()
         return {"user_id": user_id, "email": user.email, "temporary_password": password}
+
+
+
+# ── Staff invitations (Phase 5) ─────────────────────────────────────────
+
+@router.post("/invitations", status_code=status.HTTP_201_CREATED)
+async def create_invitation(
+    body: schemas.CreateInvitationRequest,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.USER_MANAGE, Permission.ACCESS_ASSIGN])),
+):
+    tid = _tenant(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        try:
+            result = await InvitationsService.create_invitation(
+                session, tid, body.model_dump(), ctx.user_id
+            )
+        except ValueError as exc:
+            code = status.HTTP_409_CONFLICT if str(exc) == "CONFIRMATION_REQUIRED" else (
+                status.HTTP_404_NOT_FOUND if str(exc) == "ROLE_NOT_FOUND" else status.HTTP_400_BAD_REQUEST
+            )
+            raise HTTPException(status_code=code, detail=str(exc)) from exc
+        return result
+
+
+@router.get("/invitations")
+async def list_invitations(
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.USER_MANAGE])),
+):
+    tid = _tenant(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await InvitationsService.list_invitations(session, tid, limit, offset)
+
+
+@router.delete("/invitations/{invitation_id}")
+async def revoke_invitation(
+    invitation_id: str,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.USER_MANAGE])),
+):
+    tid = _tenant(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        await InvitationsService.revoke_invitation(session, tid, invitation_id, ctx.user_id)
+        return {"success": True, "message": "Invitation revoked"}
+
+
+@router.post("/invitations/accept")
+async def accept_invitation(
+    body: schemas.AcceptInvitationRequest,
+    ctx: AuthContext = Depends(authorize()),
+):
+    from app.core.tenancy.context import get_tenant_context, set_platform_context
+    prev = get_tenant_context()
+    set_platform_context(user_id=ctx.user_id)
+    try:
+        factory = get_session_factory()
+        async with factory() as session:
+            result = await InvitationsService.accept_invitation(
+                session, body.token, ctx.uid, ctx.email
+            )
+            return result
+    finally:
+        from app.core.tenancy.context import set_tenant_context
+        set_tenant_context(prev)
 
 
 @router.get("/me", response_model=schemas.MyAccessResponse)

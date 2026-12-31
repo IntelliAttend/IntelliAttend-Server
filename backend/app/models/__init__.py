@@ -253,6 +253,7 @@ from app.models.student_expenses import (
     StudentExpenseTransaction,
     StudentPayback,
 )
+from app.models.staff_invitation import StaffInvitation
 from app.models.student_note import StudentNote
 from app.models.student_profile import StudentProfile
 from app.models.support_session import PlatformSupportSession

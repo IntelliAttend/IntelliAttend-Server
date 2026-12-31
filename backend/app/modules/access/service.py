@@ -21,6 +21,7 @@ from app.models.inventory import StockLocation
 from app.models.role_capability import RoleCapability
 from app.models.user import User
 from app.models.user_role_assignment import UserRoleAssignment
+from app.modules.platform.service import record_audit
 from app.services.admin.board_admin_service import BoardAdminService
 
 
@@ -541,6 +542,9 @@ class AccessService:
             else:
                 persona = fallback_persona
 
+            user_row = await session.get(User, user_id)
+            first_login_completed = bool(getattr(user_row, "first_login_completed", True)) if user_row is not None else True
+
             return {
                 "tenant_id": institution_id,
                 "user_id": user_id,
@@ -550,9 +554,10 @@ class AccessService:
                 "accessible_campuses": accessible_campuses,
                 "modules": sorted(str(m) for m in modules),
                 "capabilities": sorted(str(c) for c in capabilities),
+                "first_login_completed": first_login_completed,
+                "must_change_password": not first_login_completed,
             }
 
-    PROVISIONABLE_ROLES = frozenset({"admission_clerk"})
     # users.role has a legacy CHECK constraint; the real authority comes from
     # UserRole + InstitutionRolePermission with use_static_floor=False.
     PROVISION_LEGACY_ROLE = "staff"
@@ -569,58 +574,65 @@ class AccessService:
             raise ValueError("INVALID_CREDENTIALS")
         await assert_tenant_live(institution_id)
 
+        from app.modules.platform import roles_service
+
         factory = get_session_factory()
         with tenant_scope(institution_id, role="admin", status="active"):
           async with factory() as session:
+            # Tenant-scoped email collision.
             if (
-                await session.execute(select(User.id).where(User.email == email))
+                await session.execute(
+                    select(User.id).where(User.email == email, User.institution_id == institution_id)
+                )
             ).scalar_one_or_none():
                 raise ValueError("EMAIL_EXISTS")
 
-            from app.core.tenancy.campus_scope import ALL_CAMPUS_ROLES
+            # Role must exist and be active.
+            role_def = await session.get(InstitutionRole, (institution_id, role_key))
+            if role_def is None:
+                raise ValueError("ROLE_NOT_FOUND")
+            if not role_def.is_active:
+                raise ValueError("ROLE_INACTIVE")
+            if role_key == "super_admin":
+                raise ValueError("SUPER_ADMIN_NOT_ALLOWED")
 
             campus_ids = await AccessService._validate_campuses(
                 session, institution_id, data.get("campus_ids")
             )
-            if role_key not in ALL_CAMPUS_ROLES and not campus_ids:
+            from app.core.tenancy.campus_scope import ALL_CAMPUS_ROLES
+            if role_key not in ALL_CAMPUS_ROLES and role_def.scope_class != "institution" and not campus_ids:
                 raise ValueError("CAMPUS_REQUIRED")
 
-            # Ensure the role definition exists for institutions seeded before
-            # admission_clerk was introduced.
-            if (
-                await session.get(InstitutionRole, (institution_id, role_key))
-            ) is None:
-                session.add(InstitutionRole(
-                    institution_id=institution_id, role_key=role_key,
-                    name="Admission Clerk",
-                    description="Data-entry only: admission:view + admission:submit.",
-                    scope_class="institution", axis="academic",
-                    use_static_floor=False, is_system=True, rank=45,
-                    created_by=actor_id, updated_by=actor_id,
-                ))
-                for perm in (Permission.ADMISSION_VIEW.value, Permission.ADMISSION_SUBMIT.value):
-                    session.add(InstitutionRolePermission(
-                        institution_id=institution_id, role_key=role_key,
-                        permission=perm, allowed=True, updated_by=actor_id,
-                    ))
+            role_perms = {
+                r.permission: r.allowed
+                for r in (await session.execute(
+                    select(InstitutionRolePermission).where(
+                        InstitutionRolePermission.institution_id == institution_id,
+                        InstitutionRolePermission.role_key == role_key,
+                    )
+                )).scalars().all()
+            }
 
-            # High-privilege confirmation: if the target role grants role:manage,
-            # require explicit confirm_high_privilege=True before proceeding.
-            role_def = await session.get(InstitutionRole, (institution_id, role_key))
-            is_high_privilege = False
-            if role_def is not None:
-                role_perms = {
-                    r.permission: r.allowed
-                    for r in (await session.execute(
-                        select(InstitutionRolePermission).where(
-                            InstitutionRolePermission.institution_id == institution_id,
-                            InstitutionRolePermission.role_key == role_key,
-                        )
-                    )).scalars().all()
-                }
-                is_high_privilege = role_perms.get("role:manage", False) or role_perms.get("access:assign", False)
+            # Two-Door Anti-Escalation.
+            if actor_id is not None:
+                actor_perms, actor_max_rank, actor_scope = await roles_service._resolve_actor_context(
+                    session, institution_id, actor_id
+                )
+            else:
+                actor_perms, actor_max_rank, actor_scope = frozenset(p.value for p in Permission), 100, None
+            roles_service._check_anti_escalation(
+                actor_perms=actor_perms,
+                actor_max_rank=actor_max_rank,
+                actor_scope=actor_scope,
+                granted_permissions=role_perms,
+                target_rank=role_def.rank,
+                target_scope_class=role_def.scope_class,
+            )
+
+            # High-privilege confirmation.
+            is_high_privilege = bool(role_perms.get("role:manage", False) or role_perms.get("access:assign", False))
             if is_high_privilege and not data.get("confirm_high_privilege"):
-                raise ValueError("HIGH_PRIVILEGE_CONFIRMATION_REQUIRED")
+                raise ValueError("CONFIRMATION_REQUIRED")
 
             temp_password = BoardAdminService._generate_temp_password()
             try:
@@ -642,6 +654,7 @@ class AccessService:
                     id=user_id, institution_id=institution_id, email=email,
                     name=name, role=AccessService.PROVISION_LEGACY_ROLE,
                     firebase_uid=fb_user.uid, auth_status="active", is_active=True,
+                    first_login_completed=False,
                 ))
                 session.add(UserRole(
                     id=f"ur_{uuid.uuid4().hex[:20]}", institution_id=institution_id,
@@ -649,6 +662,11 @@ class AccessService:
                 ))
                 await AccessService._replace_user_campuses(
                     session, institution_id, user_id, campus_ids, actor_id
+                )
+                await record_audit(
+                    session, actor_id=actor_id, actor_email=None,
+                    institution_id=institution_id, action="STAFF_PROVISIONED",
+                    detail={"user_id": user_id, "email": email, "role_key": role_key},
                 )
                 await bump_entitlement_version(session, institution_id)
                 await session.commit()
