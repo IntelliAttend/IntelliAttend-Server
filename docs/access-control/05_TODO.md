@@ -214,6 +214,22 @@
 | 3 | pytest time_kernel/test_calendar_admin.py --run-integration -q | PASS | 31 passed | 0 failures |
 | 4 | live smoke :8010 OpenAPI + health | PASS | 200 | invitations + change-password exposed |
 
+### Phase 5B Execution Evidence Log (AdminPanel 84084160, verified)
+| Pass # | Command | Result | Pass/Fail Count | Notes |
+|---|---|---|---|---|
+| 1 | npm run check:roles + tsc -b + eslint | PASS | 0 violations, 22 occurrences | 0 errors |
+| 2 | npm test | PASS | 363 passed | +6 new Phase5 tests |
+| 3 | npm run build | PASS | success | bundle built |
+| 4 | live :5174 smoke | PASS | 200 | /change-password, /accept-invitation |
+
+### Phase 6A Execution Evidence Log
+| Pass # | Command | Result | Pass/Fail Count | Notes |
+|---|---|---|---|---|
+| 1 | ruff check + pytest phase6 -vv | PASS | 12 passed | 0 errors |
+| 2 | pytest tests/access/ --run-integration -vv | PASS | 53 passed | 0 failed, 0 skipped |
+| 3 | pytest time_kernel/test_calendar_admin.py --run-integration -q | PASS | 31 passed | hot-path constant |
+| 4 | live smoke :8010 | PASS | 200 | effective-access mounted |
+
 ## Phase 6 — Safety & Polish
 **Gate: Phase 5 merged**
 

@@ -52,6 +52,14 @@ logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
+class PermissionScope:
+    """A permission's reach: (scope_type, scope_id). institution/None = all."""
+
+    scope_type: str
+    scope_id: str | None = None
+
+
+@dataclass(frozen=True)
 class RoleAssignment:
     """A person holds a role, over a scope."""
 
@@ -72,6 +80,7 @@ class EffectiveAccess:
 
     roles: tuple[RoleAssignment, ...] = ()
     permissions: frozenset[str] = frozenset()
+    permission_scopes: dict[str, frozenset[PermissionScope]] = field(default_factory=dict)
     #: True when the access came from the platform's static map rather than
     #: the institution's own role configuration.
     from_static_map: bool = False
@@ -80,6 +89,26 @@ class EffectiveAccess:
     def has(self, permission: Permission | str) -> bool:
         value = permission.value if isinstance(permission, Permission) else permission
         return value in self.permissions
+
+    def has_permission_for_scope(self, permission: Permission | str, target_scope: PermissionScope | None = None) -> bool:
+        value = permission.value if isinstance(permission, Permission) else permission
+        scopes = self.permission_scopes.get(value, frozenset())
+        if PermissionScope("institution", None) in scopes:
+            return True
+        if target_scope is None:
+            return bool(scopes)
+        return target_scope in scopes
+
+    def allowed_campus_ids_for(self, permission: Permission | str) -> set[str] | None:
+        value = permission.value if isinstance(permission, Permission) else permission
+        scopes = self.permission_scopes.get(value, frozenset())
+        if PermissionScope("institution", None) in scopes:
+            return None
+        ids: set[str] = set()
+        for scope in scopes:
+            if scope.scope_type == "campus" and scope.scope_id:
+                ids.add(scope.scope_id)
+        return ids
 
     @property
     def role_keys(self) -> tuple[str, ...]:
@@ -245,6 +274,7 @@ def _static_access(
     return EffectiveAccess(
         roles=(RoleAssignment(role_key=role, scope_class=scope_class_for_role(role)),),
         permissions=frozenset(granted),
+        permission_scopes={p: frozenset({PermissionScope("institution", None)}) for p in granted},
         from_static_map=True,
         evidence={"role": role, "ceiling": len(ceiling)},
     )
@@ -386,11 +416,40 @@ async def _resolve_access_core(
         # institution has no role configuration at all). Today's behaviour.
         return _static_access(role, modules)
 
+    # User's campus assignments (for intersection; never widening).
+    from app.models.user_campus import UserCampus
+    campus_rows = (
+        await session.execute(
+            select(UserCampus.campus_id).where(
+                UserCampus.user_id == user_id,
+                UserCampus.institution_id == institution_id,
+            )
+        )
+    ).scalars().all()
+    user_campuses = {str(c) for c in campus_rows}
+
+    def _scopes_for_assignment(assignment, definition) -> set[PermissionScope]:
+        st = assignment.scope_type
+        sid = assignment.scope_id
+        if st is None:
+            # institution-scoped role defaults to institution-wide scope.
+            return {PermissionScope("institution", None)}
+        if st == "campus":
+            if sid is None:
+                return set()
+            if user_campuses:
+                if sid in user_campuses:
+                    return {PermissionScope("campus", sid)}
+                return set()
+            return {PermissionScope("campus", sid)}
+        return {PermissionScope(st, sid)}
+
     granted: set[str] = set()
     withheld: set[str] = set()
     resolved_roles: list[RoleAssignment] = []
     axes: set[str] = set()
     use_static_floor = True
+    scopes_by_perm: dict[str, set[PermissionScope]] = {}
 
     for assignment in assignments:
         definition = definitions.get(assignment.role_key)
@@ -408,11 +467,13 @@ async def _resolve_access_core(
                 expires_at=assignment.expires_at,
             )
         )
+        role_scopes = _scopes_for_assignment(assignment, definition)
         for permission, allowed in definition["permissions"].items():
             if not allowed:
                 withheld.add(permission)
             elif permission in ceiling:
                 granted.add(permission)
+                scopes_by_perm.setdefault(permission, set()).update(role_scopes)
 
     # A custom role with use_static_floor=false grants exactly what the
     # operator defined — nothing is inherited from the hardcoded map. This is
@@ -420,27 +481,38 @@ async def _resolve_access_core(
     if use_static_floor:
         static = {p.value for p in _static_permissions(role)} & ceiling
         granted |= static - withheld
+        for p in static - withheld:
+            scopes_by_perm.setdefault(p, set()).add(PermissionScope("institution", None))
 
     # Anti-lockout safety floor for the tenant admin role: even with
     # use_static_floor=False, the three admin-control permissions can never
     # be stripped (prevents locking every admin out of role management).
     if "admin" in {a.role_key for a in assignments} and not use_static_floor:
         from app.modules.platform.roles_service import ADMIN_ANTI_LOCKOUT_PERMISSIONS
-        granted |= (ADMIN_ANTI_LOCKOUT_PERMISSIONS & set(ceiling))
+        for p in (ADMIN_ANTI_LOCKOUT_PERMISSIONS & set(ceiling)):
+            granted.add(p)
+            scopes_by_perm.setdefault(p, set()).add(PermissionScope("institution", None))
 
     overrides = await _load_user_overrides(session, user_id, institution_id)
     for permission, allowed in overrides.items():
         if allowed:
             if permission in ceiling:
                 granted.add(permission)
+                scopes_by_perm.setdefault(permission, set()).add(PermissionScope("institution", None))
         else:
             granted.discard(permission)
+            scopes_by_perm.pop(permission, None)
 
     granted -= withheld
+    for p in withheld:
+        scopes_by_perm.pop(p, None)
+
+    permission_scopes = {p: frozenset(scopes_by_perm.get(p, {PermissionScope("institution", None)})) for p in granted}
 
     return EffectiveAccess(
         roles=tuple(resolved_roles),
         permissions=frozenset(granted),
+        permission_scopes=permission_scopes,
         from_static_map=False,
         evidence={
             "roles": [r.role_key for r in resolved_roles],
@@ -491,9 +563,11 @@ async def resolve_access(
     if not denies:
         return access
     permissions = apply_capability_denies(access.permissions, denies)
+    new_scopes = {p: access.permission_scopes[p] for p in permissions if p in access.permission_scopes}
     return EffectiveAccess(
         roles=access.roles,
         permissions=permissions,
+        permission_scopes=new_scopes,
         from_static_map=access.from_static_map,
         evidence={**access.evidence, "capability_denies": sorted(denies)},
     )
@@ -511,4 +585,5 @@ __all__ = [
     "ScopeClass",
     "module_ceiling",
     "resolve_access",
+    "PermissionScope",
 ]

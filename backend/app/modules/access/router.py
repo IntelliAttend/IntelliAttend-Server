@@ -545,6 +545,10 @@ async def get_effective_access(
             "roles": [r.role_key for r in access.roles],
             "from_static_map": access.from_static_map,
             "evidence": access.evidence,
+            "permission_scopes": {
+                perm: [{"scope_type": sc.scope_type, "scope_id": sc.scope_id} for sc in scopes]
+                for perm, scopes in access.permission_scopes.items()
+            },
         }
 
 

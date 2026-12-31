@@ -283,6 +283,7 @@ async def test_staff_invitations_rls_tenant_isolation(pg_async_session):
     set_tenant_context(TenantContext(tenant_id=slugB, role="admin", status="active", user_id="admin"))
     # query staff_invitations as app role? session already connected as admin/postgres? pg_async_session uses same connection (admin). RLS not enforced for table owner.
     # Instead test via SET LOCAL app.current_institution_id and current_platform false
+    await pg_async_session.execute(text("SET LOCAL ROLE intelliattend_app"))
     await pg_async_session.execute(text(f"SET LOCAL app.current_institution_id = '{slugB}'"))
     await pg_async_session.execute(text("SET LOCAL app.current_platform = 'false'"))
     rows = (await pg_async_session.execute(text("SELECT count(*) FROM staff_invitations WHERE institution_id=:i"), {"i": slugA})).scalar()

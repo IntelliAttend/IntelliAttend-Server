@@ -94,8 +94,9 @@ class AuthContext(BaseModel):
     auth_time: int | None = None
     first_login_completed: bool = True
     must_change_password: bool = False
+    permission_scopes: dict[str, frozenset] = Field(default_factory=dict)
 
-    model_config = {"from_attributes": True}
+    model_config = {"from_attributes": True, "arbitrary_types_allowed": True}
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -586,6 +587,7 @@ def authorize(
     permissions: list[Permission] | None = None,
     require_active: bool = True,
     platform_admin: bool = False,
+    target_scope: Any = None,
 ) -> Callable:
     """Unified authorization dependency.
 
@@ -970,6 +972,32 @@ def authorize(
                     detail={"error_code": "PASSWORD_CHANGE_REQUIRED"},
                 )
 
+        # Scope-bound enforcement (Phase 6 Option A).
+        if target_scope is not None and permissions:
+            from app.core.tenancy.access import PermissionScope
+
+            resolved_target = target_scope
+            if callable(resolved_target):
+                try:
+                    resolved_target = resolved_target(request)
+                except TypeError:
+                    resolved_target = resolved_target()
+            if isinstance(resolved_target, dict):
+                resolved_target = PermissionScope(
+                    resolved_target.get("scope_type", "institution"),
+                    resolved_target.get("scope_id"),
+                )
+            for perm in permissions:
+                scopes = ctx.permission_scopes.get(perm.value, frozenset())
+                # institution-wide always ok
+                if PermissionScope("institution", None) in scopes:
+                    continue
+                if resolved_target not in scopes:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail={"error_code": "SCOPE_VIOLATION"},
+                    )
+
         # Attach to request state, for the observability and audit layers.
         request.state.user_id = ctx.user_id
         request.state.user_role = ctx.role
@@ -1091,13 +1119,11 @@ async def _resolve_permissions(
             )
         if ctx is not None and access.roles:
             ctx.scope_class = access.roles[0].scope_class
-            # The resolved institution role is the authority, so its persona
-            # (e.g. "exam_cell") drives persona capabilities — not the legacy
-            # users.role. Left None when the tenant has not defined its own
-            # roles, so legacy behaviour is unchanged.
             first_role = access.roles[0].role_key
             if first_role:
                 ctx.persona = first_role
+        if ctx is not None:
+            ctx.permission_scopes = access.permission_scopes
         return sorted(access.permissions)
     except Exception:
         # Fail closed. A resolver failure must never widen access.
