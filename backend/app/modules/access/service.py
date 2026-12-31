@@ -176,7 +176,8 @@ class AccessService:
         factory = get_session_factory()
         async with factory() as session:
             query = select(User.id, User.email, User.name, User.role).where(
-                User.institution_id == institution_id, User.is_active.is_(True)
+                User.institution_id == institution_id, User.is_active.is_(True),
+                User.role != "super_admin",
             )
             term = (search or "").strip()
             if term:
@@ -594,6 +595,8 @@ class AccessService:
             if not role_def.is_active:
                 raise ValueError("ROLE_INACTIVE")
             if role_key == "super_admin":
+                raise ValueError("SUPER_ADMIN_NOT_ALLOWED")
+            if getattr(role_def, "scope_class", None) == "platform":
                 raise ValueError("SUPER_ADMIN_NOT_ALLOWED")
 
             campus_ids = await AccessService._validate_campuses(

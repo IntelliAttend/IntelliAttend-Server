@@ -78,6 +78,9 @@ ALLOWLIST_SUBSTRINGS = {
     ('modules/students/service.py', 'user.role != "student"'),
     # auth_service
     ('services/auth_service.py', 'user_data.role == "student"'),
+    ('modules/access/service.py', 'User.role != "super_admin"'),
+    ('modules/access/router.py', 'UserRole.role_key != "super_admin"'),
+    ('modules/access/router.py', 'target.role == "super_admin"'),
     # board_admin_service
     ('services/admin/board_admin_service.py', 'User.role == "board"'),
     ('services/admin/board_admin_service.py', 'user.role != "board"'),
@@ -126,6 +129,9 @@ ALLOWLIST_SUBSTRINGS = {
     ('modules/access/router.py', 'fallback_persona=LEGACY_PERSONA.get(ctx.role, ctx.role)'),
     # auth_service
     ('services/auth_service.py', 'user_data.role == "student"'),
+    ('modules/access/service.py', 'User.role != "super_admin"'),
+    ('modules/access/router.py', 'UserRole.role_key != "super_admin"'),
+    ('modules/access/router.py', 'target.role == "super_admin"'),
     # notification fanout
     ('services/notification/notification_fanout_service.py', 'User.role == "faculty"'),
     ('services/notification/notification_fanout_service.py', 'User.role == "student"'),

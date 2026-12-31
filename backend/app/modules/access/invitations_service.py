@@ -46,6 +46,8 @@ class InvitationsService:
             raise ValueError("ROLE_INACTIVE")
         if role_key == "super_admin":
             raise ValueError("SUPER_ADMIN_NOT_ALLOWED")
+        if getattr(role_def, "scope_class", None) == "platform":
+            raise ValueError("SUPER_ADMIN_NOT_ALLOWED")
 
         campus_ids = await AccessService._validate_campuses(session, institution_id, campus_ids)
 

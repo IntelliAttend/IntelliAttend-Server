@@ -76,7 +76,7 @@ async def list_access_assignments(
         from app.models.user_campus import UserCampus
         rows = (await session.execute(
             select(UserRole, User).join(User, User.id == UserRole.user_id)
-            .where(UserRole.institution_id == tid)
+            .where(UserRole.institution_id == tid, UserRole.role_key != "super_admin", User.role != "super_admin")
             .order_by(User.email, UserRole.granted_at.desc())
             .limit(limit).offset(offset)
         )).all()
@@ -157,9 +157,15 @@ async def create_access_assignment(
     body: schemas.CreateAccessAssignmentRequest,
     ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCESS_ASSIGN])),
 ):
+    if body.role_key == "super_admin":
+        raise HTTPException(status_code=403, detail={"error_code": "SUPER_ADMIN_NOT_ALLOWED"})
     tid = _tenant(ctx)
     factory = get_session_factory()
     async with factory() as session:
+        from app.models.user import User
+        target = await session.get(User, body.user_id)
+        if target is None or target.institution_id != tid or target.role == "super_admin":
+            raise HTTPException(status_code=404, detail={"error_code": "USER_NOT_FOUND"})
         result = await roles_service.assign_role(
             session, institution_id=tid,
             user_id=body.user_id,
@@ -260,6 +266,7 @@ async def list_access_roles(
     factory = get_session_factory()
     async with factory() as session:
         roles = await roles_service.list_roles(session, tid)
+        roles = [r for r in roles if r.get("role_key") != "super_admin" and r.get("scope_class") != "platform"]
         return roles[offset:offset + limit]
 
 
@@ -268,6 +275,8 @@ async def create_access_role(
     body: schemas.SaveRoleRequest,
     ctx: AuthContext = Depends(authorize(permissions=[Permission.ROLE_MANAGE])),
 ):
+    if body.role_key == "super_admin" or body.scope_class == "platform":
+        raise HTTPException(status_code=403, detail={"error_code": "SUPER_ADMIN_NOT_ALLOWED"})
     tid = _tenant(ctx)
     factory = get_session_factory()
     async with factory() as session:
@@ -293,9 +302,17 @@ async def update_access_role(
     body: schemas.SaveRoleRequest,
     ctx: AuthContext = Depends(authorize(permissions=[Permission.ROLE_MANAGE])),
 ):
+    if role_key == "super_admin":
+        raise HTTPException(status_code=403, detail={"error_code": "SUPER_ADMIN_NOT_ALLOWED"})
     tid = _tenant(ctx)
     factory = get_session_factory()
     async with factory() as session:
+        # block platform roles
+        existing = await session.get(__import__("app.models.institution_role", fromlist=["InstitutionRole"]).InstitutionRole, (tid, role_key))
+        if existing is not None and (existing.scope_class == "platform"):
+            raise HTTPException(status_code=403, detail={"error_code": "SUPER_ADMIN_NOT_ALLOWED"})
+        if body.scope_class == "platform":
+            raise HTTPException(status_code=403, detail={"error_code": "SUPER_ADMIN_NOT_ALLOWED"})
         result = await roles_service.save_role(
             session, institution_id=tid,
             role_key=role_key,
@@ -317,9 +334,15 @@ async def delete_access_role(
     role_key: str,
     ctx: AuthContext = Depends(authorize(permissions=[Permission.ROLE_MANAGE])),
 ):
+    if role_key == "super_admin":
+        raise HTTPException(status_code=403, detail={"error_code": "SUPER_ADMIN_NOT_ALLOWED"})
     tid = _tenant(ctx)
     factory = get_session_factory()
     async with factory() as session:
+        from app.models.institution_role import InstitutionRole
+        existing = await session.get(InstitutionRole, (tid, role_key))
+        if existing is not None and existing.scope_class == "platform":
+            raise HTTPException(status_code=403, detail={"error_code": "SUPER_ADMIN_NOT_ALLOWED"})
         result = await roles_service.delete_role(
             session, institution_id=tid, role_key=role_key,
             actor_id=ctx.user_id, actor_email=ctx.email,
@@ -340,6 +363,8 @@ async def clone_access_role(
         source = await session.get(InstitutionRole, (tid, role_key))
         if source is None:
             raise HTTPException(status_code=404, detail={"error_code": "ROLE_NOT_FOUND"})
+        if role_key == "super_admin" or source.scope_class == "platform":
+            raise HTTPException(status_code=403, detail={"error_code": "SUPER_ADMIN_NOT_ALLOWED"})
         new_key = body.new_role_key
         if not new_key:
             raise HTTPException(status_code=400, detail={"error_code": "NEW_KEY_REQUIRED"})
@@ -396,6 +421,8 @@ async def reset_access_role_default(
     factory = get_session_factory()
     async with factory() as session:
         from app.core.rbac.system_roles import SYSTEM_ROLES
+        if role_key == "super_admin":
+            raise HTTPException(status_code=403, detail={"error_code": "SUPER_ADMIN_NOT_ALLOWED"})
         source = next((r for r in SYSTEM_ROLES if r.key == role_key), None)
         if source is None:
             raise HTTPException(status_code=404, detail={"error_code": "NOT_SYSTEM_ROLE"})
@@ -428,9 +455,15 @@ async def update_access_role_capabilities(
     body: schemas.SaveRoleCapabilitiesRequest,
     ctx: AuthContext = Depends(authorize(permissions=[Permission.ROLE_MANAGE])),
 ):
+    if role_key == "super_admin":
+        raise HTTPException(status_code=403, detail={"error_code": "SUPER_ADMIN_NOT_ALLOWED"})
     tid = _tenant(ctx)
     factory = get_session_factory()
     async with factory() as session:
+        from app.models.institution_role import InstitutionRole
+        existing = await session.get(InstitutionRole, (tid, role_key))
+        if existing is not None and existing.scope_class == "platform":
+            raise HTTPException(status_code=403, detail={"error_code": "SUPER_ADMIN_NOT_ALLOWED"})
         result = await roles_service.save_role_capabilities(
             session, institution_id=tid,
             role_key=role_key,
@@ -528,6 +561,10 @@ async def get_effective_access(
     tid = _tenant(ctx)
     factory = get_session_factory()
     async with factory() as session:
+        from app.models.user import User
+        target = await session.get(User, user_id)
+        if target is None or target.institution_id != tid or target.role == "super_admin":
+            raise HTTPException(status_code=404, detail={"error_code": "USER_NOT_FOUND"})
         from app.core.tenancy.access import resolve_access
         from app.core.tenancy.context import get_tenant_context
         tc = get_tenant_context()
@@ -781,6 +818,10 @@ async def get_role_templates(
 
     templates_out = []
     for t in ROLE_TEMPLATES:
+        if t.key == "super_admin":
+            continue
+        if str(t.scope_class) == "platform":
+            continue
         # filter permissions by enabled modules (module_ceiling)
         enabled_perms = [p for p in t.permissions if p.value in ceiling]
         if not enabled_perms:
