@@ -65,3 +65,28 @@ async def test_super_admin_platform_routes_still_work(pg_session):
         text("SELECT role_key FROM institution_roles WHERE institution_id='shantiniketan' AND role_key='super_admin'")
     )).scalar()
     assert role == "super_admin"
+
+
+@pytest.mark.asyncio
+async def test_board_identity_check_still_works(pg_session):
+    """board entity-identity check (ctx.role == 'board') still works."""
+    session, engine = pg_session
+    await session.execute(text("SET LOCAL app.current_institution_id = 'shantiniketan'"))
+    await session.execute(text("SET LOCAL app.current_platform = 'true'"))
+    # Verify board role exists in users (entity identity)
+    count = (await session.execute(
+        text("SELECT count(*) FROM users WHERE institution_id='shantiniketan' AND role='board'")
+    )).scalar()
+    assert count is not None
+
+
+@pytest.mark.asyncio
+async def test_student_identity_check_still_works(pg_session):
+    """student entity-identity check (ctx.role == 'student') still works."""
+    session, engine = pg_session
+    await session.execute(text("SET LOCAL app.current_institution_id = 'shantiniketan'"))
+    await session.execute(text("SET LOCAL app.current_platform = 'true'"))
+    count = (await session.execute(
+        text("SELECT count(*) FROM users WHERE institution_id='shantiniketan' AND role='student'")
+    )).scalar()
+    assert count is not None

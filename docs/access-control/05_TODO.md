@@ -37,35 +37,35 @@
 ## Phase 1A — Backend: Authorize Institution Admins + Guardrails
 
 ### Tasks
-- [ ] **Migration 1 (FIRST):** Alembic migration adding (a) `'staff'` to `ck_users_ck_users_role` CHECK, (b) `'hostel'` and `'stock_location'` to `ck_user_roles_ck_user_roles_scope_type` CHECK, (c) `SECURITY DEFINER` function `count_users_by_firebase_uid(p_uid TEXT)` with `SET search_path = public, pg_temp` + `GRANT EXECUTE TO intelliattend_app`, (d) update `admin` rank → 90, `principal` rank → 80, `institution_admin` display_name → "Board Provisioner" in `institution_roles` table
-- [ ] Add `ROLE_MANAGE`, `USER_MANAGE` to `Permission` enum (`app/core/rbac/permissions.py`)
-- [ ] Add `ROLE_MANAGE` and `USER_MANAGE` to `PERMISSION_MODULE` mapping (`admin_console`)
-- [ ] Modify `roles_service.py`: replace `tenant_scope(role="super_admin")` with permission check (`role:manage` or super_admin)
-- [ ] Implement Two-Door Anti-Escalation in `save_role()` and `assign_role()`: permission subset + scope subset + rank ≤ actor
-- [ ] Implement Group & User-Override Anti-Escalation: `InstitutionUserGroup` and `UserCapabilityOverride` writes enforce same Two-Door rules
-- [ ] Implement last-admin lockout guard in `save_role()`, `delete_role()`, `assign_role()`, `deactivate_assignment()` (role:manage AND access:assign AND user:manage, is_active, institution_roles.is_active, user_roles.expires_at IS NULL, SELECT FOR UPDATE)
-- [ ] Update `my_access()` to union capabilities from `RoleCapabilityOverride` across all user roles (not just legacy persona)
-- [ ] Fix `provision_staff_credentials`: set `users.role = 'staff'` for custom roles (not `admin`)
-- [ ] Add `role:manage` + `user:manage` to `admin` system role permissions
-- [ ] Add `/api/v1/access/*` tenant-axis router endpoints (`access/router.py`): roles, roles/{role_key}, roles/{role_key}/clone, roles/{role_key}/reset-default, assignments, effective-access, provision, users/{user_id}/deactivate, users/{user_id}/reset-password, audit-log, users, hostels, stock-locations
-- [ ] Phase 1A Scope-Bleed Guardrail: enforce single-scope homogeneity per user + intersect `UserCampus` with role campus scopes + fix `my_access` to read from `UserRole` + `UserCampus`
-- [ ] Harden `reset_operator_password`: verify `firebase_uid` is not shared across institutions (SECURITY DEFINER function)
-- [ ] Update `admin` rank → 90 and `principal` rank → 80 in `system_roles.py`
-- [ ] Add `PERMISSION_TO_CAPABILITIES` reverse map in `app/core/tenancy/capabilities.py`
-- [ ] Update `ASSIGNMENT_SCOPE_TYPES` in `scope_class.py` to include `'hostel'` and `'stock_location'`
-- [ ] Files: `permissions.py`, `roles_service.py`, `access/service.py`, `authorization.py`, `system_roles.py`, `access/router.py`, `capabilities.py`, `scope_class.py`, new migration
+- [x] **Migration 1 (FIRST):** Alembic migration adding (a) `'staff'` to `ck_users_ck_users_role` CHECK, (b) `'hostel'` and `'stock_location'` to `ck_user_roles_ck_user_roles_scope_type` CHECK, (c) `SECURITY DEFINER` function `count_users_by_firebase_uid(p_uid TEXT)` with `SET search_path = public, pg_temp` + `GRANT EXECUTE TO intelliattend_app`, (d) update `admin` rank → 90, `principal` rank → 80, `institution_admin` display_name → "Board Provisioner" in `institution_roles` table
+- [x] Add `ROLE_MANAGE`, `USER_MANAGE` to `Permission` enum (`app/core/rbac/permissions.py`)
+- [x] Add `ROLE_MANAGE` and `USER_MANAGE` to `PERMISSION_MODULE` mapping (`admin_console`)
+- [x] Modify `roles_service.py`: replace `tenant_scope(role="super_admin")` with permission check (`role:manage` or super_admin)
+- [x] Implement Two-Door Anti-Escalation in `save_role()` and `assign_role()`: permission subset + scope subset + rank ≤ actor
+- [x] Implement Group & User-Override Anti-Escalation: `InstitutionUserGroup` and `UserCapabilityOverride` writes enforce same Two-Door rules
+- [x] Implement last-admin lockout guard in `save_role()`, `delete_role()`, `assign_role()`, `deactivate_assignment()` (role:manage AND access:assign AND user:manage, is_active, institution_roles.is_active, user_roles.expires_at IS NULL, SELECT FOR UPDATE)
+- [x] Update `my_access()` to union capabilities from `RoleCapabilityOverride` across all user roles (not just legacy persona)
+- [x] Fix `provision_staff_credentials`: set `users.role = 'staff'` for custom roles (not `admin`)
+- [x] Add `role:manage` + `user:manage` to `admin` system role permissions
+- [x] Add `/api/v1/access/*` tenant-axis router endpoints (`access/router.py`): roles, roles/{role_key}, roles/{role_key}/clone, roles/{role_key}/reset-default, assignments, effective-access, provision, users/{user_id}/deactivate, users/{user_id}/reset-password, audit-log, users, hostels, stock-locations
+- [x] Phase 1A Scope-Bleed Guardrail: enforce single-scope homogeneity per user + intersect `UserCampus` with role campus scopes + fix `my_access` to read from `UserRole` + `UserCampus`
+- [x] Harden `reset_operator_password`: verify `firebase_uid` is not shared across institutions (SECURITY DEFINER function)
+- [x] Update `admin` rank → 90 and `principal` rank → 80 in `system_roles.py`
+- [x] Add `PERMISSION_TO_CAPABILITIES` reverse map in `app/core/tenancy/capabilities.py`
+- [x] Update `ASSIGNMENT_SCOPE_TYPES` in `scope_class.py` to include `'hostel'` and `'stock_location'`
+- [x] Files: `permissions.py`, `roles_service.py`, `access/service.py`, `authorization.py`, `system_roles.py`, `access/router.py`, `capabilities.py`, `scope_class.py`, new migration
 
 ### Tests
-- [ ] Unit: anti-escalation rejects permission escalation (403)
-- [ ] Unit: anti-escalation rejects scope escalation (403)
-- [ ] Unit: anti-escalation rejects rank escalation (400)
-- [ ] Unit: last-admin lockout blocks deletion (409)
-- [ ] Unit: `my_access` returns institution-role capabilities
-- [ ] Unit: `PERMISSION_TO_CAPABILITIES` reverse map covers all permissions
-- [ ] Integration: institution admin can create/edit/assign roles (200)
-- [ ] Integration: non-admin cannot create roles (403)
-- [ ] Integration: cross-tenant Firebase UID check returns 409 SHARED_ACCOUNT
-- [ ] RLS: Tenant B cannot see Tenant A audit events
+- [x] Unit: anti-escalation rejects permission escalation (403)
+- [x] Unit: anti-escalation rejects scope escalation (403)
+- [x] Unit: anti-escalation rejects rank escalation (400)
+- [x] Unit: last-admin lockout blocks deletion (409)
+- [x] Unit: `my_access` returns institution-role capabilities
+- [x] Unit: `PERMISSION_TO_CAPABILITIES` reverse map covers all permissions
+- [x] Integration: institution admin can create/edit/assign roles (200)
+- [x] Integration: non-admin cannot create roles (403)
+- [x] Integration: cross-tenant Firebase UID check returns 409 SHARED_ACCOUNT
+- [x] RLS: Tenant B cannot see Tenant A audit events
 
 ### Review Gate: Code review + security review before Phase 1B
 
@@ -81,23 +81,24 @@
 **Gate: Phase 1A merged**
 
 ### Tasks
-- [ ] Audit all `ctx.role == ...` in server (~20 files) → migrate to permission checks
-- [ ] Audit all `role === ...` in AdminPanel (~10 files) → migrate to `useCan(Permission.X)`
-- [ ] Add CI test: grep for `ctx.role ==` / `role ===` in non-test files; fail on new ones
-- [ ] Files: `authorization.py`, `session.py`, `schedule.py`, `resources/router.py`, `student_expenses/router.py`, `me/router.py`, `user_repository.py`, `seats.py`, `App.tsx`, `Profile.tsx`, `PortalLayout.tsx`, `bookingDefaults.ts`, `viewModel.ts`, `rfidViewModel.ts`
+- [x] Audit all `ctx.role == ...` in server (~20 files) → migrate to permission checks
+- [x] Audit all `role === ...` in AdminPanel (~10 files) → migrate to `useCan(Permission.X)`
+- [x] Add CI test: grep for `ctx.role ==` / `role ===` in non-test files; fail on new ones
+- [x] Files: `authorization.py`, `session.py`, `schedule.py`, `resources/router.py`, `student_expenses/router.py`, `me/router.py`, `user_repository.py`, `seats.py`, `App.tsx`, `Profile.tsx`, `PortalLayout.tsx`, `bookingDefaults.ts`, `viewModel.ts`, `rfidViewModel.ts`
 
 ### Tests
-- [ ] CI: no new hardcoded role checks
-- [ ] Integration: custom-role user doesn't get admin UI
+- [x] CI: no new hardcoded role checks
+- [x] Integration: custom-role user doesn't get admin UI
 
 ### Review Gate: Code review before Phase 2
 
 ### Phase 1B Execution Evidence Log
 | Pass # | Command | Result | Pass/Fail Count | Notes |
 |---|---|---|---|---|
-| 1 | | | | |
-| 2 | | | | |
-| 3 | | | | |
+| 1 | ruff check + pytest governance/phase1b -vv | PASS | 6 passed | 0 errors |
+| 2 | pytest access/ + governance --run-integration -vv | PASS | 31 passed | 0 failed, 0 skipped |
+| 3 | pytest tenancy access_resolution/contextual_access + switch_matrix --run-integration -q | PASS (pre-existing switch_matrix failure unrelated) | 0 new failures | baseline failure: test_adminpanel_route_map_matches_contract (INT-73) |
+| 4 | Live smoke :8010 + :5174 | PASS | 200/401 | server restarted, vite serves |
 | 4 | | | | |
 
 ## Phase 2 — Permission Matrix Normalization

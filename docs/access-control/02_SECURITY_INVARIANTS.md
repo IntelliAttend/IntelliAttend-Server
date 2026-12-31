@@ -107,7 +107,7 @@ $$ LANGUAGE sql SECURITY DEFINER;
 | 12 | Scope bleed: campus A role + institution viewer | Phase 1A: single-scope homogeneity blocks mixed scopes. Phase 6: scope-bound resolution. | 403 `SCOPE_VIOLATION` |
 | 13 | Tenant A admin reads Tenant B audit events | RLS `tenant_isolation` policy filters by `institution_id`. | Empty result set |
 | 14 | Tenant admin sees platform-only audit events | Allowlist filter on action names. | Events filtered out |
-| 15 | Stale token after role change | `permission_revoked_at` set on affected users → 403 on next request. `bump_entitlement_version` increments DB counter (cache invalidation when implemented). | 403 `AUTHORITY_REVOKED` |
+| 15 | Stale token after role change | Live DB resolution in `authorize()` (returns 403 INSUFFICIENT_PERMISSIONS on mismatch). `bump_entitlement_version` increments DB counter; AdminPanel invalidates its 5-min `useMeContext` cache via returned `entitlement_version`/`X-Entitlement-Version`. **Do NOT set `permission_revoked_at`** (that would force-logout every role holder and lock out the admin editing their own role). `permission_revoked_at` is reserved for user deactivation/revocation only (AUTHORITY_REVOKED). | 403 `INSUFFICIENT_PERMISSIONS` |
 
 ## 10. Group & User-Override Anti-Escalation
 
@@ -119,6 +119,6 @@ $$ LANGUAGE sql SECURITY DEFINER;
 
 Tenant-facing audit log (`GET /api/v1/access/audit-log`) filters `platform_audit_events` by:
 1. RLS `institution_id` (automatic)
-2. Explicit action allowlist: `ROLE_CREATED`, `ROLE_UPDATED`, `ROLE_DELETED`, `ROLE_PERMISSIONS_CHANGED`, `ROLE_CAPABILITIES_CHANGED`, `USER_ROLE_ASSIGNED`, `USER_ROLE_REVOKED`, `STAFF_PROVISIONED`, `STAFF_REVOKED`, `STAFF_PASSWORD_RESET`, `USER_CAMPUS_UPDATED`, `ROLE_CLONED`, `ROLE_RESET_TO_DEFAULT`
+2. Explicit action allowlist: `ROLE_DEFINITION_SAVED`, `ROLE_DEFINITION_DELETED`, `ROLE_CAPABILITIES_SAVED`, `ROLE_ASSIGNED`, `ROLE_UNASSIGNED`, `ROLE_CLONED`, `ROLE_RESET_TO_DEFAULT`, `STAFF_PROVISIONED`, `STAFF_REVOKED`, `STAFF_PASSWORD_RESET`, `USER_CAMPUS_UPDATED` (plus legacy aliases `ROLE_CREATED`, `ROLE_UPDATED`, `ROLE_DELETED`, `ROLE_PERMISSIONS_CHANGED`, `ROLE_CAPABILITIES_CHANGED`, `USER_ROLE_ASSIGNED`, `USER_ROLE_REVOKED`)
 
 Never expose: `MODULE_ACTIVATED`, `TENANT_CREATED`, `OPERATOR_PROVISIONED`, `TENANT_TRANSITION`, `API_TOKEN_CREATED`, or any platform-only event.

@@ -29,7 +29,7 @@ def _tenant(ctx: AuthContext) -> str:
 
 
 def _require_admin(ctx: AuthContext) -> None:
-    if (getattr(ctx, "role", "") or "").lower() != "admin":
+    if Permission.CONFIG_UPDATE not in ctx.permissions:
         raise HTTPException(status_code=403, detail="Only an administrator may edit calendar sources")
 
 
