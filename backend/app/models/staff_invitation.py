@@ -23,7 +23,7 @@ class StaffInvitation(Base):
     role_key: Mapped[str] = mapped_column(String(40), nullable=False)
     scope_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
     scope_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    campus_ids: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
+    campus_ids: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default=text("'[]'"))
     token_hash: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
     invited_by_user_id: Mapped[str] = mapped_column(String(128), nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
