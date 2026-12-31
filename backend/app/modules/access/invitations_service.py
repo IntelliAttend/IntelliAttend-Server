@@ -39,7 +39,7 @@ class InvitationsService:
         if not email or "@" not in email:
             raise ValueError("INVALID_EMAIL")
 
-        role_def = await session.get(InstitutionRole, (institution_id, role_key))
+        role_def = (await session.execute(select(InstitutionRole).where(InstitutionRole.institution_id == institution_id, InstitutionRole.role_key == role_key))).scalar_one_or_none()
         if role_def is None:
             raise ValueError("ROLE_NOT_FOUND")
         if not role_def.is_active:
@@ -174,8 +174,17 @@ class InvitationsService:
     @staticmethod
     async def accept_invitation(session, token: str, firebase_uid: str, email: str) -> dict:
         token_hash = _hash_token(token)
+        # Platform SECURITY DEFINER helper resolves the cross-tenant invite by
+        # token_hash; verified Firebase email must still match below.
+        from sqlalchemy import text
+        inv_row = (await session.execute(
+            text("SELECT id, institution_id FROM lookup_staff_invitation_by_token_hash(:h)"),
+            {"h": token_hash},
+        )).mappings().first()
+        if inv_row is None:
+            raise HTTPException(status_code=404, detail={"error_code": "INVITATION_NOT_FOUND"})
         row = (await session.execute(
-            select(StaffInvitation).where(StaffInvitation.token_hash == token_hash).with_for_update()
+            select(StaffInvitation).where(StaffInvitation.id == inv_row["id"], StaffInvitation.institution_id == inv_row["institution_id"]).with_for_update()
         )).scalar_one_or_none()
         if row is None:
             raise HTTPException(status_code=404, detail={"error_code": "INVITATION_NOT_FOUND"})

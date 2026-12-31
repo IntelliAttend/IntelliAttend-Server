@@ -543,7 +543,7 @@ class AccessService:
             else:
                 persona = fallback_persona
 
-            user_row = await session.get(User, user_id)
+            user_row = (await session.execute(select(User).where(User.id == user_id, User.institution_id == institution_id))).scalar_one_or_none()
             first_login_completed = bool(getattr(user_row, "first_login_completed", True)) if user_row is not None else True
 
             return {
@@ -589,7 +589,7 @@ class AccessService:
                 raise ValueError("EMAIL_EXISTS")
 
             # Role must exist and be active.
-            role_def = await session.get(InstitutionRole, (institution_id, role_key))
+            role_def = (await session.execute(select(InstitutionRole).where(InstitutionRole.institution_id == institution_id, InstitutionRole.role_key == role_key))).scalar_one_or_none()
             if role_def is None:
                 raise ValueError("ROLE_NOT_FOUND")
             if not role_def.is_active:

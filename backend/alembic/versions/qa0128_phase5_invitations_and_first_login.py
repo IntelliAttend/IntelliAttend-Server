@@ -93,7 +93,13 @@ RETURNS TABLE (
     WHERE token_hash = p_token_hash;
 $$ LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp;
 
-GRANT EXECUTE ON FUNCTION lookup_staff_invitation_by_token_hash(TEXT) TO intelliattend_app;
+DO $grant$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'intelliattend_app') THEN
+        GRANT EXECUTE ON FUNCTION lookup_staff_invitation_by_token_hash(TEXT) TO intelliattend_app;
+    END IF;
+END
+$grant$;
 """
 
 

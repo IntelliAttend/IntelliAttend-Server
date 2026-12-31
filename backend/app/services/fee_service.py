@@ -2313,6 +2313,147 @@ class FeeService:
         }
 
     @staticmethod
+    def structure_fits_context(
+        structure: FeeStructure,
+        *,
+        programme_id: str | None,
+        campus_id: str | None,
+        academic_year: str | None,
+        service: str | None,
+    ) -> bool:
+        """Whether a fee template may be applied to this admission context."""
+        if structure.programme_id and structure.programme_id != programme_id:
+            return False
+        if structure.campus_id and structure.campus_id != campus_id:
+            return False
+        if structure.academic_year and structure.academic_year != academic_year:
+            return False
+        if structure.service and structure.service != service:
+            return False
+        return True
+
+    @staticmethod
+    async def resolve_structure_for_context(
+        session: AsyncSession,
+        *,
+        programme_id: str | None,
+        campus_id: str | None,
+        academic_year: str | None,
+        service: str | None,
+    ) -> FeeStructure | None:
+        """Find the best active fee structure for programme / campus / year / service."""
+        structures = list(
+            (
+                await session.execute(
+                    scope_select(
+                        select(FeeStructure).where(FeeStructure.is_active.is_(True)),
+                        FeeStructure,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        scored: list[tuple[float, int, FeeStructure]] = []
+        for structure in structures:
+            if not FeeService.structure_fits_context(
+                structure,
+                programme_id=programme_id,
+                campus_id=campus_id,
+                academic_year=academic_year,
+                service=service,
+            ):
+                continue
+            score = 0.0
+            if structure.service and structure.service == service:
+                score += 8
+            elif structure.service is None:
+                score += 1
+            else:
+                continue
+            if programme_id and structure.programme_id == programme_id:
+                score += 4
+            elif structure.programme_id is None:
+                score += 1
+            if campus_id and structure.campus_id == campus_id:
+                score += 4
+            elif structure.campus_id is None:
+                score += 1
+            if academic_year and structure.academic_year == academic_year:
+                score += 2
+            elif structure.academic_year is None:
+                score += 0.5
+            scored.append((score, structure.version or 1, structure))
+        if not scored:
+            return None
+        scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        return scored[0][2]
+
+    @staticmethod
+    async def replace_agreement_for_student(
+        session: AsyncSession,
+        *,
+        student_id: str,
+        admission_id: str | None,
+        structure: FeeStructure,
+        academic_year: str | None,
+        agreed_by: str | None = None,
+    ) -> FeeAgreement | None:
+        """Switch a student's active fee agreement for the year to ``structure``."""
+        year = academic_year or structure.academic_year
+        if not year:
+            raise FeeError("Academic year is required to apply fees")
+        active = list(
+            (
+                await session.execute(
+                    scope_select(
+                        select(FeeAgreement).where(
+                            FeeAgreement.student_id == student_id,
+                            FeeAgreement.academic_year == year,
+                            FeeAgreement.status == "active",
+                        ),
+                        FeeAgreement,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if (
+            len(active) == 1
+            and active[0].structure_id == structure.id
+            and (admission_id is None or active[0].admission_id in (None, admission_id))
+        ):
+            if admission_id and active[0].admission_id is None:
+                active[0].admission_id = admission_id
+                await session.flush()
+            return active[0]
+        for agreement in active:
+            agreement.status = "superseded"
+            agreement.updated_at = datetime.now(UTC)
+        await session.flush()
+        await FeeService._apply_structure_in(
+            session,
+            student_id=student_id,
+            structure_code=structure.id,
+            academic_year=year,
+            admission_id=admission_id,
+            agreed_by=agreed_by,
+        )
+        return (
+            await session.execute(
+                scope_select(
+                    select(FeeAgreement).where(
+                        FeeAgreement.student_id == student_id,
+                        FeeAgreement.academic_year == year,
+                        FeeAgreement.status == "active",
+                    ),
+                    FeeAgreement,
+                )
+            )
+        ).scalars().first()
+
+    @staticmethod
     async def apply_structure_to_group(
         session: AsyncSession, *, structure_code: str, academic_year: str | None = None,
         program_id: str | None = None, section_id: str | None = None, year: int | None = None, limit: int = 500,

@@ -1049,6 +1049,7 @@ class AdmissionService:
                 if admission.roll_number:
                     clash = await session.scalar(
                         select(StudentProfile.user_id).where(
+                            StudentProfile.institution_id == admission.institution_id,
                             StudentProfile.roll_number == admission.roll_number,
                             StudentProfile.user_id != admission.student_id,
                         )
@@ -1073,7 +1074,9 @@ class AdmissionService:
                     if program is not None:
                         profile.department_id = program.department_id
                 profile.updated_at = utc_now()
-            student_user = await session.get(User, admission.student_id)
+            student_user = (await session.execute(
+                select(User).where(User.id == admission.student_id, User.institution_id == admission.institution_id)
+            )).scalar_one_or_none()
             if student_user is not None and admission.student_name:
                 student_user.name = admission.student_name
 
@@ -1527,6 +1530,7 @@ class AdmissionService:
                 if admission.roll_number:
                     clash = await session.scalar(
                         select(StudentProfile.user_id).where(
+                            StudentProfile.institution_id == admission.institution_id,
                             StudentProfile.roll_number == admission.roll_number,
                             StudentProfile.user_id != admission.student_id,
                         )

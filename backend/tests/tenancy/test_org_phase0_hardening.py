@@ -28,6 +28,7 @@ def _ctx(**overrides) -> AuthContext:
         "name": "Admin",
         "role": "admin",
         "institution_id": TENANT_A,
+        "permissions": ["student-expenses:manage"],
     }
     base.update(overrides)
     return AuthContext(**base)

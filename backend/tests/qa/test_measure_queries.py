@@ -5,14 +5,16 @@ from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 import pytest
 
 
+@pytest.mark.skipif(not os.environ.get("DATABASE_URL", "").startswith("postgresql"), reason="requires migrated PostgreSQL")
 @pytest.mark.asyncio
 async def test_measure():
     url = os.environ["DATABASE_URL"]
     engine = create_async_engine(url)
     factory = async_sessionmaker(engine, expire_on_commit=False)
     async with factory() as session:
-        await session.execute(text("SET app.current_platform = 'true'"))
-        await session.execute(text("SET app.current_institution_id = 'shantiniketan'"))
+        if url.startswith('postgresql'):
+            await session.execute(text("SET app.current_platform = 'true'"))
+            await session.execute(text("SET app.current_institution_id = 'shantiniketan'"))
         from app.models.institution_role import UserRole
         # add 4 more roles to admin user (5 total) in a nested transaction
         extra = []

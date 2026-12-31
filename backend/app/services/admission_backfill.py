@@ -84,7 +84,7 @@ def _address_dict(row: StudentAddress) -> dict[str, Any]:
 def backfill_legacy_admissions(session: Session) -> dict[str, int]:
     """Hydrate canonical child rows where absent and reconcile flat mirrors."""
     counts = {"guardians": 0, "addresses": 0, "additional_info": 0}
-    for admission in session.scalars(select(Admission)).all():
+    for admission in session.scalars(select(Admission)).all():  # audit-exempt: cross-tenant backfill iterates every institution explicitly
         attestations = admission.onboarding_attestations
         oa = attestations if isinstance(attestations, dict) else {}
         source = oa.get("source_record")
@@ -93,6 +93,7 @@ def backfill_legacy_admissions(session: Session) -> dict[str, int]:
         # ── Guardians: Father + Mother from import JSON, flat fallback ──
         existing_g = session.scalars(
             select(StudentGuardian).where(
+                StudentGuardian.institution_id == admission.institution_id,
                 StudentGuardian.admission_id == admission.id,
                 StudentGuardian.deleted_at.is_(None),
             )
@@ -156,6 +157,7 @@ def backfill_legacy_admissions(session: Session) -> dict[str, int]:
                 session.flush()
         current_g = session.scalars(
             select(StudentGuardian).where(
+                StudentGuardian.institution_id == admission.institution_id,
                 StudentGuardian.admission_id == admission.id,
                 StudentGuardian.deleted_at.is_(None),
             )
@@ -165,6 +167,7 @@ def backfill_legacy_admissions(session: Session) -> dict[str, int]:
         # ── Addresses: correspondence from flat / sheet street fields ──
         existing_a = session.scalars(
             select(StudentAddress).where(
+                StudentAddress.institution_id == admission.institution_id,
                 StudentAddress.admission_id == admission.id,
                 StudentAddress.deleted_at.is_(None),
             )
@@ -190,6 +193,7 @@ def backfill_legacy_admissions(session: Session) -> dict[str, int]:
                 session.flush()
         current_a = session.scalars(
             select(StudentAddress).where(
+                StudentAddress.institution_id == admission.institution_id,
                 StudentAddress.admission_id == admission.id,
                 StudentAddress.deleted_at.is_(None),
             )
@@ -204,6 +208,7 @@ def backfill_legacy_admissions(session: Session) -> dict[str, int]:
         mapped = {k: v for k, v in mapped.items() if v is not None}
         if mapped and session.scalar(
             select(StudentAdditionalInfo.id).where(
+                StudentAdditionalInfo.institution_id == admission.institution_id,
                 StudentAdditionalInfo.admission_id == admission.id
             )
         ) is None:
