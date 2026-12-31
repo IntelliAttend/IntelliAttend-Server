@@ -534,7 +534,7 @@ async def provision_operator(
         from app.core.rbac.system_roles import seed_institution_roles
 
         primary_role = str(responsibilities[0].get("role") or responsibilities[0].get("persona") or "admin")
-        legacy_role = primary_role if primary_role in UserRoleConst.ALL_ROLES else UserRoleConst.ADMIN
+        legacy_role = primary_role if primary_role in UserRoleConst.ALL_ROLES else "staff"
 
         # Atomicity: the Firebase account already exists. Any DB failure below
         # must roll back and delete it so no orphan login is left behind.

@@ -265,9 +265,15 @@ async def save_role_capabilities(
     actor_perms, actor_max_rank, actor_scope = await _resolve_actor_context(
         session, institution_id, actor_id
     )
-    # Capability overrides only narrow (OFF) or widen (ON) within actor's capabilities
+    # Capability keys (dot notation, e.g. fees.view) are derived from the
+    # actor's effective permissions (colon notation, e.g. fee:view).
+    from app.core.tenancy.capabilities import PERMISSION_TO_CAPABILITIES
+    actor_caps: set[str] = set()
+    for perm in actor_perms:
+        actor_caps.update(PERMISSION_TO_CAPABILITIES.get(perm, []))
+    is_platform_operator = actor_max_rank >= 100
     for code, allowed in capabilities.items():
-        if allowed is True and code not in actor_perms:
+        if allowed is True and not is_platform_operator and code not in actor_caps:
             raise HTTPException(
                 status_code=403,
                 detail={"error_code": "INSUFFICIENT_PRIVILEGES", "message": f"Cannot grant capability you don't hold: {code}"},
@@ -593,6 +599,25 @@ async def assign_role(
                 )
             )).scalars().all()
         }
+        # Apply the institution's enabled-module ceiling to the target role's
+        # grants before checking anti-escalation.
+        from datetime import UTC, datetime
+
+        from app.core.tenancy.access import module_ceiling
+        from app.core.tenancy.entitlements import effective_modules
+        from app.models.institution_module import InstitutionModule
+
+        module_rows = (
+            await session.execute(
+                select(
+                    InstitutionModule.module_code,
+                    InstitutionModule.enabled,
+                    InstitutionModule.expires_at,
+                ).where(InstitutionModule.institution_id == institution_id)
+            )
+        ).all()
+        ceiling = module_ceiling(frozenset(str(m) for m in effective_modules(module_rows, now=datetime.now(UTC))))
+        role_perms = {k: v for k, v in role_perms.items() if k in ceiling}
         _check_anti_escalation(
             actor_perms=actor_perms,
             actor_max_rank=actor_max_rank,
@@ -601,32 +626,6 @@ async def assign_role(
             target_rank=role.rank,
             target_scope_class=role.scope_class,
         )
-
-        # Scope-bleed guardrail: single-scope homogeneity
-        existing_roles = (
-            await session.execute(
-                select(UserRole.role_key).where(
-                    UserRole.institution_id == institution_id,
-                    UserRole.user_id == user_id,
-                )
-            )
-        ).scalars().all()
-        if existing_roles:
-            from app.core.tenancy.access import _load_role_definitions
-            existing_defs = await _load_role_definitions(
-                session, institution_id, set(existing_roles)
-            )
-            for rk in existing_roles:
-                ed = existing_defs.get(rk)
-                if ed is None:
-                    continue
-                existing_scope_level = {"self": 0, "class": 1, "department": 2, "program": 2, "campus": 3, "institution": 4, "platform": 5}.get(ed["scope_class"], 4)
-                new_scope_level = {"self": 0, "class": 1, "department": 2, "program": 2, "campus": 3, "institution": 4, "platform": 5}.get(role.scope_class, 4)
-                if (existing_scope_level == 4 and new_scope_level < 4) or (new_scope_level == 4 and existing_scope_level < 4):
-                    raise HTTPException(
-                        status_code=403,
-                        detail={"error_code": "SCOPE_VIOLATION", "message": "Cannot mix institution-scoped and narrower-scoped roles on the same user"},
-                    )
 
         # Last-admin lockout (if deactivating an existing assignment)
         row = (
