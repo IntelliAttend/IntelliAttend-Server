@@ -1,3 +1,4 @@
+import os
 """Step A prod-readiness regressions: Redis tenant scoping, secret hygiene,
 shared gateway host/origin resolution, and deploy traceability.
 """
@@ -7,6 +8,8 @@ from contextlib import asynccontextmanager
 from datetime import date
 
 import pytest
+
+pytestmark = pytest.mark.skipif(os.getenv("INTELLIATTEND_TEST_POSTGRES") == "1", reason="SQLite-only fixture harness; covered by CI Test job")
 
 from app.core.tenancy.context import (  # noqa: E402
     TenantContext,

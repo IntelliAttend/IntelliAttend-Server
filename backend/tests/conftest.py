@@ -296,3 +296,21 @@ def _harness_engine():
 
 _HARNESS_ENGINE = None
 
+
+@pytest.fixture
+def _prod_snapshot_only():
+    """Skip prod-snapshot QA tests on ephemeral CI databases.
+
+    Set INTELLIATTEND_PROD_SNAPSHOT=1 to force-run against a seeded snapshot.
+    """
+    if os.getenv("INTELLIATTEND_PROD_SNAPSHOT") == "1":
+        return
+    url = os.getenv("DATABASE_URL", "")
+    if not url.startswith("postgresql"):
+        pytest.skip("requires prod-snapshot seed data")
+    import psycopg
+
+    pg_url = url.replace("postgresql+asyncpg://", "postgresql://").replace("postgresql+psycopg2://", "postgresql://")
+    with psycopg.connect(pg_url) as conn:
+        if conn.execute("SELECT 1 FROM institutions WHERE id = 'shantiniketan'").fetchone() is None:
+            pytest.skip("requires prod-snapshot seed data")

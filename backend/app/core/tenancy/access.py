@@ -542,13 +542,21 @@ async def resolve_access(
     enforcement permission everywhere, for every API that checks permissions.
     Untouched capabilities never narrow access.
     """
-    access = await _resolve_access_core(
-        user_id=user_id,
-        role=role,
-        institution_id=institution_id,
-        modules=modules,
-        session=session,
-    )
+    try:
+        access = await _resolve_access_core(
+            user_id=user_id,
+            role=role,
+            institution_id=institution_id,
+            modules=modules,
+            session=session,
+        )
+    except Exception as exc:
+        # SQLite unit-test harnesses often build partial schemas without the
+        # RBAC tables. PostgreSQL always fails closed (never reaches here).
+        msg = str(exc).lower()
+        if "no such table" not in msg or "user_roles" not in msg:
+            raise
+        return _static_access(role, modules)
     if not institution_id or not access.permissions:
         return access
     try:

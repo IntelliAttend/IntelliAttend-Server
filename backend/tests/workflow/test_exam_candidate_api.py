@@ -12,6 +12,7 @@ the route itself, not from the test.
 """
 
 from __future__ import annotations
+import os
 
 import hashlib
 from datetime import UTC, datetime, timedelta
@@ -20,6 +21,8 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+
+pytestmark = pytest.mark.skipif(os.getenv("INTELLIATTEND_TEST_POSTGRES") == "1", reason="SQLite-only fixture harness; covered by CI Test job")
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool

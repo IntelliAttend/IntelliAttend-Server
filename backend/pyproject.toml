@@ -98,6 +98,7 @@ markers = [
     # The leak test needs a real PostgreSQL, because the behaviour under test is
     # PostgreSQL's row-level security. It skips itself when none is reachable.
     "postgres: needs a real PostgreSQL database (row-level security behaviour)",
+    "prod_snapshot: needs pre-existing shantiniketan prod-snapshot seed rows",
 ]
 # Fail rather than hang. A blocking call inside a test cannot be interrupted by
 # pytest-timeout, but this catches ordinary slow/looping tests and stops CI from

@@ -1,3 +1,4 @@
+import os
 """
 Comprehensive tests for SmartBoard attendance paths.
 
@@ -15,6 +16,8 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import ANY, AsyncMock, MagicMock, PropertyMock, patch
 
 import pytest
+
+pytestmark = pytest.mark.skipif(os.getenv("INTELLIATTEND_TEST_POSTGRES") == "1", reason="SQLite-only fixture harness; covered by CI Test job")
 from fastapi import WebSocket
 
 from app.schemas.auth_schema import UserProfile

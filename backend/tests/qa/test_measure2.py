@@ -3,6 +3,8 @@ from sqlalchemy import text, event
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 import pytest
 
+pytestmark = pytest.mark.usefixtures("_prod_snapshot_only")
+
 @pytest.mark.skipif(not os.environ.get("DATABASE_URL", "").startswith("postgresql"), reason="requires migrated PostgreSQL")
 @pytest.mark.asyncio
 async def test_measure2():
