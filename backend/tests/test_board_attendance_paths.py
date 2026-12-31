@@ -12,7 +12,7 @@ Each test is isolated — no real DB, no real Redis, no real Firebase.
 import json
 import time
 from datetime import UTC, datetime, timedelta
-from unittest.mock import ANY, AsyncMock, MagicMock, patch, PropertyMock
+from unittest.mock import ANY, AsyncMock, MagicMock, PropertyMock, patch
 
 import pytest
 from fastapi import WebSocket
@@ -635,6 +635,10 @@ class TestSubmitAttendanceREST:
                 UserRepository, "backfill_firebase_uid",
                 AsyncMock(return_value=None),
             ),
+            # RBAC resolver hits the DB; this test has no schema, so stub it.
+            patch("app.core.authorization._resolve_permissions", AsyncMock(return_value=[])),
+            patch("app.core.tenancy.access.resolve_access", AsyncMock(return_value=type("A", (), {"permissions": frozenset(), "roles": (), "permission_scopes": {}})())),
+            patch("app.core.tenancy.campus_scope.resolve_accessible_campuses", AsyncMock(return_value=frozenset())),
         ]
         for p in patches:
             p.start()
@@ -655,6 +659,7 @@ class TestSubmitAttendanceREST:
         `_verify_firebase_token` is patched.
         """
         from fastapi.testclient import TestClient
+
         import main as app_module
         client = TestClient(app_module.app)
         client.headers.update({"Authorization": "Bearer test-board-token"})
@@ -794,6 +799,10 @@ class TestReconciliationEndpoint:
                 UserRepository, "backfill_firebase_uid",
                 AsyncMock(return_value=None),
             ),
+            # RBAC resolver hits the DB; this test has no schema, so stub it.
+            patch("app.core.authorization._resolve_permissions", AsyncMock(return_value=[])),
+            patch("app.core.tenancy.access.resolve_access", AsyncMock(return_value=type("A", (), {"permissions": frozenset(), "roles": (), "permission_scopes": {}})())),
+            patch("app.core.tenancy.campus_scope.resolve_accessible_campuses", AsyncMock(return_value=frozenset())),
         ]
         for p in patches:
             p.start()
@@ -814,6 +823,7 @@ class TestReconciliationEndpoint:
         `_verify_firebase_token` is patched.
         """
         from fastapi.testclient import TestClient
+
         import main as app_module
         client = TestClient(app_module.app)
         client.headers.update({"Authorization": "Bearer test-board-token"})
@@ -1027,8 +1037,8 @@ async def test_bulk_worker_requeue_exhausted():
 
 def test_module_imports():
     """All modified modules import without errors when firebase_admin is mocked."""
-    from app.services.board.board_mark_service import BoardMarkService
     from app.services.board.board_bulk_worker import BoardBulkWorker
+    from app.services.board.board_mark_service import BoardMarkService
     assert BoardMarkService is not None
     assert BoardBulkWorker is not None
 
@@ -1214,7 +1224,7 @@ async def test_mark_students_finalize_already_submitted_skips_update():
     mock_session = MagicMock()
     mock_session.id = "session_test_123"
     mock_session.status = "ACTIVE"
-    mock_session.submitted_at = datetime(2026, 7, 2, 10, 0, 0)
+    mock_session.submitted_at = datetime(2026, 7, 2, 10, 0, 0, tzinfo=UTC)
 
     mock_session_repo = AsyncMock()
     mock_session_repo.find_one = AsyncMock(return_value=mock_session)
@@ -1539,7 +1549,7 @@ async def test_end_session_allowed_when_submitted():
     """end_session proceeds if submitted_at is set."""
     mock_session = MagicMock()
     mock_session.id = "session_test_123"
-    mock_session.submitted_at = datetime(2026, 7, 2, 10, 0, 0)
+    mock_session.submitted_at = datetime(2026, 7, 2, 10, 0, 0, tzinfo=UTC)
     mock_session.status = "ACTIVE"
     mock_session.version = 1
 
