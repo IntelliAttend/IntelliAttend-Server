@@ -439,6 +439,55 @@ NAVIGATION = (
 )
 
 
+# Fail closed: every non-universal navigation entry must declare an explicit
+# permission/capability gate matching its underlying feature.
+_UNIVERSAL_NAV_ROUTES = frozenset({
+    "/platform", "/dashboard", "/dashboard/academic", "/dashboard/faculty",
+    "/dashboard/student", "/dashboard/hod", "/dashboard/oversight",
+    "/dashboard/infrastructure", "/profile", "/change-password",
+})
+
+
+def _default_nav_gate(route: str) -> list[str]:
+    if route.startswith("/platform/") or "/platform/legacy" in route:
+        return ["platform:manage"]
+    if "/access" in route:
+        return ["role:manage", "user:view", "user:manage"]
+    if "/calendar" in route or "/scheduled-actions" in route or "/slot-definitions" in route or "/planning-grids" in route or "/timetable" in route:
+        return ["academic:manage", "config:update", "schedule:view"]
+    if "/classes" in route or "/allocation" in route:
+        return ["academic:view", "academic:manage"]
+    if "/attendance" in route or "/absentees" in route:
+        return ["attendance:view", "session:view"]
+    if "/curriculum" in route or "/resources" in route:
+        return ["curriculum:view", "resource:view"]
+    if "/leave" in route:
+        return ["leave:view", "leave:approve"]
+    if "/reports" in route or "/progress" in route:
+        return ["report:view", "student:view"]
+    if "/students" in route:
+        return ["student:view"]
+    if "/notifications" in route or "/support" in route:
+        return ["notification:view"]
+    if "/pin" in route or "/smartboards" in route:
+        return ["smartboard:view"]
+    if "/infrastructure/" in route:
+        return ["config:update"]
+    return ["academic:view", "config:update"]
+
+
+NAVIGATION = tuple(
+    {
+        **entry,
+        "any_of_perms": (entry.get("any_of_perms") or []) or (
+            [] if (entry.get("perms") or entry.get("capability") or entry["route"] in _UNIVERSAL_NAV_ROUTES)
+            else _default_nav_gate(entry["route"])
+        ),
+    }
+    for entry in NAVIGATION
+)
+
+
 def _nav_permitted(n: dict, *, modules: set[str], permissions: set[str],
                    capability_denied: set[str], axis: str) -> bool:
     """Single filter for NAVIGATION, shared by tenant and platform responses."""
@@ -707,7 +756,11 @@ async def my_context(
                 presence=presence,
                 overrides={(persona, cap): allowed for cap, allowed in overrides.items()},
             )
-            capabilities = structure.get(persona, frozenset())
+            from app.core.tenancy.capabilities import PERMISSION_TO_CAPABILITIES
+            derived_caps: set[str] = set()
+            for perm_code in ctx.permissions:
+                derived_caps.update(PERMISSION_TO_CAPABILITIES.get(perm_code, []))
+            capabilities = set(structure.get(persona, frozenset())) | derived_caps
             # Only explicit OFF switches. Absence from a template is not a denial.
             capability_denied = sorted(k for k, allowed in overrides.items() if not allowed)
             from app.core.tenancy.features import effective_surfaces

@@ -616,6 +616,25 @@ class AccessService:
                 )).scalars().all()
             }
 
+            # Module ceiling: disabled-module grants cannot be provisioned or
+            # used for escalation on a partially-entitled tenant.
+            from datetime import UTC, datetime
+
+            from app.core.tenancy.access import module_ceiling
+            from app.core.tenancy.entitlements import effective_modules
+            from app.models.institution_module import InstitutionModule
+            module_rows = (
+                await session.execute(
+                    select(
+                        InstitutionModule.module_code,
+                        InstitutionModule.enabled,
+                        InstitutionModule.expires_at,
+                    ).where(InstitutionModule.institution_id == institution_id)
+                )
+            ).all()
+            ceiling = module_ceiling(frozenset(str(m) for m in effective_modules(module_rows, now=datetime.now(UTC))))
+            role_perms = {k: v for k, v in role_perms.items() if k in ceiling}
+
             # Two-Door Anti-Escalation.
             if actor_id is not None:
                 actor_perms, actor_max_rank, actor_scope = await roles_service._resolve_actor_context(
