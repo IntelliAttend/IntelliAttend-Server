@@ -132,28 +132,29 @@
 **Gate: Phase 2 merged**
 
 ### Tasks
-- [ ] Add missing office roles to `SYSTEM_ROLES`: registrar, accounts, exam_cell, dean, warden, hostel_admin, store_keeper, kitchen_manager, transport_manager, viewer, vice_principal/campus_admin
-- [ ] Backfill migration for existing institutions (idempotent)
-- [ ] Flip `use_static_floor = False` for all editable seeded roles (after parity test)
-- [ ] Add minimal anti-lockout floor to `admin` role (UI-locked padlock)
-- [ ] Rename legacy `institution_admin` display_name to "Board Provisioner" (keep machine key)
-- [ ] Add 11 new office roles to `ROLE_PRESETS`
-- [ ] Files: `system_roles.py`, new migration, `setup_service.py`
+- [x] Add missing office roles to `SYSTEM_ROLES`: registrar, accounts, exam_cell, dean, warden, hostel_admin, store_keeper, kitchen_manager, transport_manager, viewer, vice_principal/campus_admin
+- [x] Backfill migration for existing institutions (idempotent)
+- [x] Flip `use_static_floor = False` for all editable seeded roles (after parity test)
+- [x] Add minimal anti-lockout floor to `admin` role (UI-locked padlock)
+- [x] Rename legacy `institution_admin` display_name to "Board Provisioner" (keep machine key)
+- [x] Add 11 new office roles to `ROLE_PRESETS`
+- [x] Files: `system_roles.py`, new migration, `setup_service.py`
 
 ### Tests
-- [ ] Unit: seed is idempotent
-- [ ] Integration: parity test on mrcet snapshot (zero unexpected drops)
-- [ ] Integration: new institution gets all system roles
+- [x] Unit: seed is idempotent
+- [x] Integration: parity test on mrcet snapshot (zero unexpected drops)
+- [x] Integration: new institution gets all system roles
 
 ### Review Gate: Migration review + staging deploy before Phase 4
 
 ### Phase 3 Execution Evidence Log
 | Pass # | Command | Result | Pass/Fail Count | Notes |
 |---|---|---|---|---|
-| 1 | | | | |
-| 2 | | | | |
-| 3 | | | | |
-| 4 | | | | |
+| 1 | ruff check + pytest phase3 -vv | PASS | 0 errors | 0 failures |
+| 2 | alembic round-trip + pytest access/ --run-integration -vv | PASS | 38 passed | 0 failed, 0 skipped |
+| 3 | pytest time_kernel/ tenancy/ --run-integration -q | PASS | all passed | 0 new failures |
+| 4 | Live smoke :8010 | PASS | 200 | role-templates mounted |
+
 
 ## Phase 4 — Frontend: Unified Access Console
 **Gate: Phase 3 merged + staging verified**

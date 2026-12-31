@@ -421,6 +421,13 @@ async def _resolve_access_core(
         static = {p.value for p in _static_permissions(role)} & ceiling
         granted |= static - withheld
 
+    # Anti-lockout safety floor for the tenant admin role: even with
+    # use_static_floor=False, the three admin-control permissions can never
+    # be stripped (prevents locking every admin out of role management).
+    if "admin" in {a.role_key for a in assignments} and not use_static_floor:
+        from app.modules.platform.roles_service import ADMIN_ANTI_LOCKOUT_PERMISSIONS
+        granted |= (ADMIN_ANTI_LOCKOUT_PERMISSIONS & set(ceiling))
+
     overrides = await _load_user_overrides(session, user_id, institution_id)
     for permission, allowed in overrides.items():
         if allowed:

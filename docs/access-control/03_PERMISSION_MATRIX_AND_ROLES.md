@@ -99,7 +99,7 @@ Base capabilities = union of `PERMISSION_TO_CAPABILITIES[p]` for all granted per
 | `board` | SmartBoard | 20 | self | — | True → False (Phase 3) |
 | `student` | Student | 10 | self | student | True → False (Phase 3) |
 
-### 2.2 Missing Office Roles (to be added)
+### 2.2 Curated On-Demand Role Templates (`ROLE_TEMPLATES`)
 
 | role_key | display_name | rank | scope_class | axis | Default Permissions |
 |---|---|---|---|---|---|

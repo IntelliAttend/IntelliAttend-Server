@@ -169,3 +169,31 @@ class PermissionCatalogResponse(BaseModel):
     model_config = ConfigDict(frozen=True)
     standard_actions: list[str]
     modules: list[PermissionCatalogModule]
+
+
+class RoleTemplatePermissionItem(BaseModel):
+    model_config = ConfigDict(frozen=True)
+    permission: str
+    grantable_by_actor: bool = False
+
+
+class RoleTemplateResponse(BaseModel):
+    model_config = ConfigDict(frozen=True)
+    template_key: str
+    name: str
+    description: str
+    category: str
+    axis: str
+    scope_class: str
+    rank: int
+    permissions: list[str]
+    grantable_permissions: list[str]
+    non_grantable_count: int
+    capabilities: list[str]
+    already_exists: bool
+    can_create_directly: bool
+
+
+class RoleTemplateListResponse(BaseModel):
+    model_config = ConfigDict(frozen=True)
+    templates: list[RoleTemplateResponse]

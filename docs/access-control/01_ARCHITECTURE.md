@@ -105,6 +105,7 @@ app/modules/access/service.py
 | POST | `/api/v1/access/roles/{role_key}/reset-default` | `role:manage` | Reset role to platform default permissions |
 | PUT | `/api/v1/access/roles/{role_key}/capabilities` | `role:manage` | Save capability overrides |
 | GET | `/api/v1/access/permission-catalog` | `role:manage` | Permission catalog filtered by enabled modules |
+| GET | `/api/v1/access/role-templates` | `role:manage` | Curated on-demand role templates filtered by enabled modules |
 | GET | `/api/v1/access/assignments` | `access:assign` | List role assignments |
 | POST | `/api/v1/access/assignments` | `access:assign` | Assign role to user (scope + campuses) |
 | PUT | `/api/v1/access/assignments/{id}` | `access:assign` | Update assignment |

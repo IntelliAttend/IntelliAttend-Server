@@ -656,3 +656,73 @@ async def my_access(ctx: AuthContext = Depends(authorize())):
         ctx.user_id,
         fallback_persona=LEGACY_PERSONA.get(ctx.role, ctx.role),
     )
+
+
+@router.get("/role-templates", response_model=schemas.RoleTemplateListResponse)
+async def get_role_templates(
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ROLE_MANAGE])),
+):
+    tid = _tenant(ctx)
+    from datetime import UTC, datetime
+
+    from app.core.rbac.permissions import PERMISSION_SCOPE, Permission
+    from app.core.rbac.system_roles import ROLE_TEMPLATE_KEYS, ROLE_TEMPLATES
+    from app.core.tenancy.capabilities import PERMISSION_TO_CAPABILITIES
+    from app.core.tenancy.entitlements import effective_modules
+    from app.models.institution_module import InstitutionModule
+    from app.models.institution_role import InstitutionRole
+
+    factory = get_session_factory()
+    async with factory() as session:
+        module_rows = (await session.execute(
+            select(
+                InstitutionModule.module_code,
+                InstitutionModule.enabled,
+                InstitutionModule.expires_at,
+            ).where(InstitutionModule.institution_id == tid)
+        )).all()
+        existing = (await session.execute(
+            select(InstitutionRole.role_key).where(InstitutionRole.institution_id == tid)
+        )).scalars().all()
+
+    modules = effective_modules(
+        [(code, bool(enabled), expires) for code, enabled, expires in module_rows],
+        now=datetime.now(UTC),
+    )
+    bought = {str(m) for m in modules}
+    from app.core.tenancy.access import module_ceiling
+    ceiling = module_ceiling(frozenset(bought))
+
+    existing_keys = set(existing or [])
+    actor_perms = set(ctx.permissions or [])
+
+    templates_out = []
+    for t in ROLE_TEMPLATES:
+        # filter permissions by enabled modules (module_ceiling)
+        enabled_perms = [p for p in t.permissions if p.value in ceiling]
+        if not enabled_perms:
+            continue
+        perm_values = [p.value for p in enabled_perms]
+        grantable = [pv for pv in perm_values if pv in actor_perms]
+        caps = []
+        for pv in perm_values:
+            caps.extend(PERMISSION_TO_CAPABILITIES.get(pv, []))
+        caps = sorted(set(caps))
+        max_rank = 100  # actor assumed admin-level; anti-escalation enforced on save
+        templates_out.append(schemas.RoleTemplateResponse(
+            template_key=t.key,
+            name=t.name,
+            description=t.description,
+            category=t.category,
+            axis=t.axis,
+            scope_class=t.scope_class.value if hasattr(t.scope_class, "value") else str(t.scope_class),
+            rank=t.rank,
+            permissions=perm_values,
+            grantable_permissions=grantable,
+            non_grantable_count=len(perm_values) - len(grantable),
+            capabilities=caps,
+            already_exists=t.key in existing_keys,
+            can_create_directly=t.rank <= max_rank,
+        ))
+
+    return schemas.RoleTemplateListResponse(templates=templates_out)

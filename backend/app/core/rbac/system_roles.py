@@ -557,3 +557,154 @@ async def seed_user_role_assignments(
 
     await session.flush()
     return created
+
+
+from app.core.rbac.permissions import PERMISSION_SCOPE
+
+
+@dataclass(frozen=True)
+class RoleTemplate:
+    key: str
+    name: str
+    description: str
+    category: str
+    axis: str
+    scope_class: ScopeClass
+    rank: int
+    permissions: tuple[Permission, ...]
+
+
+def _tenant_perms(pred) -> tuple[Permission, ...]:
+    return tuple(p for p in Permission if PERMISSION_SCOPE.get(p) == "tenant" and pred(p))
+
+
+ROLE_TEMPLATES: tuple[RoleTemplate, ...] = (
+    RoleTemplate(
+        key="registrar",
+        name="Registrar",
+        description="Student records and admissions operations.",
+        category="academic",
+        axis="academic",
+        scope_class=ScopeClass.INSTITUTION,
+        rank=70,
+        permissions=(
+            Permission.STUDENT_VIEW, Permission.STUDENT_CREATE, Permission.STUDENT_UPDATE,
+            Permission.ADMISSION_VIEW, Permission.ADMISSION_CANCEL, Permission.ADMISSION_DELETE,
+            Permission.COURSE_VIEW, Permission.SESSION_VIEW, Permission.ATTENDANCE_VIEW,
+            Permission.REPORT_VIEW, Permission.REPORT_DEPARTMENT,
+            Permission.NOTIFICATION_VIEW,
+        ),
+    ),
+    RoleTemplate(
+        key="accounts",
+        name="Accounts Officer",
+        description="Fee collection, vouchers and accounts.",
+        category="finance",
+        axis="academic",
+        scope_class=ScopeClass.INSTITUTION,
+        rank=50,
+        permissions=_tenant_perms(lambda p: p.value.startswith("accounts:") or p.value.startswith("fee:") or p.value.startswith("refund:")),
+    ),
+    RoleTemplate(
+        key="exam_cell",
+        name="Examination Cell",
+        description="Examination scheduling and paper management.",
+        category="academic",
+        axis="academic",
+        scope_class=ScopeClass.INSTITUTION,
+        rank=70,
+        permissions=_tenant_perms(lambda p: p.value.startswith("exam:")),
+    ),
+    RoleTemplate(
+        key="dean",
+        name="Dean",
+        description="Department-level academic oversight.",
+        category="academic",
+        axis="hod",
+        scope_class=ScopeClass.DEPARTMENT,
+        rank=70,
+        permissions=(
+            Permission.CURRICULUM_UPDATE, Permission.CURRICULUM_VIEW,
+            Permission.COURSE_CREATE, Permission.COURSE_VIEW,
+            Permission.FACULTY_VIEW, Permission.FACULTY_UPDATE,
+            Permission.STUDENT_VIEW, Permission.REPORT_DEPARTMENT,
+            Permission.NOTIFICATION_VIEW,
+        ),
+    ),
+    RoleTemplate(
+        key="warden",
+        name="Warden",
+        description="Perimeter and gate operations.",
+        category="operations",
+        axis="operational",
+        scope_class=ScopeClass.CAMPUS,
+        rank=50,
+        permissions=(
+            Permission.PERIMETER_SCAN, Permission.PERIMETER_SYNC,
+            Permission.PERIMETER_LOOKUP, Permission.PERIMETER_MANUAL_EXIT,
+            Permission.GATEPASS_ISSUE, Permission.NOTIFICATION_VIEW,
+        ),
+    ),
+    RoleTemplate(
+        key="hostel_admin",
+        name="Hostel Admin",
+        description="Hostel seating, allocation and reports.",
+        category="hostel",
+        axis="operational",
+        scope_class=ScopeClass.CAMPUS,
+        rank=50,
+        permissions=_tenant_perms(lambda p: p.value.startswith("hostel:")),
+    ),
+    RoleTemplate(
+        key="store_keeper",
+        name="Store Keeper",
+        description="Stores inventory and purchases.",
+        category="operations",
+        axis="operational",
+        scope_class=ScopeClass.CAMPUS,
+        rank=40,
+        permissions=_tenant_perms(lambda p: p.value.startswith("stores:")),
+    ),
+    RoleTemplate(
+        key="kitchen_manager",
+        name="Kitchen Manager",
+        description="Kitchen inventory and planning.",
+        category="operations",
+        axis="operational",
+        scope_class=ScopeClass.CAMPUS,
+        rank=50,
+        permissions=_tenant_perms(lambda p: p.value.startswith("kitchen:")),
+    ),
+    RoleTemplate(
+        key="transport_manager",
+        name="Transport Manager",
+        description="Transport and vehicle expense management.",
+        category="operations",
+        axis="operational",
+        scope_class=ScopeClass.INSTITUTION,
+        rank=50,
+        permissions=_tenant_perms(lambda p: "vehicle" in p.value or "fuel" in p.value),
+    ),
+    RoleTemplate(
+        key="viewer",
+        name="Viewer (Read-Only)",
+        description="Read-only access to all tenant modules.",
+        category="oversight",
+        axis="academic",
+        scope_class=ScopeClass.INSTITUTION,
+        rank=20,
+        permissions=_tenant_perms(lambda p: p.name.endswith("_VIEW") or p.name.endswith("_LOOKUP")),
+    ),
+    RoleTemplate(
+        key="vice_principal",
+        name="Vice Principal / Campus Admin",
+        description="Campus-level oversight and approvals.",
+        category="oversight",
+        axis="oversight",
+        scope_class=ScopeClass.CAMPUS,
+        rank=80,
+        permissions=_tenant_perms(lambda p: True),
+    ),
+)
+
+ROLE_TEMPLATE_KEYS: frozenset[str] = frozenset(t.key for t in ROLE_TEMPLATES)
