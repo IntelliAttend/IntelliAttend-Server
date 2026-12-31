@@ -60,3 +60,10 @@ The goal: give Institution Admins full freedom to create roles, provision staff/
 - Backward-compatible: institutions without custom roles keep static-map behavior during transition (via `use_static_floor`).
 - Phase 1B (hardcoded role check migration) is a separate PR to reduce blast radius.
 - Scope-bound `authorize()` upgrade deferred to Phase 6.
+
+## D8 — Strict Vendor Control Plane vs. Customer Tenant Plane Separation
+
+- `institution_roles` holds customer tenant roles only.
+- `ck_institution_roles_no_platform_roles` CHECK constraint blocks `role_key = 'super_admin'` and `scope_class = 'platform'`.
+- Platform Super Admin resolves exclusively from Vendor Control Plane identity (`users.role == 'super_admin'`, control-plane rank `100`, `/api/v1/platform/*`).
+- Two-Door Anti-Escalation (`granted_perms ⊆ actor_perms`, `granted_scope ⊆ actor_scope`) is primary authorization; Governance Tier (`rank`) is strictly a coarse tier ceiling.
