@@ -329,6 +329,10 @@ async def api(monkeypatch):
     monkeypatch.setattr(
         UserRepository, "backfill_firebase_uid", AsyncMock(return_value=None)
     )
+    from app.core.tenancy import campus_scope
+    monkeypatch.setattr(
+        campus_scope, "resolve_accessible_campuses", AsyncMock(return_value=frozenset())
+    )
 
     harness = ApiHarness(
         factory=factory,

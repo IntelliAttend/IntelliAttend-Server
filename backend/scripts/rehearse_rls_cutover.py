@@ -173,13 +173,7 @@ def _alembic_upgrade(
 
 
 def _lineage_covers_rls(revision: str | None, backend_dir: str) -> bool:
-    """True if ``revision`` is the RLS migration or a descendant of it.
-
-    Revision ids after the numeric era (e.g. ``w1b2c3d4e5f6``) cannot be
-    compared with a numeric-prefix trick. Ask Alembic for the lineage instead
-    so a successful upgrade to a letter-prefixed head is not misreported as a
-    failed cutover.
-    """
+    """True if ``revision`` is the RLS migration or a descendant of it."""
     if not revision:
         return False
     if revision == RLS_MIGRATION:
@@ -191,17 +185,26 @@ def _lineage_covers_rls(revision: str | None, backend_dir: str) -> bool:
         script = ScriptDirectory.from_config(
             Config(str(Path(backend_dir) / "alembic.ini"))
         )
-        descendants: set[str] = set()
-        frontier = [RLS_MIGRATION]
-        while frontier:
-            current = frontier.pop()
-            for rev in script.walk_revisions():
-                down = rev.down_revision
-                downs = down if isinstance(down, tuple) else (down,)
-                if current in downs and rev.revision not in descendants:
-                    descendants.add(rev.revision)
-                    frontier.append(rev.revision)
-        return revision in descendants
+        rev = script.get_revision(revision)
+        if rev is None:
+            return False
+        seen: set[str] = set()
+        stack = [rev]
+        while stack:
+            cur = stack.pop()
+            if cur.revision == RLS_MIGRATION:
+                return True
+            if cur.revision in seen:
+                continue
+            seen.add(cur.revision)
+            downs = cur.down_revision
+            if isinstance(downs, str):
+                downs = (downs,)
+            for d in downs or ():
+                parent = script.get_revision(d)
+                if parent is not None:
+                    stack.append(parent)
+        return False
     except Exception:  # noqa: BLE001 - reporting only, never blocks a step
         return False
 
