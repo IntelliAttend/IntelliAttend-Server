@@ -42,6 +42,9 @@ class StudentProfile(Base):
     program_id: Mapped[str] = mapped_column(
         String(20), ForeignKey("programs.id", ondelete="RESTRICT"), nullable=True
     )
+    transport_zone_id: Mapped[str | None] = mapped_column(
+        String(40), ForeignKey("transport_zones.id", ondelete="SET NULL"), nullable=True
+    )
     year: Mapped[int] = mapped_column(SmallInteger, nullable=True)
     enrollment_year: Mapped[int] = mapped_column(SmallInteger, nullable=True)
 

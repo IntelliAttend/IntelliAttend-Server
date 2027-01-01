@@ -48,6 +48,8 @@ class FeeStructureCreate(BaseModel):
     # is varchar(50)); 20 chars rejected real branches like
     # "shantiniketan:SANKALP-1" with 422 VALIDATION_ERROR.
     campus_id: str | None = Field(None, max_length=50)
+    class_level: str | None = Field(None, max_length=60, description="Institution class level; null = all levels")
+    variant: str | None = Field(None, max_length=30, description="Fee schedule variant (e.g. CBSE, AC); null = all variants")
     service: str | None = Field(
         None, max_length=20,
         description="Admission service this structure belongs to; null = all services",
@@ -76,6 +78,12 @@ class FeeApplyRequest(BaseModel):
     structure_code: str = Field(..., min_length=1, max_length=60)
     academic_year: str | None = Field(None, max_length=9)
     admission_id: str | None = Field(None, max_length=40)
+    optional_head_ids: list[str] | None = Field(
+        None, description="Selected optional fee head codes/IDs; mandatory heads are always included"
+    )
+    transport_zone_id: str | None = Field(
+        None, max_length=40, description="Transport zone to price the optional transport head"
+    )
 
 
 class FeeCollectRequest(BaseModel):

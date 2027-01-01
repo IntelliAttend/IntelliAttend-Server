@@ -326,6 +326,8 @@ class FeeService:
                     "name": structure.name,
                     "programme_id": structure.programme_id,
                     "campus_id": structure.campus_id,
+                    "class_level": getattr(structure, "class_level", None),
+                    "variant": getattr(structure, "variant", None),
                     "service": structure.service,
                     "academic_year": structure.academic_year,
                     "version": getattr(structure, "version", None),
@@ -422,7 +424,8 @@ class FeeService:
             for seq in range(1, n + 1):
                 due = None
                 if recurrence == "term":
-                    due = date(year_start, 7 if seq == 1 else 1, 1)
+                    # Two terms across the academic year: Jul 1 then Jan 1 next year.
+                    due = date(year_start, 7, 1) if seq == 1 else date(year_start + 1, 1, 1)
                 elif recurrence == "month":
                     due = date(year_start, 7 + (seq - 1) * 3, 1)
                     if due.month > 12:
@@ -495,6 +498,9 @@ class FeeService:
             name=name or old.name,
             programme_id=old.programme_id,
             campus_id=old.campus_id,
+            class_level=getattr(old, "class_level", None),
+            variant=getattr(old, "variant", None),
+            service=old.service,
             academic_year=old.academic_year,
             version=old.version + 1,
             effective_from=effective_from,
@@ -542,34 +548,23 @@ class FeeService:
         lines: list[dict[str, Any]],
         programme_id: str | None = None,
         campus_id: str | None = None,
+        class_level: str | None = None,
+        variant: str | None = None,
         service: str | None = None,
         academic_year: str | None = None,
         session: AsyncSession | None = None,
     ) -> dict[str, Any]:
         """Create a fee template from ``lines`` of {head_code, amount}."""
+        kwargs = dict(
+            code=code, name=name, lines=lines, programme_id=programme_id,
+            campus_id=campus_id, class_level=class_level, variant=variant,
+            service=service, academic_year=academic_year,
+        )
         if session is not None:
-            return await FeeService._create_structure_in(
-                session,
-                code=code,
-                name=name,
-                lines=lines,
-                programme_id=programme_id,
-                campus_id=campus_id,
-                service=service,
-                academic_year=academic_year,
-            )
+            return await FeeService._create_structure_in(session, **kwargs)
         factory = get_session_factory()
         async with factory() as own:
-            out = await FeeService._create_structure_in(
-                own,
-                code=code,
-                name=name,
-                lines=lines,
-                programme_id=programme_id,
-                campus_id=campus_id,
-                service=service,
-                academic_year=academic_year,
-            )
+            out = await FeeService._create_structure_in(own, **kwargs)
             await own.commit()
             return out
 
@@ -582,6 +577,8 @@ class FeeService:
         lines: list[dict[str, Any]],
         programme_id: str | None,
         campus_id: str | None,
+        class_level: str | None,
+        variant: str | None,
         service: str | None,
         academic_year: str | None,
     ) -> dict[str, Any]:
@@ -607,6 +604,8 @@ class FeeService:
             name=name,
             programme_id=programme_id,
             campus_id=campus_id,
+            class_level=class_level,
+            variant=variant,
             service=service,
             academic_year=academic_year,
             is_active=True,
@@ -646,6 +645,69 @@ class FeeService:
             "lines": len(lines),
         }
 
+    @staticmethod
+    def structure_fits_context(
+        structure: FeeStructure,
+        *,
+        programme_id: str | None = None,
+        class_level: str | None = None,
+        campus_id: str | None = None,
+        academic_year: str | None = None,
+        service: str | None = None,
+        variant: str | None = None,
+    ) -> bool:
+        """Null on either side is an institution-wide wildcard (matches AdmissionWizard)."""
+        pairs = (
+            ("programme_id", structure.programme_id, programme_id),
+            ("class_level", getattr(structure, "class_level", None), class_level),
+            ("campus_id", structure.campus_id, campus_id),
+            ("academic_year", structure.academic_year, academic_year),
+            ("service", structure.service, service),
+            ("variant", getattr(structure, "variant", None), variant),
+        )
+        return all(not s or not c or s == c for _, s, c in pairs)
+
+    @staticmethod
+    async def resolve_structure_for_context(
+        session: AsyncSession,
+        *,
+        programme_id: str | None = None,
+        class_level: str | None = None,
+        campus_id: str | None = None,
+        academic_year: str | None = None,
+        service: str | None = None,
+        variant: str | None = None,
+    ) -> FeeStructure | None:
+        """Pick the most specific active structure matching the admission context."""
+        candidates = list(
+            (
+                await session.execute(
+                    scope_select(
+                        select(FeeStructure).where(FeeStructure.is_active.is_(True)),
+                        FeeStructure,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        matches = [
+            s for s in candidates
+            if FeeService.structure_fits_context(
+                s, programme_id=programme_id, class_level=class_level,
+                campus_id=campus_id, academic_year=academic_year,
+                service=service, variant=variant,
+            )
+        ]
+        if not matches:
+            return None
+        def specificity(s: FeeStructure) -> int:
+            return sum(bool(getattr(s, key, None)) for key in (
+                "programme_id", "class_level", "campus_id", "academic_year", "service", "variant"
+            ))
+        matches.sort(key=specificity, reverse=True)
+        return matches[0]
+
     # ------------------------------------------------------------------
     # Stage 2 - agreeing what the student owes
     # ------------------------------------------------------------------
@@ -656,6 +718,8 @@ class FeeService:
         structure_code: str,
         academic_year: str | None = None,
         admission_id: str | None = None,
+        optional_head_ids: list[str] | None = None,
+        transport_zone_id: str | None = None,
         agreed_by: str | None = None,
         session: AsyncSession | None = None,
     ) -> dict[str, Any]:
@@ -664,25 +728,20 @@ class FeeService:
         The amounts are copied onto the agreement. If the template changes
         later, the student keeps what they were shown.
         """
+        kwargs = dict(
+            student_id=student_id,
+            structure_code=structure_code,
+            academic_year=academic_year,
+            admission_id=admission_id,
+            optional_head_ids=optional_head_ids,
+            transport_zone_id=transport_zone_id,
+            agreed_by=agreed_by,
+        )
         if session is not None:
-            return await FeeService._apply_structure_in(
-                session,
-                student_id=student_id,
-                structure_code=structure_code,
-                academic_year=academic_year,
-                admission_id=admission_id,
-                agreed_by=agreed_by,
-            )
+            return await FeeService._apply_structure_in(session, **kwargs)
         factory = get_session_factory()
         async with factory() as own:
-            out = await FeeService._apply_structure_in(
-                own,
-                student_id=student_id,
-                structure_code=structure_code,
-                academic_year=academic_year,
-                admission_id=admission_id,
-                agreed_by=agreed_by,
-            )
+            out = await FeeService._apply_structure_in(own, **kwargs)
             await own.commit()
             return out
 
@@ -695,6 +754,8 @@ class FeeService:
         academic_year: str | None,
         admission_id: str | None,
         agreed_by: str | None,
+        optional_head_ids: list[str] | None = None,
+        transport_zone_id: str | None = None,
     ) -> dict[str, Any]:
         structure = (
             await session.execute(
@@ -774,19 +835,82 @@ class FeeService:
         session.add(agreement)
         await session.flush()
 
-        total = 0.0
+        # Mandatory heads always apply; optional heads only when explicitly selected.
+        from types import SimpleNamespace
+        from app.models.transport import TransportZone
+
+        head_ids = {tl.head_id for tl in template_lines}
+        heads = list(
+            (
+                await session.execute(
+                    scope_select(select(FeeHead).where(FeeHead.id.in_(head_ids)), FeeHead)
+                )
+            )
+            .scalars()
+            .all()
+        ) if head_ids else []
+        head_by_id = {h.id: h for h in heads}
+        optional_lookup: dict[str, FeeStructureLine] = {}
         for tl in template_lines:
+            head = head_by_id.get(tl.head_id)
+            if head is not None and not head.is_mandatory:
+                optional_lookup[tl.head_id] = tl
+                optional_lookup[head.code] = tl
+
+        selected_keys = {str(k).strip() for k in (optional_head_ids or []) if str(k).strip()}
+        unknown = selected_keys - set(optional_lookup)
+        if unknown:
+            raise FeeError(f"Unknown or mandatory optional fee head(s): {sorted(unknown)}")
+        selected_lines = {optional_lookup[k] for k in selected_keys}
+        chosen = [
+            tl for tl in template_lines
+            if tl in selected_lines
+            or head_by_id.get(tl.head_id) is None
+            or head_by_id[tl.head_id].is_mandatory
+        ]
+        if not chosen:
+            raise FeeStateError(f"Fee structure {structure_code!r} has no applicable lines")
+
+        zone_amount: float | None = None
+        if transport_zone_id:
+            zone = (
+                await session.execute(
+                    scope_select(
+                        select(TransportZone).where(TransportZone.id == transport_zone_id),
+                        TransportZone,
+                    )
+                )
+            ).scalar_one_or_none()
+            if zone is None or not zone.is_active:
+                raise FeeNotFoundError(f"No active transport zone {transport_zone_id!r}")
+            zone_amount = float(zone.amount)
+            transport_lines = {
+                tl.id for tl in chosen
+                if (h := head_by_id.get(tl.head_id)) is not None
+                and (h.code == "transport" or h.service_domain == "transport")
+            }
+            if not transport_lines:
+                raise FeeError("Transport zone selected but structure has no transport head")
+
+        effective_lines: list[SimpleNamespace] = []
+        total = 0.0
+        for tl in chosen:
+            amount = (
+                zone_amount if zone_amount is not None and tl.id in transport_lines
+                else float(tl.amount or 0)
+            )
             line = FeeAgreementLine(
-                agreement_id=agreement.id, head_id=tl.head_id, agreed_amount=tl.amount
+                agreement_id=agreement.id, head_id=tl.head_id, agreed_amount=amount
             )
             stamp_instance(line)
             session.add(line)
-            total += float(tl.amount or 0)
+            effective_lines.append(SimpleNamespace(head_id=tl.head_id, amount=amount))
+            total += amount
         agreement.agreed_total = _round(total)
         await session.flush()
 
         # C5: turn each head's recurrence into a dated instalment schedule.
-        await FeeService._generate_instalments(session, agreement, template_lines)
+        await FeeService._generate_instalments(session, agreement, effective_lines)
 
         await Outbox.publish(
             session,
