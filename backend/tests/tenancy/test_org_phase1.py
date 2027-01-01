@@ -157,11 +157,11 @@ async def test_org_orm_constraints(db_factory):
 
     await _seed(db_factory)
     for model, kwargs in (
-        (Organization, dict(id="dup", name="Dup", slug="shantiniketan")),
-        (OrganizationDomain, dict(id="dup-dom", organization_id=ORG_A,
-                                  domain="shantiniketan.intelliattend.app")),
-        (OrganizationMember, dict(id="dup-mem", organization_id=ORG_A,
-                                  email="CHAIRMAN@shantiniketan.edu", org_role="org_admin")),
+        (Organization, {"id": "dup", "name": "Dup", "slug": "shantiniketan"}),
+        (OrganizationDomain, {"id": "dup-dom", "organization_id": ORG_A,
+                                  "domain": "shantiniketan.intelliattend.app"}),
+        (OrganizationMember, {"id": "dup-mem", "organization_id": ORG_A,
+                                  "email": "CHAIRMAN@shantiniketan.edu", "org_role": "org_admin"}),
     ):
         with pytest.raises(IntegrityError):
             async with db_factory() as session:

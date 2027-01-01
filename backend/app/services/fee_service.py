@@ -555,11 +555,11 @@ class FeeService:
         session: AsyncSession | None = None,
     ) -> dict[str, Any]:
         """Create a fee template from ``lines`` of {head_code, amount}."""
-        kwargs = dict(
-            code=code, name=name, lines=lines, programme_id=programme_id,
-            campus_id=campus_id, class_level=class_level, variant=variant,
-            service=service, academic_year=academic_year,
-        )
+        kwargs = {
+            "code": code, "name": name, "lines": lines, "programme_id": programme_id,
+            "campus_id": campus_id, "class_level": class_level, "variant": variant,
+            "service": service, "academic_year": academic_year,
+        }
         if session is not None:
             return await FeeService._create_structure_in(session, **kwargs)
         factory = get_session_factory()
@@ -728,15 +728,15 @@ class FeeService:
         The amounts are copied onto the agreement. If the template changes
         later, the student keeps what they were shown.
         """
-        kwargs = dict(
-            student_id=student_id,
-            structure_code=structure_code,
-            academic_year=academic_year,
-            admission_id=admission_id,
-            optional_head_ids=optional_head_ids,
-            transport_zone_id=transport_zone_id,
-            agreed_by=agreed_by,
-        )
+        kwargs = {
+            "student_id": student_id,
+            "structure_code": structure_code,
+            "academic_year": academic_year,
+            "admission_id": admission_id,
+            "optional_head_ids": optional_head_ids,
+            "transport_zone_id": transport_zone_id,
+            "agreed_by": agreed_by,
+        }
         if session is not None:
             return await FeeService._apply_structure_in(session, **kwargs)
         factory = get_session_factory()
@@ -837,6 +837,7 @@ class FeeService:
 
         # Mandatory heads always apply; optional heads only when explicitly selected.
         from types import SimpleNamespace
+
         from app.models.transport import TransportZone
 
         head_ids = {tl.head_id for tl in template_lines}
