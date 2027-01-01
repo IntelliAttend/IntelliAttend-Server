@@ -45,6 +45,13 @@ def upgrade() -> None:
         );
     """))
     op.execute(text("""
+        DO $$ BEGIN
+            IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'intelliattend_app') THEN
+                GRANT SELECT, INSERT, UPDATE, DELETE ON transport_zones TO intelliattend_app;
+            END IF;
+        END $$;
+    """))
+    op.execute(text("""
         ALTER TABLE student_profiles
         ADD COLUMN IF NOT EXISTS transport_zone_id VARCHAR(40)
         REFERENCES transport_zones(id) ON DELETE SET NULL;
