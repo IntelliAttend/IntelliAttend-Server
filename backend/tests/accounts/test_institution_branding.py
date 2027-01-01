@@ -6,6 +6,7 @@ import io
 import re
 
 import pytest
+from fastapi import HTTPException
 from PIL import Image
 
 from app.core.timekernel.clock import validate_timezone
@@ -63,13 +64,13 @@ def test_profile_validation():
     assert validate_timezone("Asia/Kolkata") == "Asia/Kolkata"
     with pytest.raises(ValueError):
         validate_timezone("IST")
-    with pytest.raises(ValueError):
+    with pytest.raises(HTTPException):
         _validate_profile_patch(InstitutionProfileUpdate(timezone="IST"))
-    with pytest.raises(ValueError):
+    with pytest.raises(HTTPException):
         _validate_profile_patch(InstitutionProfileUpdate(primary_color="teal"))
-    with pytest.raises(ValueError):
+    with pytest.raises(HTTPException):
         _validate_profile_patch(InstitutionProfileUpdate(watermark_opacity=5))
-    with pytest.raises(ValueError):
+    with pytest.raises(HTTPException):
         _validate_profile_patch(InstitutionProfileUpdate(official_codes={"pan_number": "BAD"}))
     patch = _validate_profile_patch(InstitutionProfileUpdate(
         timezone="Asia/Kolkata", watermark_opacity=16, primary_color="#0F766E",

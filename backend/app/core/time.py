@@ -43,7 +43,7 @@ def zone_for(name: str) -> ZoneInfo:
         raise ValueError(f"Invalid timezone: {name!r}")
     try:
         return ZoneInfo(name)
-    except (ValueError, KeyError) as exc:
+    except (ValueError, KeyError, FileNotFoundError) as exc:
         raise ValueError(f"Invalid IANA timezone: {name!r}") from exc
 
 
