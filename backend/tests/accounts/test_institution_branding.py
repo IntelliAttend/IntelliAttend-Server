@@ -189,7 +189,7 @@ def test_migration_is_additive_only_and_reversible():
     mig = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mig)
 
-    assert mig.down_revision == "qa0121_board_security_event_location"
+    assert mig.down_revision == "qa0131_fee_schedule_dimensions"
     assert "ADD COLUMN IF NOT EXISTS" in mig._UP
     assert "DROP COLUMN" not in mig._UP and "DROP TABLE" not in mig._UP
     assert "ALTER COLUMN" not in mig._UP
