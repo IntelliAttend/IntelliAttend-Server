@@ -9,7 +9,7 @@ from __future__ import annotations
 from alembic import op
 
 revision = "qa0122_institution_branding_profile"
-down_revision = "qa0121_board_security_event_location"
+down_revision = "qa0130_plane_separation_no_platform_roles_in_tenant"
 branch_labels = None
 depends_on = None
 
