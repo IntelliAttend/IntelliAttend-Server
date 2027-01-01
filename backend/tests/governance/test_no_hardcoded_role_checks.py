@@ -79,6 +79,9 @@ ALLOWLIST_SUBSTRINGS = {
     # auth_service
     ('services/auth_service.py', 'user_data.role == "student"'),
     ('modules/access/service.py', 'User.role != "super_admin"'),
+    # Dashboard BFF entity-type counts (no authorization decision).
+    ('modules/me/dashboard_service.py', 'User.role == "student"'),
+    ('modules/me/dashboard_service.py', 'User.role == "faculty"'),
     ('modules/access/router.py', 'UserRole.role_key != "super_admin"'),
     ('modules/access/router.py', 'target.role == "super_admin"'),
     # board_admin_service
@@ -130,6 +133,9 @@ ALLOWLIST_SUBSTRINGS = {
     # auth_service
     ('services/auth_service.py', 'user_data.role == "student"'),
     ('modules/access/service.py', 'User.role != "super_admin"'),
+    # Dashboard BFF entity-type counts (no authorization decision).
+    ('modules/me/dashboard_service.py', 'User.role == "student"'),
+    ('modules/me/dashboard_service.py', 'User.role == "faculty"'),
     ('modules/access/router.py', 'UserRole.role_key != "super_admin"'),
     ('modules/access/router.py', 'target.role == "super_admin"'),
     # notification fanout
