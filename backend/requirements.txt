@@ -263,6 +263,8 @@ python-dotenv==1.2.4
     #   uvicorn
 python-multipart==0.0.33
     # via -r requirements.in
+pywa==4.7.0
+    # via -r requirements.in
 pyyaml==6.0.3
     # via uvicorn
 qrcode==8.2
@@ -276,6 +278,13 @@ requests==2.34.2
     #   google-cloud-storage
     #   opentelemetry-exporter-http-transport
     #   opentelemetry-exporter-otlp-proto-http
+    #   pywa
+    #   razorpay
+    #   resend
+razorpay==2.0.2
+    # via -r requirements.in
+resend==2.61.2
+    # via -r requirements.in
 s3transfer==0.19.3
     # via boto3
 sentry-sdk==2.75.0
