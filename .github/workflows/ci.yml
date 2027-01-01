@@ -26,9 +26,9 @@
 # manual-only path.
 #
 # All jobs (here and in the deploy/security/release workflows) run on the
-# repo-scoped self-hosted runner labelled `staging-runner`. GitHub-hosted
+# repo-scoped self-hosted runner labelled `home`. GitHub-hosted
 # `ubuntu-latest` minutes are billed; self-hosted minutes are not. The runner
-# lives on an isolated staging droplet, is registered at repo scope only, and
+# lives on the home Ubuntu server, is registered at repo scope only, and
 # is never placed on the production droplet (it can execute repository code).
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -53,7 +53,7 @@ jobs:
     if: >-
       github.event_name == 'pull_request' ||
       (github.event_name == 'push' && github.ref_name == 'school-dev')
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, home]
     steps:
       - uses: actions/checkout@v4
 
@@ -75,7 +75,7 @@ jobs:
     if: >-
       github.event_name == 'pull_request' ||
       (github.event_name == 'push' && github.ref_name == 'school-dev')
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, home]
     # ADVISORY (was `mypy-advisory: true`): the codebase carries ~106 pre-existing
     # mypy errors, so the job reports them without blocking the pipeline.
     # `continue-on-error` sits on the STEP, not the job: at job level the check
@@ -104,7 +104,7 @@ jobs:
     if: >-
       github.event_name == 'pull_request' ||
       (github.event_name == 'push' && github.ref_name == 'school-dev')
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, home]
     steps:
       - uses: actions/checkout@v4
 
@@ -131,7 +131,7 @@ jobs:
   test-pg:
     name: Test (PG mode)
     if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, home]
     services:
       postgres:
         image: postgres:16
@@ -192,7 +192,7 @@ jobs:
     if: >-
       github.event_name == 'pull_request' ||
       (github.event_name == 'push' && github.ref_name == 'school-dev')
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, home]
     steps:
       - uses: actions/checkout@v4
 
@@ -219,7 +219,7 @@ jobs:
   tenant-isolation:
     name: Tenant isolation
     if: github.event_name == 'push' && github.ref_name == 'school-main'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, home]
     steps:
       - uses: actions/checkout@v4
 
@@ -254,7 +254,7 @@ jobs:
   rls-cutover:
     name: RLS cutover rehearsal
     if: github.event_name == 'push' && github.ref_name == 'school-main'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, home]
     services:
       postgres:
         image: postgres:16
@@ -320,7 +320,7 @@ jobs:
   build:
     name: Build (docker)
     if: github.event_name == 'push' && github.ref_name == 'school-main'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, home]
     steps:
       - uses: actions/checkout@v4
 
@@ -331,7 +331,7 @@ jobs:
     if: >-
       github.event_name == 'pull_request' ||
       (github.event_name == 'push' && github.ref_name == 'school-dev')
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, home]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -352,7 +352,7 @@ jobs:
   env-separation:
     name: Environment separation audit
     if: github.event_name == 'push' && github.ref_name == 'school-main'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, home]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -371,7 +371,7 @@ jobs:
   integration-guard:
     name: Guard — school-dev is PR-only
     if: github.event_name == 'push' && github.ref_name == 'school-dev'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, home]
     permissions:
       contents: read
       pull-requests: read
@@ -406,7 +406,7 @@ jobs:
     if: github.event_name == 'push' && github.ref_name == 'school-main'
     # Independent of the heavy gate: even a failed promotion must not strand
     # a hotfix in production only. The reconciliation PR is reviewable.
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, home]
     permissions:
       contents: write
       pull-requests: write
@@ -466,7 +466,7 @@ jobs:
   school-main-guard:
     name: Guard — school-main push discipline
     if: github.event_name == 'push' && github.ref_name == 'school-main'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, home]
     permissions:
       contents: read
 
@@ -503,7 +503,7 @@ jobs:
   production-deploy:
     name: Deploy to Production (school-main gate)
     if: github.event_name == 'push' && github.ref_name == 'school-main'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, home]
     environment: production
     # Only jobs that actually RUN on a school-main push belong here: light
     # jobs (lint, test, time-clocks, security) are skipped on this event and

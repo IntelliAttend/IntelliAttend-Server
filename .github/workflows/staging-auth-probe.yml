@@ -23,7 +23,7 @@ permissions:
 jobs:
   probe:
     name: Probe staging auth flow
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, home]
     environment: test
     env:
       API: https://api-stage.intelliattend.app

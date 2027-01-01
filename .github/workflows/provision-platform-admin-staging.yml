@@ -34,7 +34,7 @@ env:
 jobs:
   provision:
     name: Create platform admin on staging
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, home]
     environment: test
     steps:
       - name: Install doctl

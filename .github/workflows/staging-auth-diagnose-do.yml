@@ -17,7 +17,7 @@ env:
 jobs:
   diagnose:
     name: Diagnose on DO host
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, home]
     environment: test
     steps:
       - name: Configure SSH (DO host)
