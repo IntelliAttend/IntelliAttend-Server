@@ -165,6 +165,8 @@ async def create_structure(
             lines=[ln.model_dump() for ln in body.lines],
             programme_id=body.programme_id,
             campus_id=body.campus_id,
+            class_level=body.class_level,
+            variant=body.variant,
             service=body.service,
             academic_year=body.academic_year,
         )
@@ -202,6 +204,8 @@ async def apply_structure(
             academic_year=body.academic_year,
             admission_id=body.admission_id,
             agreed_by=ctx.user_id,
+            optional_head_ids=body.optional_head_ids,
+            transport_zone_id=body.transport_zone_id,
         )
     except FeeError as exc:
         raise _fail(exc) from exc

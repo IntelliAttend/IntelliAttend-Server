@@ -1209,6 +1209,7 @@ class AdmissionService:
             if not FeeService.structure_fits_context(
                 target,
                 programme_id=admission.programme_id,
+                class_level=admission.class_level,
                 campus_id=admission.campus_id,
                 academic_year=admission.academic_year,
                 service=new_service,
@@ -1220,6 +1221,7 @@ class AdmissionService:
             target = await FeeService.resolve_structure_for_context(
                 session,
                 programme_id=admission.programme_id,
+                class_level=admission.class_level,
                 campus_id=admission.campus_id,
                 academic_year=admission.academic_year,
                 service=new_service,
