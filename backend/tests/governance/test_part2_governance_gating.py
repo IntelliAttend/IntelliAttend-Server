@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import main
 from app.core.authorization import AuthContext
+from app.core.constants import UserRole
 from app.core.rbac.permissions import Permission
 from app.core.rbac.policies import ROLE_PERMISSIONS
 from app.core.tenancy.context import (
@@ -19,7 +20,6 @@ from app.core.tenancy.context import (
 )
 from app.core.tenancy.errors import ModuleNotEnabledError, TenancyError
 from app.core.tenant_lifecycle import ONBOARDING_STEPS
-from app.core.constants import UserRole
 from app.models.base import Base
 from app.models.institution import Institution
 from app.models.institution_domain import InstitutionDomain
@@ -396,7 +396,7 @@ async def test_identity_type_changes_while_configuring_and_locks_once_active(
         with pytest.raises(HTTPException) as exc:
             await update_institution_identity(IdentityUpdate(institution_type="k12"), ctx)
         assert exc.value.status_code == 409
-        assert exc.value.detail == {"error_code": "INSTITUTION_TYPE_LOCKED"}
+        assert exc.value.detail == {"error_code": "INSTITUTION_TYPE_LOCKED", "message": "institution_type cannot be changed after activation"}
 
     finally:
         clear_tenant_context()
