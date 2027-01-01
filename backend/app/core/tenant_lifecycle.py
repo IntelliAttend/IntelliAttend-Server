@@ -328,35 +328,30 @@ ONBOARDING_STEPS: Final[tuple[Step, ...]] = (
         label="A section exists under a program under a department",
         mandatory=False,  # non-blocking onboarding progress (G-02)
         remedy="Create the department, the program and at least one section.",
-        mandatory=False,
     ),
     Step(
         key="time",
         label="An academic term exists",
         mandatory=False,  # non-blocking onboarding progress (G-02)
         remedy="Create the tenant's first academic term.",
-        mandatory=False,
     ),
     Step(
         key="people",
         label="At least one staff account exists",
         mandatory=False,  # non-blocking onboarding progress (G-02)
         remedy="Import or create the tenant's first administrator.",
-        mandatory=False,
     ),
     Step(
         key="timetable",
         label="At least one timetable slot exists",
         mandatory=False,  # non-blocking onboarding progress (G-02)
         remedy="Build or import the timetable, then publish version 1.",
-        mandatory=False,
     ),
     Step(
         key="smoke",
         label="A faculty, a student and (if bought) a board each resolve",
         mandatory=False,  # non-blocking onboarding progress (G-02)
         remedy="Create the missing profile and publish the timetable.",
-        mandatory=False,
     ),
     Step(
         key="statutory_pending",
