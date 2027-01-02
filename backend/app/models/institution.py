@@ -11,7 +11,7 @@ from app.models.base import Base
 class Institution(Base):
     __tablename__ = "institutions"
 
-    id: Mapped[str] = mapped_column(String(20), primary_key=True)
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
     # Migration qa0115 backfills and enforces NOT NULL in PostgreSQL; the ORM
     # stays nullable so legacy SQLite test fixtures can construct bare rows.
     organization_id: Mapped[str | None] = mapped_column(

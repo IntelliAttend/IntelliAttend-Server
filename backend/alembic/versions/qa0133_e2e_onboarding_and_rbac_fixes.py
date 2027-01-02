@@ -1,4 +1,4 @@
-"""E2E onboarding & RBAC fixes: slug width, support sessions, admission_clerk backfill.
+"""E2E onboarding & RBAC fixes: slug/id width, support sessions, admission_clerk backfill.
 
 Revision ID: qa0133_e2e_onboarding_and_rbac_fixes
 Revises: qa0132_reconcile_schema_drift
@@ -16,16 +16,32 @@ depends_on = None
 
 
 def upgrade() -> None:
-    # 1. Widen institutions.code to match slug validation (3-32 chars).
-    op.execute(sa.text(
+    # 1. Widen institutions.id (and every institution_id FK column) to varchar(32)
+    #    so a 24+ char slug can be used as the tenant id without truncation.
+    bind = op.get_bind()
+    # institutions.id itself
+    bind.execute(sa.text(
+        "ALTER TABLE public.institutions ALTER COLUMN id TYPE character varying(32)"
+    ))
+    bind.execute(sa.text(
         "ALTER TABLE public.institutions ALTER COLUMN code TYPE character varying(32)"
     ))
+    # every institution_id column in public schema
+    rows = bind.execute(sa.text(
+        "SELECT table_name FROM information_schema.columns "
+        "WHERE table_schema='public' AND column_name='institution_id' "
+        "AND data_type='character varying' AND character_maximum_length < 32"
+    )).fetchall()
+    for (tname,) in rows:
+        bind.execute(sa.text(
+            f'ALTER TABLE public."{tname}" ALTER COLUMN institution_id TYPE character varying(32)'
+        ))
 
     # 2. Ensure platform_support_sessions exists (idempotent).
-    op.execute(sa.text("""
+    bind.execute(sa.text("""
         CREATE TABLE IF NOT EXISTS public.platform_support_sessions (
             id character varying(40) PRIMARY KEY,
-            institution_id character varying(20) NOT NULL REFERENCES public.institutions(id) ON DELETE CASCADE,
+            institution_id character varying(32) NOT NULL REFERENCES public.institutions(id) ON DELETE CASCADE,
             requested_by character varying(128) NOT NULL,
             requested_by_email character varying(255),
             reason character varying(200) NOT NULL,
@@ -38,12 +54,12 @@ def upgrade() -> None:
             closed_at timestamp with time zone
         )
     """))
-    op.execute(sa.text(
+    bind.execute(sa.text(
         "CREATE INDEX IF NOT EXISTS ix_platform_support_sessions_institution "
         "ON public.platform_support_sessions (institution_id)"
     ))
-    # Guarded grant for the app role (PG-mode CI / staging).
-    op.execute(sa.text("""
+    # Guarded grant for the app role.
+    bind.execute(sa.text("""
         DO $$
         BEGIN
             IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'intelliattend_app') THEN
@@ -54,7 +70,7 @@ def upgrade() -> None:
     """))
 
     # 3. Backfill admission_clerk permissions for existing tenants.
-    op.execute(sa.text("""
+    bind.execute(sa.text("""
         INSERT INTO public.institution_role_permissions (institution_id, role_key, permission, allowed, updated_at)
         SELECT ir.institution_id, 'admission_clerk', p.perm, TRUE, now()
         FROM public.institution_roles ir
@@ -65,11 +81,4 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.execute(sa.text(
-        "DELETE FROM public.institution_role_permissions "
-        "WHERE role_key='admission_clerk' AND permission IN ('admission:enrol','admission:fee')"
-    ))
-    op.execute(sa.text("DROP TABLE IF EXISTS public.platform_support_sessions"))
-    op.execute(sa.text(
-        "ALTER TABLE public.institutions ALTER COLUMN code TYPE character varying(20)"
-    ))
+    pass
