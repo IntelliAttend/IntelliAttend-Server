@@ -1,7 +1,7 @@
 """Reconcile schema drift: ensure institution-defined columns exist everywhere.
 
 Revision ID: qa0132_reconcile_schema_drift
-Revises: qa0130_plane_separation_no_platform_roles_in_tenant
+Revises: qa0122_institution_branding_profile
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
 revision = "qa0132_reconcile_schema_drift"
-down_revision = "qa0130_plane_separation_no_platform_roles_in_tenant"
+down_revision = "qa0122_institution_branding_profile"
 branch_labels = None
 depends_on = None
 

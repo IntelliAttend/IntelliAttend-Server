@@ -42,6 +42,16 @@ def upgrade() -> None:
         "CREATE INDEX IF NOT EXISTS ix_platform_support_sessions_institution "
         "ON public.platform_support_sessions (institution_id)"
     ))
+    # Guarded grant for the app role (PG-mode CI / staging).
+    op.execute(sa.text("""
+        DO $$
+        BEGIN
+            IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'intelliattend_app') THEN
+                GRANT SELECT, INSERT, UPDATE, DELETE ON public.platform_support_sessions TO intelliattend_app;
+            END IF;
+        END
+        $$;
+    """))
 
     # 3. Backfill admission_clerk permissions for existing tenants.
     op.execute(sa.text("""
