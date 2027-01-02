@@ -601,6 +601,24 @@ REGISTRY: dict[str, SettingSpec] = {
             validator=_validate_prefix,
         ),
         SettingSpec(
+            key="late_fee_rule",
+            value_type=SettingType.STRING,
+            default="",
+            description="Institution late-fee policy text (e.g. '1% per month after due date').",
+        ),
+        SettingSpec(
+            key="concession_ceiling",
+            value_type=SettingType.INTEGER,
+            default=0,
+            description="Maximum concession amount (INR) an admission officer may grant without approval.",
+        ),
+        SettingSpec(
+            key="refund_policy",
+            value_type=SettingType.STRING,
+            default="",
+            description="Institution refund policy text.",
+        ),
+        SettingSpec(
             key="application_number_prefix",
             value_type=SettingType.STRING,
             default="APP",
