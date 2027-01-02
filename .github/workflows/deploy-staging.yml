@@ -102,6 +102,7 @@ jobs:
           STAGING_R2_ACCESS_KEY_ID: ${{ secrets.STAGING_R2_ACCESS_KEY_ID }}
           STAGING_R2_SECRET_ACCESS_KEY: ${{ secrets.STAGING_R2_SECRET_ACCESS_KEY }}
           STAGING_R2_BUCKET_NAME: ${{ secrets.STAGING_R2_BUCKET_NAME }}
+          STAGING_GLITCHTIP_DSN: ${{ secrets.STAGING_GLITCHTIP_DSN }}
         run: |
           ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" \
             'mkdir -p /opt/intelliattend-staging/backend'

@@ -42,6 +42,7 @@ MANAGED_PREFIXES = (
     "PUBLIC_APP_URL=",
     "CORS_ORIGINS=",
     "CORS_ORIGIN_REGEX=",
+    "GLITCHTIP_DSN=",
 )
 
 
@@ -111,6 +112,7 @@ def render_staging_env(
             f"PUBLIC_APP_URL={admin_origin}",
             "CORS_ORIGINS=" + json.dumps(origins),
             r"CORS_ORIGIN_REGEX=^https://[a-z0-9-]+\.intelliattend\.app$",
+            *([f"GLITCHTIP_DSN={dsn}"] if (dsn := str(r2.get("STAGING_GLITCHTIP_DSN", "")).strip()) else []),
             "STORAGE_ADAPTER=r2",
             f"R2_ACCOUNT_ID={values['STAGING_R2_ACCOUNT_ID']}",
             f"R2_ACCESS_KEY_ID={values['STAGING_R2_ACCESS_KEY_ID']}",
