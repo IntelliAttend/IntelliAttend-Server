@@ -20,7 +20,7 @@ the clause helpers here explicitly.
 
 from __future__ import annotations
 
-from sqlalchemy import and_, false, or_, select
+from sqlalchemy import and_, false, or_, select, true
 
 from app.core.tenancy.context import get_tenant_context
 
@@ -229,7 +229,7 @@ def campus_criteria_expr(model, kind: str, bind):
     from app.models.admission import Admission
 
     if bind is None:
-        return false()
+        return true()
     if kind == "direct":
         return model.campus_id.in_(bind)
     if kind == "fee_receipt":
@@ -246,7 +246,10 @@ def campus_criteria_expr(model, kind: str, bind):
             and_(model.campus_id.is_(None), model.student_id.in_(student_ids)),
         )
     if kind == "section":
-        return (
+        # A section with no admissions yet (setup phase) is visible to every
+        # campus in scope; once admissions exist, restrict to the campuses
+        # that actually use it.
+        has_admission_in_scope = (
             select(Admission.id)
             .where(
                 Admission.section_id == model.id,
@@ -255,6 +258,15 @@ def campus_criteria_expr(model, kind: str, bind):
             )
             .exists()
         )
+        has_any_admission = (
+            select(Admission.id)
+            .where(
+                Admission.section_id == model.id,
+                Admission.deleted_at.is_(None),
+            )
+            .exists()
+        )
+        return or_(has_admission_in_scope, ~has_any_admission)
     if kind == "section_fk":
         return model.section_id.in_(
             select(Admission.section_id).where(

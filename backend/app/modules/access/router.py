@@ -662,7 +662,7 @@ async def deactivate_access_user(
 @router.post("/users/{user_id}/reset-password")
 async def reset_access_user_password(
     user_id: str,
-    body: schemas.ResetPasswordRequest,
+    body: schemas.ResetPasswordRequest = schemas.ResetPasswordRequest(),
     ctx: AuthContext = Depends(authorize(permissions=[Permission.USER_MANAGE])),
 ):
     tid = _tenant(ctx)
@@ -701,6 +701,52 @@ async def reset_access_user_password(
         await session.commit()
         return {"user_id": user_id, "email": user.email, "temporary_password": password}
 
+
+
+@router.put("/users/{user_id}/capability-overrides")
+async def set_user_capability_overrides(
+    user_id: str,
+    body: dict,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCESS_ASSIGN])),
+):
+    tid = _tenant(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        from app.models.institution_role import UserCapabilityOverride
+        from app.models.user import User
+
+        user = (await session.execute(select(User).where(User.id == user_id, User.institution_id == tid))).scalar_one_or_none()
+        if user is None:
+            raise HTTPException(status_code=404, detail={"error_code": "USER_NOT_FOUND"})
+
+        overrides = body.get("overrides", {}) if isinstance(body, dict) else {}
+        for perm, allowed in overrides.items():
+            existing = (await session.execute(
+                select(UserCapabilityOverride).where(
+                    UserCapabilityOverride.user_id == user_id,
+                    UserCapabilityOverride.institution_id == tid,
+                    UserCapabilityOverride.permission == perm,
+                )
+            )).scalar_one_or_none()
+            if existing is not None:
+                existing.allowed = bool(allowed)
+                existing.updated_by = ctx.user_id
+            else:
+                session.add(UserCapabilityOverride(
+                    user_id=user_id,
+                    institution_id=tid,
+                    permission=perm,
+                    allowed=bool(allowed),
+                    updated_by=ctx.user_id,
+                ))
+        await bump_entitlement_version(session, tid)
+        await record_audit(
+            session, actor_id=ctx.user_id, actor_email=ctx.email,
+            institution_id=tid, action="USER_CAPABILITY_OVERRIDE",
+            detail={"user_id": user_id, "overrides": overrides},
+        )
+        await session.commit()
+        return {"user_id": user_id, "overrides": overrides}
 
 
 # ── Staff invitations (Phase 5) ─────────────────────────────────────────
