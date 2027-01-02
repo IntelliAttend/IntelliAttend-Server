@@ -15,9 +15,13 @@ def test_reset_password_body_is_optional() -> None:
     assert body_param.default is not inspect.Parameter.empty, "body must have a default (optional)"
 
 
-def test_campus_scope_imports_true() -> None:
-    import inspect as _i
+def test_campus_scope_empty_bind_fails_closed() -> None:
+    """A campus-scoped user with zero campuses must NOT see all campus rows."""
+    from sqlalchemy.dialects import postgresql
 
     from app.core.tenancy import campus_scope
-    src = _i.getsource(campus_scope.campus_criteria_expr)
-    assert "return true()" in src.lower() or "true()" in src
+    from app.models.admission import Admission
+
+    expr = campus_scope.campus_criteria_expr(Admission, "direct", None)
+    compiled = str(expr.compile(dialect=postgresql.dialect()))
+    assert compiled.strip().lower() in {"false", "0 = 1"} or "false" in compiled.lower()

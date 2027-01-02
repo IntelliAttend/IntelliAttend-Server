@@ -20,7 +20,7 @@ the clause helpers here explicitly.
 
 from __future__ import annotations
 
-from sqlalchemy import and_, false, or_, select, true
+from sqlalchemy import and_, false, or_, select
 
 from app.core.tenancy.context import get_tenant_context
 
@@ -229,7 +229,7 @@ def campus_criteria_expr(model, kind: str, bind):
     from app.models.admission import Admission
 
     if bind is None:
-        return true()
+        return false()
     if kind == "direct":
         return model.campus_id.in_(bind)
     if kind == "fee_receipt":
