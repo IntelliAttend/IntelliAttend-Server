@@ -50,6 +50,53 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/fees", tags=["Fees"])
 
 
+@router.get("/payment-modes")
+async def get_fee_payment_modes(
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW])),
+):
+    """Payment modes usable for fee collection.
+
+    Fees works standalone: when the ``accounts`` module is disabled the
+    institution may not have an ``accounts_settings`` row, so we fall back
+    to sensible defaults instead of 403-ing on ``/api/v1/accounts/settings``.
+    """
+    from datetime import UTC, datetime
+
+    from app.core.database import get_session_factory
+    from app.core.tenancy.entitlements import effective_modules
+
+    factory = get_session_factory()
+    async with factory() as session:
+        # accounts_settings may not exist for fees-only tenants
+        try:
+            from app.models.accounts import AccountsSettings
+            row = (
+                await session.execute(
+                    __import__("sqlalchemy").select(AccountsSettings).where(
+                        AccountsSettings.institution_id == ctx.institution_id
+                    )
+                )
+            ).scalar_one_or_none()
+        except Exception:
+            row = None
+        if row is not None:
+            modes = list(getattr(row, "payment_modes", None) or [])
+            defs = getattr(row, "payment_mode_defs", None)
+            if not modes:
+                modes = ["CASH", "BANK_TRANSFER", "CHEQUE", "UPI", "NEFT", "RTGS", "OTHER"]
+            if not defs:
+                defs = [{"value": m, "label": m.replace("_", " ").title(), "enabled": True} for m in modes]
+            return {"payment_modes": modes, "payment_mode_defs": defs}
+        # fallback defaults
+        defaults = ["CASH", "BANK_TRANSFER", "CHEQUE", "UPI", "NEFT", "RTGS", "OTHER"]
+        return {
+            "payment_modes": defaults,
+            "payment_mode_defs": [
+                {"value": m, "label": m.replace("_", " ").title(), "enabled": True} for m in defaults
+            ],
+        }
+
+
 def _fail(exc: Exception) -> HTTPException:
     if isinstance(exc, FeeNotFoundError):
         return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))

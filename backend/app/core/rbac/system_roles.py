@@ -170,8 +170,8 @@ SYSTEM_ROLES: tuple[SystemRole, ...] = (
         key="admission_clerk",
         name="Admission Clerk",
         scope_class=ScopeClass.INSTITUTION,
-        permissions=(Permission.ADMISSION_VIEW, Permission.ADMISSION_SUBMIT),
-        description="Data-entry only: view and complete admission records. No approval, enrolment or fee access.",
+        permissions=(Permission.ADMISSION_VIEW, Permission.ADMISSION_SUBMIT, Permission.ADMISSION_ENROL, Permission.ADMISSION_FEE),
+        description="Admissions data entry: view, submit, enrol and agree fees. No approval or fee collection.",
         rank=45,
     ),
     SystemRole(

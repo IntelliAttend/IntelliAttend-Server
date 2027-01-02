@@ -286,9 +286,14 @@ async def raw_secret_rejected_handler(request: Request, exc: RawSecretRejectedEr
 # Global Exception Handler
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
-    """Catch-all for unhandled exceptions to prevent silent failures"""
+    """Catch-all for unhandled exceptions to prevent silent failures.
+
+    CORS headers are stamped manually because this handler's response flows
+    back through the outermost ServerErrorMiddleware, which never receives
+    the CORSMiddleware's stamped headers (staging draft-save incident).
+    """
     logger.exception(f"Unhandled exception: {exc}")
-    return JSONResponse(
+    response = JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         content={
             "success": False,
@@ -297,6 +302,12 @@ async def global_exception_handler(request: Request, exc: Exception):
             "trace_id": request_trace_id.get(),
         },
     )
+    origin = request.headers.get("origin")
+    if origin and origin in (settings.CORS_ORIGINS or []):
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers["Access-Control-Allow-Credentials"] = "true"
+        response.headers["Vary"] = "Origin"
+    return response
 
 
 @app.exception_handler(IntegrityError)

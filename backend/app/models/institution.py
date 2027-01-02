@@ -21,7 +21,7 @@ class Institution(Base):
         String(32), nullable=False, default="academic", server_default="academic"
     )
     name: Mapped[str] = mapped_column(String(150), nullable=False)
-    code: Mapped[str] = mapped_column(String(20), unique=True, nullable=True)
+    code: Mapped[str] = mapped_column(String(32), unique=True, nullable=True)
     domain: Mapped[str] = mapped_column(String(100), nullable=True)
     slug: Mapped[str] = mapped_column(String(40), unique=True, nullable=False)
     timezone: Mapped[str] = mapped_column(String(50), nullable=False, default="Asia/Kolkata")
