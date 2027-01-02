@@ -16,28 +16,72 @@ depends_on = None
 
 
 def upgrade() -> None:
-    # 1. Widen institutions.id (and every institution_id FK column) to varchar(32)
-    #    so a 24+ char slug can be used as the tenant id without truncation.
     bind = op.get_bind()
-    # institutions.id itself
+
+    # Save RLS policy definitions for tables we'll alter, then drop them.
+    policy_rows = bind.execute(sa.text(
+        "SELECT schemaname, tablename, policyname, cmd, permissive, roles, qual, with_check "
+        "FROM pg_policies WHERE schemaname='public'"
+    )).fetchall()
+    # group policies by table
+    by_table: dict[str, list] = {}
+    for r in policy_rows:
+        by_table.setdefault(r[1], []).append(r)
+
+    # 1. Widen institutions.id
+    # Drop policies on institutions first
+    for r in by_table.get("institutions", []):
+        bind.execute(sa.text(f'DROP POLICY IF EXISTS "{r[2]}" ON public.institutions'))
     bind.execute(sa.text(
         "ALTER TABLE public.institutions ALTER COLUMN id TYPE character varying(32)"
     ))
     bind.execute(sa.text(
         "ALTER TABLE public.institutions ALTER COLUMN code TYPE character varying(32)"
     ))
-    # every institution_id column in public schema
+    # Recreate policies on institutions
+    for r in by_table.get("institutions", []):
+        roles = r[5] if r[5] else ["PUBLIC"]
+        role_str = ", ".join(roles)
+        qual = r[6] or "true"
+        wcheck = r[7]
+        permissive = "PERMISSIVE" if r[4] else "RESTRICTIVE"
+        cmd = r[3]
+        sql = f'CREATE POLICY "{r[2]}" ON public.institutions AS {permissive} FOR {cmd} TO {role_str}'
+        if qual and qual != "true":
+            sql += f" USING ({qual})"
+        if wcheck:
+            sql += f" WITH CHECK ({wcheck})"
+        bind.execute(sa.text(sql))
+
+    # 2. Widen every institution_id column (dropping/recreating policies as needed)
     rows = bind.execute(sa.text(
         "SELECT table_name FROM information_schema.columns "
         "WHERE table_schema='public' AND column_name='institution_id' "
         "AND data_type='character varying' AND character_maximum_length < 32"
     )).fetchall()
     for (tname,) in rows:
+        # drop policies on this table
+        for r in by_table.get(tname, []):
+            bind.execute(sa.text(f'DROP POLICY IF EXISTS "{r[2]}" ON public."{tname}"'))
         bind.execute(sa.text(
             f'ALTER TABLE public."{tname}" ALTER COLUMN institution_id TYPE character varying(32)'
         ))
+        # recreate policies
+        for r in by_table.get(tname, []):
+            roles = r[5] if r[5] else ["PUBLIC"]
+            role_str = ", ".join(roles)
+            qual = r[6] or "true"
+            wcheck = r[7]
+            permissive = "PERMISSIVE" if r[4] else "RESTRICTIVE"
+            cmd = r[3]
+            sql = f'CREATE POLICY "{r[2]}" ON public."{tname}" AS {permissive} FOR {cmd} TO {role_str}'
+            if qual and qual != "true":
+                sql += f" USING ({qual})"
+            if wcheck:
+                sql += f" WITH CHECK ({wcheck})"
+            bind.execute(sa.text(sql))
 
-    # 2. Ensure platform_support_sessions exists (idempotent).
+    # 3. Ensure platform_support_sessions exists (idempotent).
     bind.execute(sa.text("""
         CREATE TABLE IF NOT EXISTS public.platform_support_sessions (
             id character varying(40) PRIMARY KEY,
@@ -58,7 +102,6 @@ def upgrade() -> None:
         "CREATE INDEX IF NOT EXISTS ix_platform_support_sessions_institution "
         "ON public.platform_support_sessions (institution_id)"
     ))
-    # Guarded grant for the app role.
     bind.execute(sa.text("""
         DO $$
         BEGIN
@@ -69,7 +112,7 @@ def upgrade() -> None:
         $$;
     """))
 
-    # 3. Backfill admission_clerk permissions for existing tenants.
+    # 4. Backfill admission_clerk permissions for existing tenants.
     bind.execute(sa.text("""
         INSERT INTO public.institution_role_permissions (institution_id, role_key, permission, allowed, updated_at)
         SELECT ir.institution_id, 'admission_clerk', p.perm, TRUE, now()

@@ -40,6 +40,7 @@ from app.models.board_heartbeat import BoardHeartbeat
 from app.models.board_profile import BoardProfile
 from app.models.institution import Institution
 from app.models.institution_domain import InstitutionDomain
+from app.models.organization import Organization
 from app.models.institution_module import InstitutionModule
 from app.models.platform_audit import PlatformAuditEvent
 
@@ -368,8 +369,12 @@ async def create_institution(
     else:
         granted = frozenset({Module.ADMIN_CONSOLE})
     now = datetime.now(UTC)
+    org_id = f"org_{slug}"
+    org = Organization(id=org_id, name=name, slug=f"org-{slug}"[:96].rstrip("-") or f"org-{slug}", status="active")
+    session.add(org)
     inst = Institution(
-        id=slug, slug=slug, name=name, timezone=timezone, status="provisioning"
+        id=slug, slug=slug, name=name, timezone=timezone, status="provisioning",
+        organization_id=org_id,
     )
     session.add(inst)
     session.add(
