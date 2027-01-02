@@ -122,7 +122,7 @@ def test_migration_is_single_head_and_defensive():
     from alembic.script import ScriptDirectory
 
     script = ScriptDirectory.from_config(Config(str(BACKEND / "alembic.ini")))
-    assert script.get_current_head() == "qa0130_plane_separation_no_platform_roles_in_tenant"
+    assert script.get_current_head() == "qa0122_institution_branding_profile"
     mod, source = _load_migration()
     assert mod.down_revision == "qa0116_voucher_capture_codes"
     for name in (
@@ -157,11 +157,11 @@ async def test_org_orm_constraints(db_factory):
 
     await _seed(db_factory)
     for model, kwargs in (
-        (Organization, dict(id="dup", name="Dup", slug="shantiniketan")),
-        (OrganizationDomain, dict(id="dup-dom", organization_id=ORG_A,
-                                  domain="shantiniketan.intelliattend.app")),
-        (OrganizationMember, dict(id="dup-mem", organization_id=ORG_A,
-                                  email="CHAIRMAN@shantiniketan.edu", org_role="org_admin")),
+        (Organization, {"id": "dup", "name": "Dup", "slug": "shantiniketan"}),
+        (OrganizationDomain, {"id": "dup-dom", "organization_id": ORG_A,
+                                  "domain": "shantiniketan.intelliattend.app"}),
+        (OrganizationMember, {"id": "dup-mem", "organization_id": ORG_A,
+                                  "email": "CHAIRMAN@shantiniketan.edu", "org_role": "org_admin"}),
     ):
         with pytest.raises(IntegrityError):
             async with db_factory() as session:

@@ -156,6 +156,10 @@ class FeeStructure(Base):
         String(20), ForeignKey("programs.id", ondelete="RESTRICT"), nullable=True, index=True
     )
     campus_id: Mapped[str | None] = mapped_column(String(50), nullable=True, index=True)
+    # Institution-defined class level (Nursery, Grade 1, ...); null = all levels.
+    class_level: Mapped[str | None] = mapped_column(String(60), nullable=True, index=True)
+    # Fee schedule variant within a campus (e.g. CBSE vs A/C); null = all variants.
+    variant: Mapped[str | None] = mapped_column(String(30), nullable=True, index=True)
     # Null = institution-wide; otherwise only admissions with this service
     # (DayScholar, Residential, Transport…) may use this structure.
     service: Mapped[str | None] = mapped_column(String(20), nullable=True, index=True)

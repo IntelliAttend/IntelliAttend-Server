@@ -116,8 +116,20 @@ class PlanningGridService:
             )
         return result
 
+    async def _clear_other_defaults(self, tenant_id: str, except_id: str | None = None) -> None:
+        stmt = select(PeriodGrid).where(
+            PeriodGrid.institution_id == tenant_id,
+            PeriodGrid.is_default.is_(True),
+        )
+        if except_id:
+            stmt = stmt.where(PeriodGrid.id != except_id)
+        for other in (await self.session.scalars(stmt)).all():
+            other.is_default = False
+
     async def create_grid(self, tenant_id: str, data: GridInput) -> dict[str, Any]:
         data.validate()
+        if data.is_default:
+            await self._clear_other_defaults(tenant_id)
         row = PeriodGrid(
             id=f"{tenant_id}:{data.code}",
             institution_id=tenant_id,
@@ -138,6 +150,8 @@ class PlanningGridService:
         row = await self._get_grid(tenant_id, grid_id)
         if row is None:
             raise LookupError("Planning grid not found")
+        if data.is_default:
+            await self._clear_other_defaults(tenant_id, except_id=grid_id)
         row.name = data.name.strip()
         row.scope_type = data.scope_type
         row.scope_id = data.scope_id

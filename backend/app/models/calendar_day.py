@@ -119,7 +119,7 @@ class CalendarDay(Base):
             name="ck_calendar_days_source",
         ),
         CheckConstraint(
-            "is_half_day = 0 OR (half_day_part IS NOT NULL"
+            "is_half_day = false OR (half_day_part IS NOT NULL"
             " AND half_day_boundary_time IS NOT NULL)",
             name="ck_calendar_days_half_day_fields",
         ),

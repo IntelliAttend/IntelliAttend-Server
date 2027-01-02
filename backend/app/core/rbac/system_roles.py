@@ -159,19 +159,24 @@ SYSTEM_ROLES: tuple[SystemRole, ...] = (
         "Provisions and locks rooms and boards.",
         rank=40,
     ),
-    _from_static(
-        "accountant",
-        "Accountant",
-        ScopeClass.INSTITUTION,
-        "Admissions and fees desk: enrolment, fee collection and daily reports.",
+    SystemRole(
+        key="accountant",
+        name="Accountant",
+        scope_class=ScopeClass.INSTITUTION,
+        permissions=(
+            Permission.FEE_VIEW, Permission.FEE_MANAGE, Permission.FEE_COLLECT,
+            Permission.REFUND_SUBMIT, Permission.REFUND_APPROVE, Permission.REFUND_PAY,
+            Permission.REPORT_VIEW, Permission.REPORT_EXPORT,
+        ),
+        description="Fees desk: view, collect and reconcile fees and refunds.",
         rank=50,
     ),
     SystemRole(
         key="admission_clerk",
         name="Admission Clerk",
         scope_class=ScopeClass.INSTITUTION,
-        permissions=(Permission.ADMISSION_VIEW, Permission.ADMISSION_SUBMIT),
-        description="Data-entry only: view and complete admission records. No approval, enrolment or fee access.",
+        permissions=(Permission.ADMISSION_VIEW, Permission.ADMISSION_SUBMIT, Permission.ADMISSION_ENROL, Permission.ADMISSION_FEE),
+        description="Admissions data entry: view, submit, enrol and agree fees. No approval or fee collection.",
         rank=45,
     ),
     SystemRole(

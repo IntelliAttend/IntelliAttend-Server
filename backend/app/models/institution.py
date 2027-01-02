@@ -1,6 +1,7 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Integer, String
+from sqlalchemy import JSON, CheckConstraint, DateTime, ForeignKey, Integer, String
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.constants import DEFAULT_FISCAL_START_MONTH
@@ -10,7 +11,7 @@ from app.models.base import Base
 class Institution(Base):
     __tablename__ = "institutions"
 
-    id: Mapped[str] = mapped_column(String(20), primary_key=True)
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
     # Migration qa0115 backfills and enforces NOT NULL in PostgreSQL; the ORM
     # stays nullable so legacy SQLite test fixtures can construct bare rows.
     organization_id: Mapped[str | None] = mapped_column(
@@ -20,7 +21,7 @@ class Institution(Base):
         String(32), nullable=False, default="academic", server_default="academic"
     )
     name: Mapped[str] = mapped_column(String(150), nullable=False)
-    code: Mapped[str] = mapped_column(String(20), unique=True, nullable=True)
+    code: Mapped[str] = mapped_column(String(32), unique=True, nullable=True)
     domain: Mapped[str] = mapped_column(String(100), nullable=True)
     slug: Mapped[str] = mapped_column(String(40), unique=True, nullable=False)
     timezone: Mapped[str] = mapped_column(String(50), nullable=False, default="Asia/Kolkata")
@@ -62,6 +63,43 @@ class Institution(Base):
     progression_rule: Mapped[str] = mapped_column(
         String(20), nullable=False, default="annual_grade", server_default="annual_grade"
     )
+
+    # --- Tenant-owned profile, branding & document watermarks -------------
+    # Stable (non-expiring) cache-busted branding URLs; raw binary assets live
+    # in artifacts. Never store R2 presigned URLs here.
+    logo_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    motto: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    managing_trust_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    established_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    website_url: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    district: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    admissions_phone: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    whatsapp_number: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    official_codes: Mapped[dict] = mapped_column(
+        JSONB().with_variant(JSON, "sqlite"),
+        nullable=False, default=dict, server_default="{}",
+    )
+    primary_color: Mapped[str | None] = mapped_column(String(7), nullable=True)
+    institution_banner_storage_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    banner_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    watermark_mode: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="auto", server_default="auto"
+    )
+    watermark_opacity: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=16, server_default="16"
+    )
+    watermark_placement: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="center", server_default="center"
+    )
+    watermark_apply_to: Mapped[dict] = mapped_column(
+        JSONB().with_variant(JSON, "sqlite"),
+        nullable=False, default=lambda: {"receipts": True, "vouchers": True, "admissions": True, "certificates": True, "id_cards": False},
+        server_default='{"receipts": true, "vouchers": true, "admissions": true, "certificates": true, "id_cards": false}',
+    )
+    watermark_auto_storage_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    watermark_custom_storage_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    watermark_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+
     entitlement_version: Mapped[int] = mapped_column(
         Integer, nullable=False, default=1, server_default="1"
     )

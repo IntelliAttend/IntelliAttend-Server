@@ -267,7 +267,7 @@ async def publish_onboarding(
     )
 
 
-# Handover never grants paid modules; Super Admin explicitly controls switches.
+# Handover releases credentials only; it never grants modules.
 _HANDOVER_MODULES: tuple[str, ...] = ("admin_console",)
 
 
@@ -291,7 +291,6 @@ async def handover_onboarding(
 
     from app.core.config import settings
     from app.core.tenancy.host import tenant_hostname
-    from app.models.institution_module import InstitutionModule
     from app.models.institution_role import UserRole
     from app.models.tenant_handover import TenantHandover
     from app.models.user import User
@@ -363,19 +362,6 @@ async def handover_onboarding(
             user_id=user_id, role_key="admin", scope_type=None, scope_id=None,
             granted_by=actor_id,
         ))
-        enabled = set(
-            (await session.execute(
-                select(InstitutionModule.module_code)
-                .where(InstitutionModule.institution_id == institution_id)
-            )).scalars().all()
-        )
-        for code in _HANDOVER_MODULES:
-            if code not in enabled:
-                session.add(InstitutionModule(
-                    institution_id=institution_id, module_code=code,
-                    enabled=True, activated_at=utc_now(),
-                ))
-
         handover = TenantHandover(
             id=f"th_{uuid4().hex[:24]}",
             institution_id=institution_id,

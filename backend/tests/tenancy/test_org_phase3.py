@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import importlib
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
 from unittest.mock import patch
 
@@ -51,8 +51,13 @@ async def _seed(db_factory):
     from app.models.department import Course, Section
     from app.models.fee import FeeFirm, FeeHead
     from app.models.hostel import (
-        Hostel, HostelAllocation, HostelBlock, HostelFloor, HostelRoom,
-        HostelSeat, RoomCategory,
+        Hostel,
+        HostelAllocation,
+        HostelBlock,
+        HostelFloor,
+        HostelRoom,
+        HostelSeat,
+        RoomCategory,
     )
     from app.models.institution import Institution
     from app.models.org_shared_service import OrgSharedService
@@ -63,7 +68,7 @@ async def _seed(db_factory):
     from app.models.transport import BusDevice, BusTrip
     from app.models.user import User
 
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    now = datetime.now(UTC).replace(tzinfo=None)
     async with db_factory() as s:
         s.add_all([
             Organization(id=ORG_A, name="Shantiniketan Group", slug="shantiniketan"),
@@ -221,7 +226,7 @@ async def test_partial_allocation_pnl_reconciles_to_exact_paisa(db_factory):
     from app.models.org_cost_allocation import OrgCostAllocation
 
     await _seed(db_factory)
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    now = datetime.now(UTC).replace(tzinfo=None)
     async with db_factory() as s:
         s.add_all([
             FeeReceipt(id="r-state", institution_id=INST_STATE, student_id="u-state",
@@ -463,7 +468,7 @@ async def test_inter_unit_settlement_mode_a_mode_b_cancel_and_transfer(db_factor
             # Cancelling the receipt zeroes out the payable balance.
             async with db_factory() as session:
                 receipt = await session.get(FeeReceipt, receipt_id)
-                receipt.cancelled_at = datetime.now(timezone.utc).replace(tzinfo=None)
+                receipt.cancelled_at = datetime.now(UTC).replace(tzinfo=None)
                 await session.commit()
             r = client.get("/api/v1/org/overview/settlements", headers=h)
             assert r.json()["totals"]["net_payable_balance"] == 0.0
@@ -556,7 +561,7 @@ def test_phase3_migration_head_no_existing_rls_policy_modified():
 
     backend = Path(__file__).resolve().parents[2]
     script = ScriptDirectory.from_config(Config(str(backend / "alembic.ini")))
-    assert script.get_current_head() == "qa0130_plane_separation_no_platform_roles_in_tenant"
+    assert script.get_current_head() == "qa0122_institution_branding_profile"
     src = (backend / "alembic" / "versions" / "qa0119_org_shared_services.py").read_text(encoding="utf-8")
     assert "DROP POLICY IF EXISTS tenant_isolation ON transport_passengers" in src
     assert "ALTER TABLE fee_receipts" not in src
@@ -569,7 +574,7 @@ async def test_refunded_receipt_clears_phantom_inter_unit_payable(db_factory):
     from app.models.fee_settlement import FeeReceiptAllocation
 
     await _seed(db_factory)
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    now = datetime.now(UTC).replace(tzinfo=None)
     async with db_factory() as s:
         s.add_all([
             FeeReceipt(id="r-mix", institution_id=INST_STATE, student_id="u-state",

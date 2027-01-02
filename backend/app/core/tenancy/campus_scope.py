@@ -246,7 +246,10 @@ def campus_criteria_expr(model, kind: str, bind):
             and_(model.campus_id.is_(None), model.student_id.in_(student_ids)),
         )
     if kind == "section":
-        return (
+        # A section with no admissions yet (setup phase) is visible to every
+        # campus in scope; once admissions exist, restrict to the campuses
+        # that actually use it.
+        has_admission_in_scope = (
             select(Admission.id)
             .where(
                 Admission.section_id == model.id,
@@ -255,6 +258,15 @@ def campus_criteria_expr(model, kind: str, bind):
             )
             .exists()
         )
+        has_any_admission = (
+            select(Admission.id)
+            .where(
+                Admission.section_id == model.id,
+                Admission.deleted_at.is_(None),
+            )
+            .exists()
+        )
+        return or_(has_admission_in_scope, ~has_any_admission)
     if kind == "section_fk":
         return model.section_id.in_(
             select(Admission.section_id).where(

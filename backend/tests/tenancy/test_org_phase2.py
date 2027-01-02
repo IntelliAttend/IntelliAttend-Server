@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from unittest.mock import patch
@@ -56,7 +56,7 @@ async def _seed(db_factory):
     from app.models.student_profile import StudentProfile
     from app.models.user import User
 
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    now = datetime.now(UTC).replace(tzinfo=None)
     async with db_factory() as s:
         s.add_all([
             Organization(id=ORG_A, name="Shantiniketan Group", slug="shantiniketan"),
@@ -382,7 +382,7 @@ def test_phase2_migration_head_and_no_rls_changes():
     from alembic.script import ScriptDirectory
 
     script = ScriptDirectory.from_config(Config(str(Path(__file__).resolve().parents[2] / "alembic.ini")))
-    assert script.get_current_head() == "qa0130_plane_separation_no_platform_roles_in_tenant"
+    assert script.get_current_head() == "qa0122_institution_branding_profile"
     path = Path(__file__).resolve().parents[2] / "alembic" / "versions" / "qa0118_org_cost_allocations.py"
     spec = importlib.util.spec_from_file_location("qa0118_org_cost_allocations", path)
     mod = importlib.util.module_from_spec(spec)
@@ -394,12 +394,12 @@ def test_phase2_migration_head_and_no_rls_changes():
 
 
 async def test_approved_and_paid_refunds_reduce_direct_revenue_and_net_surplus(db_factory):
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from app.models.fee import FeeReceipt, FeeRefund
 
     await _seed(db_factory)
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    now = datetime.now(UTC).replace(tzinfo=None)
     async with db_factory() as s:
         s.add_all([
             FeeReceipt(id="r-gross", institution_id=INST_CBSE, student_id="u-cbse",

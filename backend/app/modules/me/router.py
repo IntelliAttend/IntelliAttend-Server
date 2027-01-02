@@ -486,6 +486,11 @@ NAVIGATION = tuple(
     }
     for entry in NAVIGATION
 )
+# Single source of truth for route -> module, so the AdminPanel can render a
+# real "Module not enabled" screen for a disabled module's URL.
+ROUTE_MODULES: dict[str, str] = {
+    n["route"]: n["module"] for n in NAVIGATION if n.get("module")
+}
 
 
 def _nav_permitted(n: dict, *, modules: set[str], permissions: set[str],
@@ -628,6 +633,7 @@ async def my_context(
             "template": "organization",
             "dashboards": [],
             "navigation": [],
+            "route_modules": dict(ROUTE_MODULES),
         }
     ctx: AuthContext = principal
     if ctx.role == "super_admin" and not ctx.institution_id:
@@ -644,6 +650,7 @@ async def my_context(
             "role_axis": None,
             "dashboards": [],
             "navigation": list(NAVIGATION),
+            "route_modules": dict(ROUTE_MODULES),
             "organization": None,
             "active_institution_id": None,
             "active_unit_type": None,
@@ -691,6 +698,24 @@ async def my_context(
                     "contact_phone": inst.contact_phone,
                     "fiscal_year_start_month": inst.fiscal_year_start_month,
                     "progression_rule": inst.progression_rule,
+                    "logo_url": inst.logo_url,
+                    "banner_url": inst.banner_url,
+                    "watermark_url": inst.watermark_url,
+                    "motto": inst.motto,
+                    "managing_trust_name": inst.managing_trust_name,
+                    "established_year": inst.established_year,
+                    "website_url": inst.website_url,
+                    "district": inst.district,
+                    "admissions_phone": inst.admissions_phone,
+                    "whatsapp_number": inst.whatsapp_number,
+                    "official_codes": inst.official_codes or {},
+                    "branding": {
+                        "primary_color": inst.primary_color,
+                        "watermark_mode": inst.watermark_mode,
+                        "watermark_opacity": inst.watermark_opacity,
+                        "watermark_placement": inst.watermark_placement,
+                        "watermark_apply_to": inst.watermark_apply_to or {},
+                    },
                     "address": {
                         "line1": inst.address_line1,
                         "line2": inst.address_line2,
@@ -885,6 +910,7 @@ async def my_context(
         "first_login_completed": getattr(ctx, "first_login_completed", True),
         "must_change_password": getattr(ctx, "must_change_password", False),
         "accessible_institutions": accessible_institutions,
+        "route_modules": dict(ROUTE_MODULES),
     }
 
 
